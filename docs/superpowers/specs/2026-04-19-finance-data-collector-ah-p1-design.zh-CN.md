@@ -1,0 +1,644 @@
+# Finance Data Collector A/H P1 基础设计 Spec
+
+- 状态：待评审 Draft
+- 日期：2026-04-19
+- 项目：`finance-data-collector`
+- 下游消费方：`invest-analysis`
+- 范围类型：Greenfield 底座 + agent-facing 产品外形
+- 语言说明：英文版是执行真源，中文版是人工审阅镜像
+
+## 1. 文档目的
+
+这份 spec 定义 `finance-data-collector` 项目的第一阶段正式实施目标。
+
+它**不是**“在一个已经建好的底座外再包一层 CLI”的薄封装 spec。就当前项目实际状态而言，底层 substrate、artifact runtime、CLI 外形、agent-facing skill 形态，都还没有真正落地实现。
+
+因此，这份 spec 同时覆盖两层内容：
+
+1. **底座层**：此前 v2 PRD / contract 文档里描述过、但尚未真正落地的运行时底座；
+2. **产品层**：最终暴露给 agent 的 `CLI + SKILL.md + references` 外形。
+
+## 2. 继承文档与继承原则
+
+本 spec 继承以下设计资产中的有效语义，但允许为了 CLI / skill 产品化而重组其结构：
+
+- `docs/2026-04-18-multi-market-data-stack-prd-v2.md`
+- `docs/2026-04-18-multi-market-execution-artifact-contract-v2.md`
+- `docs/2026-04-18-d16-d17-supplement-design-v2.md`
+
+继承原则：
+
+- 保留有效语义；
+- 保留有价值的 artifact 概念；
+- 保留 D1~D17 作为完整设计词表；
+- **不**把旧文档里的文件形状、目录形状、文档边界视为不可改动的圣经。
+
+## 3. 问题定义
+
+我们需要一个面向 A 股 / H 股的第一阶段数据底座，且这个底座最终要能干净地服务 agent 工作流。
+
+系统必须支持：
+
+- A 股 + H 股优先；
+- 在支持资产族内的任意目标解析；
+- D1~D17 在设计层面的全量覆盖；
+- 当某项不可得 / 不适用 / 仍是 gap 时，必须诚实表达；
+- 大数据与复杂数据默认本地落盘；
+- 一个薄的 CLI 控制面，负责编排、定位、drill-down；
+- 一个 agent-facing 的 skill 层，教 LLM 怎么使用 CLI 与本地 artifacts。
+
+系统不能退化成这两种错误形态：
+
+1. 一个巨大的僵硬规则引擎；
+2. 一个把海量数据直接从 CLI stdout 吐给模型的数据洪流口。
+
+## 4. 产品形态
+
+P1 的最终产品形态是：
+
+1. **本地 substrate**：负责抓取、归一化、artifact 持久化与证据留痕；
+2. **薄 CLI**：负责 orchestration 与 lookup；
+3. **`SKILL.md` + references**：负责 agent-facing 的使用说明。
+
+所以，这个项目本质上是一个**skill-backed 的数据系统**，不是脚本堆，也不是裸 artifact 文件树。
+
+## 5. 顶层设计原则
+
+### 5.1 底座优先
+
+这一阶段里，底座比 CLI 表面更重要。
+
+原因：
+
+- 当前项目实际缺的是 substrate 本身；
+- CLI 和 skill 在底座成型后反而是更轻的一层；
+- agent 的可用性建立在底座可信之上。
+
+### 5.2 产品边界上坚持 skill-first
+
+虽然实施顺序上底座优先，但最终对外的产品边界仍必须是：
+
+- CLI 负责调用；
+- `SKILL.md` 负责 usage contract；
+- references 负责补充工作流说明。
+
+### 5.3 薄 CLI，本地数据面
+
+CLI 是**控制面**，不是大数据返回面。
+
+CLI 默认只应返回轻量信息，例如：
+
+- status，
+- run id，
+- target context，
+- coverage summary，
+- short explanation，
+- refs / paths / handles。
+
+大块、复杂的数据继续留在本地 artifacts 中。
+
+### 5.4 轻治理，不做重型规则引擎
+
+P1 该冻结的是：
+
+- 硬边界，
+- 最小 contract，
+- 诚实输出纪律，
+- 稳定的运行时角色分工。
+
+P1 **不**应建设庞大的 `market × asset_type × dimension` 硬判定机器。
+
+在轻量护栏内，允许 LLM 做柔性判断。
+
+### 5.5 honesty-first 输出纪律
+
+P1 允许不完整，但不允许含糊。
+
+系统可以返回 gap、not_applicable、failure，但必须把状态分清楚。
+
+### 5.6 from-scratch 运行基线
+
+P1 默认每次都**从零开始跑**。
+
+不要求复用检查、freshness 判定、增量更新等复杂度。
+
+## 6. 范围
+
+### 6.1 市场范围
+
+P1 主市场范围固定为：
+
+- **A 股**
+- **港股 / H 股**
+
+这是本 spec 唯一的主市场范围。
+
+### 6.2 目标范围
+
+P1 支持在支持资产族内做任意目标解析。
+
+主目标资产族为：
+
+- `equity`
+- `index`
+- `ETF`
+
+`convertible_bond` 在 P1 中**不是**完整的一等目标族，而主要通过 **D15 联动语义** 出现在股票目标的上下文里。
+
+### 6.3 资源边界
+
+P1 假设：
+
+- 主路线采用 **free / public-first**；
+- 默认优先使用已在前序调研中验证过可免费工作的路线；
+- A/H 主线默认不依赖付费 service account 或终端授权。
+
+fallback 可以存在，但必须显式，且不能暗中改变主设计口径。
+
+## 7. 完整维度词表
+
+完整设计词表仍然是 **D1~D17**。
+
+本 spec 不会通过“假装某些维度不存在”来把系统缩成 partial 子集。
+
+相反，系统在设计上必须保留 D1~D17 的完整意识，并允许各维度在运行时诚实落入不同状态。
+
+按实现语义，可分为三组：
+
+### 7.1 结构化数据优先维度
+
+这组维度主要面向结构化底座产物：
+
+- D1 行情 / 快照
+- D2 历史 / 分时窗口
+- D3 基本面 / 发行人信息
+- D4 估值 / 财务比率
+- D5 行业 / 板块 / 概念 / peer context
+- D6 资金流
+- D7 市场结构类
+- D8 市场热度 / 情绪代理
+- D12 事件 / 制度元数据
+- D14 市场内部 benchmark / 宽度
+- D15 可转债联动上下文
+- D17 全球 regime / factor board
+
+### 7.2 digest-first 维度
+
+这组维度主要是 digest + evidence-ref：
+
+- D9 新闻 / 公告 / 事件
+- D10 研报 / 评级 / 预测 digest
+- D11 情绪 digest
+- D16 外部宏观 / 地缘 / 政策冲击上下文
+
+### 7.3 条件性 / 专项维度
+
+- D13 商品专项仍是完整设计词表的一部分，但不是 P1 A/H 主线优先能力；
+- D15 天生是条件性维度，绝不能被伪装成普适维度。
+
+## 8. 分层架构
+
+P1 分三层：
+
+### 8.1 Layer A — Substrate / 本地真相层
+
+这一层负责：
+
+- target normalization，
+- canonical identity resolution，
+- source routing，
+- provider adapters，
+- dimension builders，
+- artifact persistence，
+- evidence storage，
+- run-level indexing。
+
+这层才是 P1 真正的工程核心。
+
+### 8.2 Layer B — Thin CLI facade
+
+这一层负责：
+
+- orchestration，
+- status lookup，
+- artifact location，
+- 轻量读取，
+- gap / fallback / failure 的解释。
+
+这层不能膨胀成一个全功能数据仓库接口。
+
+### 8.3 Layer C — Agent-facing skill guidance
+
+这一层负责：
+
+- 告诉 agent 什么时候用这个项目；
+- 该用哪类 CLI 动作；
+- 轻量结果该怎么看；
+- 什么时候继续 locate / read / explain；
+- 遇到缺口时怎样解释而不是乱猜。
+
+## 9. 底座设计（Greenfield 实施目标）
+
+因为项目还没真正实现，所以 P1 必须把此前 v2 文档里描述过的 substrate 概念真正建出来。
+
+### 9.1 必须存在的共享 / 运行时对象
+
+P1 substrate 必须落实以下概念：
+
+- `shared_canonical_identity_registry`
+- `request`
+- `artifact_index`
+- `shared_snapshot`
+- `dimensions/*`
+- `masters/<master_id>/rule_packet` 或等价的大师消费 packet 对象
+
+这些名字可以在实现时微调，但它们的**职责语义**必须存在。
+
+### 9.2 各对象职责
+
+#### `shared_canonical_identity_registry`
+
+职责：
+
+- 归一化 target identity 的单一真源；
+- 跨维度 join 的主键边界；
+- provider symbol 映射的间接层。
+
+#### `request`
+
+职责：
+
+- 定义本轮 run 在尝试构建什么；
+- 记录 target、意图、时间窗、运行选项。
+
+#### `artifact_index`
+
+职责：
+
+- 发现层；
+- run 级 manifest；
+- 连接 CLI locate/read 与真实本地文件。
+
+#### `shared_snapshot`
+
+职责：
+
+- 作为共享分析视图；
+- 不应是一整坨仓库 dump；
+- 应优先承载高价值、跨维度、压缩后的共享上下文。
+
+#### `dimensions/*`
+
+职责：
+
+- 维度级 canonical artifacts；
+- 依据维度语义，分为 structured-first 或 digest-first。
+
+#### `rule_packet`
+
+职责：
+
+- 面向特定 consumer / master 的 handoff 单元；
+- 继续服务下游；
+- 但不能反过来统治整个架构。
+
+### 9.3 Artifact 真相规则
+
+Artifacts 是**数据面**，是本地真相源。
+
+CLI 和 skill 是围绕这个真相层工作的控制与消费界面。
+
+### 9.4 形状可演化规则
+
+此前 v2 文档并不是按 CLI + skill-first 的产品形态写的。
+
+因此：
+
+- 语义连续性重要；
+- 旧目录 / 文件形状没有神圣性；
+- 只要能提升 substrate 清晰度、CLI 易用性或 skill 适配性，就允许内部重组。
+
+## 10. 运行时 Artifact 策略
+
+### 10.1 Canonical 本地落盘
+
+大而复杂的数据必须留在本地。
+
+包括：
+
+- 结构化维度数据，
+- 大 JSON block，
+- digest markdown，
+- evidence cache，
+- 需要时保留的 raw / semi-raw 采集结果。
+
+### 10.2 CLI 默认不直接输出完整 artifacts
+
+CLI 不应默认吐出：
+
+- 巨大的 JSON，
+- 长新闻正文，
+- 大研报 payload，
+- 全量多维数据包。
+
+正确做法是：
+
+- 先落本地；
+- CLI 返回轻量控制面结果；
+- 再通过 refs / paths / handles 去做后续读取。
+
+### 10.3 维度输出模式
+
+P1 至少支持两类 substrate 产物模式：
+
+#### structured-first
+
+适用于 D1/D2/D3/D4/D5/D6/D7/D8/D12/D14/D15/D17。
+
+#### digest-first + sidecar index
+
+适用于 D9/D10/D11/D16。
+
+digest 是人和 LLM 首先看的对象；
+sidecar index 是系统用于引用与定位的对象。
+
+## 11. CLI 设计
+
+### 11.1 CLI 的职责
+
+CLI 存在的意义，是让 substrate 可操作、可定位、可编排。
+
+它的职责不是替代 artifacts，也不是从终端直接充当数据仓库出口。
+
+### 11.2 最小命令族
+
+P1 冻结以下命令语义：
+
+- `resolve`
+- `run`
+- `status`
+- `locate`
+- `read`
+- `explain`
+
+具体命令行语法可以在实施计划里再细化，但这些语义族必须存在。
+
+### 11.3 各命令语义
+
+#### `resolve`
+
+职责：
+
+- 归一化任意 A/H 目标输入；
+- 判断市场与支持的目标族；
+- 暴露歧义。
+
+#### `run`
+
+职责：
+
+- 从零触发当前目标与范围的数据获取 / 构建。
+
+#### `status`
+
+职责：
+
+- 查看 run 状态；
+- 查看当前 coverage；
+- 查看哪些已产出、哪些没有。
+
+#### `locate`
+
+职责：
+
+- 把 target / dimension / run 映射到本地 artifact ref 与 path。
+
+#### `read`
+
+职责：
+
+- 轻量读取本地 artifacts 的片段或摘要；
+- 不返回大块全量数据。
+
+#### `explain`
+
+职责：
+
+- 解释 not_applicable / gap / fallback / failure 等情况；
+- 说明为什么当前维度或当前路线会这样表现。
+
+### 11.4 轻量输出 contract
+
+CLI 默认输出应该短、小、稳。
+
+典型结果只需要承诺：
+
+- action
+- ok / status
+- target_context
+- run_id
+- artifact_refs / paths
+- coverage summary
+- short explanation
+
+而不直接承诺大块业务数据本身。
+
+## 12. Skill 设计
+
+### 12.1 Skill 的职责
+
+Skill 的职责，是教 agent 怎么使用 CLI 和本地 artifacts。
+
+它不应该试图把整个内部文件系统背给 LLM。
+
+### 12.2 Skill 应教什么
+
+Skill 应该教会 agent：
+
+- 什么时候该用这个项目；
+- 支持哪些目标族；
+- 各命令族分别干什么；
+- 哪些结果会直接返回，哪些只会留在本地；
+- 什么时候继续 locate / read / explain；
+- honesty-state 该怎么理解。
+
+### 12.3 References 包职责
+
+references 应提供：
+
+- 常见工作流；
+- 按目标类型区分的调用示例；
+- artifact 解读说明；
+- 已知限制；
+- troubleshooting 指引。
+
+## 13. From-Scratch 运行流
+
+P1 默认采用简单运行流。
+
+### 13.1 默认路径
+
+`agent intent -> skill 选择命令族 -> CLI 从零触发本轮 build/read -> artifacts 本地落盘 -> CLI 返回轻量结果 -> skill 视需要继续 drill-down`
+
+### 13.2 P1 不做复用优化
+
+P1 **不要求**：
+
+- freshness 检查；
+- reuse 检查；
+- 增量构建计划；
+- cache orchestration；
+- latest artifact 智能复用。
+
+这些留到后续阶段。
+
+## 14. Honesty、状态与 Fallback
+
+### 14.1 必须可表达的运行时状态
+
+P1 至少应清楚表达以下状态：
+
+- `available`
+- `not_applicable`
+- `source_gap`
+- `runtime_failed`
+- `requirement_gap`
+
+实现内部可以再细分更多状态，但对用户 / agent 可理解的状态必须清楚保留。
+
+### 14.2 不允许用 fake partial 糊过去
+
+系统不能用模糊的“partial”把真实情况糊成一团。
+
+如果某项没有满足，必须说明它到底是：
+
+- 业务不适用；
+- 主免费路线拿不到；
+- 本轮执行失败；
+- 需求边界尚未定义清楚。
+
+### 14.3 fallback 纪律
+
+允许 fallback，但必须显式。
+
+一旦走 fallback，系统至少要能解释：
+
+- 用了什么 fallback；
+- 为什么没走主路线；
+- fallback 带来了什么局限。
+
+## 15. 最小正式 Contract
+
+P1 要冻结的是边界，不是一次性冻结所有内部形状。
+
+### 15.1 Skill -> CLI contract
+
+稳定输入语义：
+
+- target identity 或 alias；
+- 请求的动作语义族；
+- 可选的维度 / run / 读取深度提示。
+
+稳定输出语义：
+
+- 动作状态；
+- target context；
+- run id 或等价引用；
+- artifact refs/paths/handles；
+- coverage 与 issue summary；
+- short explanation。
+
+### 15.2 CLI -> artifact contract
+
+Artifacts 至少要支持：
+
+1. target/run/dimension 可追索；
+2. 最小元信息；
+3. CLI 稳定 locate；
+4. 能保留某维度为何 available/gap/failed/not_applicable 的归因。
+
+### 15.3 允许形状演化
+
+只要上述语义 contract 成立，内部 artifact tree 允许继续调整和重组。
+
+## 16. 明确非目标（Explicit Non-Goals）
+
+P1 明确**不**追求：
+
+- A 股 / H 股之外市场的主线覆盖；
+- 全资产宇宙统一抽象引擎；
+- 重型复用 / cache / 增量 orchestration；
+- giant stdout payload CLI；
+- 重型规则引擎架构；
+- 对 v2 旧文件形状的绝对保留；
+- 一个完整替代上层分析 agent 的投资结论引擎。
+
+## 17. 成功标准
+
+P1 完成的标准如下。
+
+### 17.1 产品形态完成
+
+项目具备清晰的 agent-facing 外形：
+
+- 有 CLI；
+- 有 `SKILL.md`；
+- 有 references。
+
+### 17.2 底座完成
+
+Greenfield 底座真的被建出来，而不是只停在文档里：
+
+- 共享 identity 层；
+- request / artifact-index / shared-snapshot 概念；
+- dimension artifact 生成；
+- 本地持久化模型。
+
+### 17.3 主链路完成
+
+主链路真实可跑：
+
+`skill -> CLI -> local artifact`
+
+且基于 from-scratch 基线。
+
+### 17.4 边界纪律完成
+
+实现中真正保持：
+
+- A/H 主范围；
+- thin CLI 行为；
+- 本地 artifact 真相归属；
+- honesty-first 状态表达。
+
+### 17.5 可演进性完成
+
+实现为下一阶段保留扩展空间：
+
+- 底座还能继续重组；
+- CLI 没有被过早膨胀；
+- 未来还能加 reuse/cache；
+- 未来还能扩更多市场，而不必整套推翻。
+
+## 18. 实施规划推荐顺序
+
+因为这一阶段是底座更重要，所以实施计划建议按这个顺序组织：
+
+1. substrate foundations；
+2. artifact runtime 与 dimension builders；
+3. 轻量 CLI facade；
+4. `SKILL.md` 与 references。
+
+这个顺序是有意冻结的。
+
+因为项目现实情况是：真正缺的是底座本身。
+
+## 19. 最终决议句
+
+P1 是一个**底座优先、skill-backed、CLI-thin 的 A/H 数据基础设施阶段**。
+
+它既要把此前 v2 设计资产里描述过、但尚未落地的 runtime substrate 建出来，也要把这套底座收成一个 agent 真能使用的产品外形。
+
+底座承载真相。
+CLI 负责编排与定位。
+Skill 负责教 agent 如何使用两者。
