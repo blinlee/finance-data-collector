@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from finance_data_collector.dimensions.base import DigestSourceBreakdown
 from finance_data_collector.dimensions.d9_news_digest import build_d9
 from finance_data_collector.dimensions.d10_research_digest import build_d10
 from finance_data_collector.dimensions.d11_sentiment_digest import build_d11
@@ -251,3 +252,54 @@ def test_d11_remains_topic_first_with_source_breakdown_and_llm_digest(
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "## Target-linked topics" in digest_text
     assert "## Source coverage / source breakdown" in digest_text
+
+
+def test_d11_clamps_negative_source_breakdown_counts_to_zero(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d11(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        source_breakdown=[
+            {
+                "source": "jin10_flash",
+                "type": "macro_news",
+                "item_count": -8,
+                "effective_item_count": -5,
+            }
+        ],
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+    assert sidecar.source_breakdown[0].item_count == 0
+    assert sidecar.source_breakdown[0].effective_item_count == 0
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar_payload["source_breakdown"][0]["item_count"] == 0
+    assert sidecar_payload["source_breakdown"][0]["effective_item_count"] == 0
+
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "- jin10_flash (macro_news): 0/0 effective items" in digest_text
+
+
+def test_digest_source_breakdown_rejects_negative_counts():
+    with pytest.raises(ValueError, match="non-negative"):
+        DigestSourceBreakdown(
+            source="jin10_flash",
+            type="macro_news",
+            item_count=-1,
+            effective_item_count=0,
+        )
+
+    with pytest.raises(ValueError, match="non-negative"):
+        DigestSourceBreakdown(
+            source="jin10_flash",
+            type="macro_news",
+            item_count=0,
+            effective_item_count=-1,
+        )

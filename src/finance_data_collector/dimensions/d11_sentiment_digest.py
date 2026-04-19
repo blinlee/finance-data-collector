@@ -39,6 +39,10 @@ def _int_or_default(value: Any, default: int = 0) -> int:
         return default
 
 
+def _non_negative_int_or_default(value: Any, default: int = 0) -> int:
+    return max(_int_or_default(value, default), 0)
+
+
 def _normalize_source_breakdown(value: Sequence[Mapping[str, Any]] | None) -> list[DigestSourceBreakdown]:
     normalized: list[DigestSourceBreakdown] = []
     for item in list_of_mappings_or_empty(value):
@@ -50,8 +54,8 @@ def _normalize_source_breakdown(value: Sequence[Mapping[str, Any]] | None) -> li
             DigestSourceBreakdown(
                 source=source,
                 type=source_type,
-                item_count=_int_or_default(item.get("item_count"), 0),
-                effective_item_count=_int_or_default(item.get("effective_item_count"), 0),
+                item_count=_non_negative_int_or_default(item.get("item_count"), 0),
+                effective_item_count=_non_negative_int_or_default(item.get("effective_item_count"), 0),
             )
         )
     return normalized

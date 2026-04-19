@@ -239,6 +239,14 @@ class DigestSourceBreakdown(ContractModel):
             raise ValueError(msg)
         return value
 
+    @field_validator("item_count", "effective_item_count")
+    @classmethod
+    def validate_non_negative_counts(cls, value: int) -> int:
+        if value < 0:
+            msg = "source breakdown counts must be non-negative"
+            raise ValueError(msg)
+        return value
+
 
 class DigestTopTopic(ContractModel):
     topic: str

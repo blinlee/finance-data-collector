@@ -123,3 +123,46 @@ def test_d16_source_gap_still_preserves_derived_metrics_reserve(
     sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
     assert sidecar_payload["coverage_status"] == CoverageStatus.SOURCE_GAP.value
     assert sidecar_payload["missing_reasons"] == ["external macro/policy route did not return usable context"]
+
+
+def test_d16_omits_empty_section_fallbacks_when_retained_event_entries_exist(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d16(
+        {
+            "target_context": fake_target_context,
+            "events": [
+                {
+                    "event_id": "macro-001",
+                    "event_time": "2026-04-19T02:00:00+00:00",
+                    "region": "US",
+                    "category": "macro_release",
+                    "title": "US CPI cools modestly",
+                    "source": "jin10_flash",
+                },
+                {
+                    "event_id": "macro-002",
+                    "event_time": "2026-04-19T05:00:00+00:00",
+                    "region": "Global",
+                    "category": "policy",
+                    "title": "Tariff headline sparks supply chain caution",
+                    "source": "macro_note",
+                },
+            ],
+            "macro_releases": [],
+            "policy_risk_events": [],
+        },
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "US CPI cools modestly" in digest_text
+    assert "Tariff headline sparks supply chain caution" in digest_text
+    assert "No retained macro-release notes." not in digest_text
+    assert "No retained policy/geopolitical notes." not in digest_text

@@ -70,9 +70,13 @@ def _collect_source_providers(entries: Sequence[Mapping[str, Any]] | None) -> li
     return providers
 
 
-def _section_lines(items: Sequence[str], *, fallback: str = "No retained items.") -> list[str]:
+def _section_lines(items: Sequence[str], *, fallback: str | None = "No retained items.") -> list[str]:
     normalized = [item for item in list_of_non_empty_strings_or_empty(items)]
-    return [f"- {item}" for item in normalized] or [f"- {fallback}"]
+    if normalized:
+        return [f"- {item}" for item in normalized]
+    if fallback is None:
+        return []
+    return [f"- {fallback}"]
 
 
 def build_d16(
@@ -157,12 +161,18 @@ def build_d16(
             ),
             (
                 "Macro releases and interpretation",
-                _section_lines(macro_releases, fallback="No retained macro-release notes.")
+                _section_lines(
+                    macro_releases,
+                    fallback=None if macro_event_lines else "No retained macro-release notes.",
+                )
                 + ([""] + macro_event_lines if macro_event_lines else []),
             ),
             (
                 "Policy / geopolitical / risk events",
-                _section_lines(policy_risk_events, fallback="No retained policy/geopolitical notes.")
+                _section_lines(
+                    policy_risk_events,
+                    fallback=None if policy_event_lines else "No retained policy/geopolitical notes.",
+                )
                 + ([""] + policy_event_lines if policy_event_lines else []),
             ),
             (
