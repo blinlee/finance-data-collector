@@ -1,5 +1,7 @@
 import pytest
 
+from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.common import ProviderAttempt, ProviderAttemptOutcome, ProviderAttemptRouteRole
 from finance_data_collector.providers.ah_public import build_ah_public_route
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.governance import (
@@ -7,6 +9,7 @@ from finance_data_collector.providers.governance import (
     build_provider_attempts_from_execution,
     build_provider_attempts_from_routes,
     can_auto_activate,
+    derive_runtime_state,
     provider_governance_details,
 )
 from finance_data_collector.providers.registry import provider_meta, resolve_runtime_routes
@@ -155,3 +158,60 @@ def test_execution_truth_marks_attempted_provider_when_mainline_did_run():
     assert attempts[0].provider == "akshare"
     assert attempts[0].attempted is True
     assert attempts[0].outcome == "insufficient"
+
+
+@pytest.mark.parametrize(
+    ("coverage_status", "attempt_outcome", "expected_runtime_state"),
+    [
+        (CoverageStatus.SOURCE_GAP, ProviderAttemptOutcome.INSUFFICIENT, CoverageStatus.SOURCE_GAP.value),
+        (
+            CoverageStatus.RUNTIME_FAILED,
+            ProviderAttemptOutcome.RUNTIME_FAILED,
+            CoverageStatus.RUNTIME_FAILED.value,
+        ),
+    ],
+)
+def test_derive_runtime_state_prefers_attempted_route_truth_over_mixed_not_applicable_routes(
+    coverage_status,
+    attempt_outcome,
+    expected_runtime_state,
+):
+    attempts = [
+        ProviderAttempt(
+            provider="akshare",
+            route_role=ProviderAttemptRouteRole.MAINLINE_PUBLIC,
+            attempted=True,
+            outcome=attempt_outcome,
+            detail="provider route was attempted in runtime",
+        ),
+        ProviderAttempt(
+            provider="representative_fixture",
+            route_role=ProviderAttemptRouteRole.NOT_APPLICABLE,
+            attempted=False,
+            outcome=ProviderAttemptOutcome.NOT_APPLICABLE,
+            detail="dimension is not applicable for this alternate route",
+        ),
+    ]
+
+    assert derive_runtime_state(coverage_status, attempts) == expected_runtime_state
+
+
+def test_derive_runtime_state_keeps_all_not_applicable_routes_honest_when_nothing_ran():
+    attempts = [
+        ProviderAttempt(
+            provider="route_a",
+            route_role=ProviderAttemptRouteRole.NOT_APPLICABLE,
+            attempted=False,
+            outcome=ProviderAttemptOutcome.NOT_APPLICABLE,
+            detail="route A does not apply",
+        ),
+        ProviderAttempt(
+            provider="route_b",
+            route_role=ProviderAttemptRouteRole.NOT_APPLICABLE,
+            attempted=False,
+            outcome=ProviderAttemptOutcome.NOT_APPLICABLE,
+            detail="route B does not apply",
+        ),
+    ]
+
+    assert derive_runtime_state(CoverageStatus.NOT_APPLICABLE, attempts) == CoverageStatus.NOT_APPLICABLE.value

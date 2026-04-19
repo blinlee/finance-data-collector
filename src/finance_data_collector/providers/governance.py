@@ -201,15 +201,26 @@ def derive_runtime_state(
         attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)
         for attempt in attempts
     }
+    attempted_outcomes = {
+        attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)
+        for attempt in attempts
+        if attempt.attempted
+    }
 
     if coverage_status is None:
         return "deferred_runtime"
-    if coverage_status is CoverageStatus.NOT_APPLICABLE or ProviderAttemptOutcome.NOT_APPLICABLE.value in outcomes:
-        return CoverageStatus.NOT_APPLICABLE.value
+    if ProviderAttemptOutcome.RUNTIME_FAILED.value in attempted_outcomes:
+        return CoverageStatus.RUNTIME_FAILED.value
+    if ProviderAttemptOutcome.INSUFFICIENT.value in attempted_outcomes:
+        return CoverageStatus.SOURCE_GAP.value
     if coverage_status is CoverageStatus.RUNTIME_FAILED:
         return CoverageStatus.RUNTIME_FAILED.value
     if coverage_status is CoverageStatus.SOURCE_GAP and attempted:
         return CoverageStatus.SOURCE_GAP.value
+    if coverage_status is CoverageStatus.NOT_APPLICABLE or (
+        not attempted and outcomes == {ProviderAttemptOutcome.NOT_APPLICABLE.value}
+    ):
+        return CoverageStatus.NOT_APPLICABLE.value
     if ProviderAttemptOutcome.GATED_BEFORE_ENABLEMENT.value in outcomes and not attempted:
         return ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
     if ProviderAttemptOutcome.DEMO_FIXTURE.value in outcomes and not attempted:
