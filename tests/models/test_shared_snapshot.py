@@ -87,3 +87,16 @@ def test_shared_snapshot_coverage_accepts_gated_before_enablement_dimension_trut
     snapshot = SharedSnapshot.model_validate(payload)
 
     assert snapshot.coverage.dimensions["D6"] == "gated_before_enablement"
+
+
+def test_shared_snapshot_coverage_accepts_not_attempted_dimension_truth():
+    payload = dict(BASE_SNAPSHOT)
+    payload["coverage"] = {
+        "datasets": {"quote": "available"},
+        "dimensions": {"D1": "not_attempted_yet", "D12": "not_attempted_yet"},
+    }
+
+    snapshot = SharedSnapshot.model_validate(payload)
+
+    assert snapshot.coverage.dimensions["D1"] == "not_attempted_yet"
+    assert snapshot.coverage.dimensions["D12"] == "not_attempted_yet"

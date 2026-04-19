@@ -84,8 +84,8 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
 
     status = status_for_run(result["run_id"], root=tmp_path)
     d10_status = status["dimension_matrix"]["D10"]
-    assert d10_status["runtime_state"] == "source_gap"
-    assert d10_status["attempted_providers"]
+    assert d10_status["runtime_state"] == "not_attempted_yet"
+    assert d10_status["attempted_providers"] == []
     deferred_status = status["dimension_matrix"]["D13"]
     assert deferred_status["runtime_state"] == "deferred_runtime"
     assert deferred_status["ref"] is None
@@ -242,17 +242,20 @@ def test_runtime_dimension_matrix_marks_demo_fixture_routes_as_not_attempted_yet
 
 
 def test_runtime_surfaces_not_attempted_coverage_without_source_gap_leakage(tmp_path):
-    result = run_collection("510300", root=tmp_path)
+    result = run_collection("CSI300", root=tmp_path)
 
     status = status_for_run(result["run_id"], root=tmp_path)
-    d10_status = status["dimension_matrix"]["D10"]
-    preview = read_artifact(tmp_path, result["run_id"], "D10")
+    d4_status = status["dimension_matrix"]["D4"]
+    preview = read_artifact(tmp_path, result["run_id"], "D4")
 
-    assert d10_status["runtime_state"] == "not_attempted_yet"
-    assert d10_status["coverage_status"] == "not_attempted_yet"
-    assert status["coverage_summary"]["dimensions"]["D10"] == "not_attempted_yet"
+    assert d4_status["runtime_state"] == "not_attempted_yet"
+    assert d4_status["coverage_status"] == "not_attempted_yet"
+    assert d4_status["source_providers"] == []
+    assert d4_status["fixture_source_providers"] == ["akshare"]
+    assert status["coverage_summary"]["dimensions"]["D4"] == "not_attempted_yet"
     assert preview["preview"]["coverage_status"] == "not_attempted_yet"
-    assert d10_status["attempted_providers"] == []
+    assert preview["preview"]["attempted_providers"] == []
+    assert any(attempt["outcome"] == "demo_fixture" for attempt in d4_status["provider_attempts"])
 
 
 def test_shared_snapshot_preview_keeps_not_attempted_routes_internally_consistent(tmp_path):
@@ -285,18 +288,21 @@ def test_shared_snapshot_preview_keeps_not_attempted_routes_internally_consisten
         assert matrix_entry["runtime_state"] == "not_attempted_yet"
 
 
-def test_shared_snapshot_preview_preserves_source_gap_for_attempted_routes(tmp_path):
-    result = run_collection("00700.HK", root=tmp_path)
+def test_shared_snapshot_preview_preserves_not_attempted_truth_for_scaffold_routes(tmp_path):
+    result = run_collection("600519", root=tmp_path)
 
     snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
     persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
-    d10_matrix_entry = snapshot_preview["preview"]["dimension_matrix"]["D10"]
+    d12_matrix_entry = snapshot_preview["preview"]["dimension_matrix"]["D12"]
 
-    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D10"] == "source_gap"
-    assert persisted_snapshot["coverage"]["dimensions"]["D10"] == "source_gap"
-    assert persisted_snapshot["news_or_sentiment"]["research_digest"]["coverage_status"] == "source_gap"
-    assert d10_matrix_entry["coverage_status"] == "source_gap"
-    assert d10_matrix_entry["runtime_state"] == "source_gap"
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D12"] == "not_attempted_yet"
+    assert persisted_snapshot["coverage"]["dimensions"]["D12"] == "not_attempted_yet"
+    assert persisted_snapshot["financial_data"]["event_rule_metadata"]["coverage_status"] == "not_attempted_yet"
+    assert d12_matrix_entry["coverage_status"] == "not_attempted_yet"
+    assert d12_matrix_entry["runtime_state"] == "not_attempted_yet"
+    assert d12_matrix_entry["attempted_providers"] == []
+    assert d12_matrix_entry["source_providers"] == []
+    assert d12_matrix_entry["fixture_source_providers"] == ["akshare"]
 
 
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
@@ -343,18 +349,28 @@ def test_runtime_dimension_matrix_surfaces_gated_before_enablement_without_sourc
     assert snapshot_preview["preview"]["coverage"]["dimensions"]["D6"] == "gated_before_enablement"
 
 
-def test_runtime_dimension_matrix_keeps_attempted_source_gap_for_non_demo_routes(tmp_path):
-    result = run_collection("00700.HK", root=tmp_path)
+@pytest.mark.parametrize(
+    ("target", "dimension_id"),
+    [("600519", "D1"), ("600519", "D12"), ("600519", "D14"), ("CSI300", "D4")],
+)
+def test_runtime_dimension_matrix_keeps_scaffold_dimensions_honest_about_non_execution(
+    tmp_path,
+    target: str,
+    dimension_id: str,
+):
+    result = run_collection(target, root=tmp_path)
 
     status = status_for_run(result["run_id"], root=tmp_path)
-    d10_status = status["dimension_matrix"]["D10"]
+    dimension_status = status["dimension_matrix"][dimension_id]
 
-    assert d10_status["runtime_state"] == "source_gap"
-    assert d10_status["coverage_status"] == "source_gap"
-    assert d10_status["attempted_providers"] == ["akshare"]
+    assert dimension_status["runtime_state"] == "not_attempted_yet"
+    assert dimension_status["coverage_status"] == "not_attempted_yet"
+    assert dimension_status["attempted_providers"] == []
+    assert dimension_status["source_providers"] == []
+    assert dimension_status["fixture_source_providers"] == ["akshare"]
     assert any(
-        attempt["provider"] == "akshare"
-        and attempt["attempted"] is True
-        and attempt["outcome"] == "insufficient"
-        for attempt in d10_status["provider_attempts"]
+        attempt["provider"] == "representative_fixture"
+        and attempt["attempted"] is False
+        and attempt["outcome"] == "demo_fixture"
+        for attempt in dimension_status["provider_attempts"]
     )

@@ -61,13 +61,15 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True
-    assert read_payload["preview"]["coverage_status"] == "available"
+    assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
+    assert read_payload["preview"]["attempted_providers"] == []
+    assert read_payload["preview"]["source_providers"] == []
+    assert read_payload["preview"]["fixture_source_providers"] == ["akshare"]
 
     dimension_matrix = status_payload["dimension_matrix"]
     _assert_dimension_states(
         dimension_matrix,
-        available=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D12", "D14"],
-        not_attempted=["D9", "D10", "D11", "D16", "D17"],
+        not_attempted=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
         not_applicable=["D15"],
     )
     assert dimension_matrix["D15"]["applicability_code"] == "C"
@@ -110,9 +112,9 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     [
         (
             "00700.HK",
-            ["D1", "D2", "D3", "D4", "D5", "D8", "D12", "D14"],
-            ["D10"],
-            ["D9", "D11", "D16", "D17"],
+            [],
+            [],
+            ["D1", "D2", "D3", "D4", "D5", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
             ["D6"],
             ["D7", "D15"],
             "D6",
@@ -120,9 +122,9 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
         ),
         (
             "CSI300",
-            ["D1", "D2", "D5", "D8", "D12", "D14"],
-            ["D4"],
-            ["D9", "D11", "D16", "D17"],
+            [],
+            [],
+            ["D1", "D2", "D4", "D5", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
             [],
             ["D3", "D6", "D7", "D10", "D15"],
             "D3",
@@ -130,13 +132,13 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
         ),
         (
             "510300",
-            ["D1", "D2", "D3", "D5", "D6", "D8", "D12", "D14"],
-            ["D4", "D7"],
-            ["D9", "D10", "D11", "D16", "D17"],
+            [],
+            [],
+            ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
             [],
             ["D15"],
             "D7",
-            "source_gap",
+            "not_attempted_yet",
         ),
     ],
 )
@@ -166,7 +168,8 @@ def test_hk_equity_index_etf_acceptance_matrix(
     assert status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True
-    assert read_payload["preview"]["coverage_status"] == "available"
+    assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
+    assert read_payload["preview"]["attempted_providers"] == []
 
     dimension_matrix = status_payload["dimension_matrix"]
     _assert_dimension_states(

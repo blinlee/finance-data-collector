@@ -1,5 +1,6 @@
 import pytest
 
+from finance_data_collector.providers.ah_public import build_ah_public_route
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.governance import (
     build_fallback_context,
@@ -110,9 +111,17 @@ def test_registry_exposes_runtime_route_plan_surface_for_task3_dimensions():
     assert routes[0].attempt_evidence == "gated_before_enablement"
 
 
+def test_registry_exposes_representative_fixture_route_plan_for_scaffold_dimensions():
+    routes = resolve_runtime_routes("D1", "a_share_equity")
+
+    assert len(routes) == 1
+    assert routes[0].provider == "representative_fixture"
+    assert routes[0].attempt_evidence == "demo_fixture"
+
+
 def test_governance_materializes_attempts_from_route_plan_without_artifact_sources():
     attempts = build_provider_attempts_from_routes(
-        resolve_runtime_routes("D10", "hk_equity"),
+        [build_ah_public_route(dimension_id="D1", target_class="a_share_equity")],
         coverage_status="source_gap",
     )
 
@@ -124,7 +133,7 @@ def test_governance_materializes_attempts_from_route_plan_without_artifact_sourc
 
 def test_execution_truth_does_not_claim_attempted_provider_when_mainline_never_ran():
     attempts = build_provider_attempts_from_execution(
-        resolve_runtime_routes("D10", "hk_equity"),
+        [build_ah_public_route(dimension_id="D1", target_class="a_share_equity")],
         coverage_status="source_gap",
         mainline_executed=False,
     )
@@ -137,7 +146,7 @@ def test_execution_truth_does_not_claim_attempted_provider_when_mainline_never_r
 
 def test_execution_truth_marks_attempted_provider_when_mainline_did_run():
     attempts = build_provider_attempts_from_execution(
-        resolve_runtime_routes("D10", "hk_equity"),
+        [build_ah_public_route(dimension_id="D1", target_class="a_share_equity")],
         coverage_status="source_gap",
         mainline_executed=True,
     )

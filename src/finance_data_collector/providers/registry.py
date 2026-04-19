@@ -205,6 +205,35 @@ _DEMO_FIXTURE_ROUTE_DETAILS: dict[tuple[str, str], str] = {
     ),
 }
 
+_REPRESENTATIVE_STRUCTURED_ROUTE_SUBJECTS = {
+    "D1": "quote snapshot",
+    "D2": "price window",
+    "D3": "fundamentals",
+    "D4": "valuation ratio",
+    "D5": "industry/context",
+    "D6": "fund-flow",
+    "D7": "market-structure",
+    "D8": "market-heat",
+    "D10": "research",
+    "D12": "event/rule metadata",
+    "D14": "index benchmark",
+}
+
+_REPRESENTATIVE_STRUCTURED_DIMENSIONS_BY_TARGET = {
+    "a_share_equity": ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D12", "D14"),
+    "hk_equity": ("D1", "D2", "D3", "D4", "D5", "D8", "D10", "D12", "D14"),
+    "index": ("D1", "D2", "D4", "D5", "D8", "D12", "D14"),
+    "etf": ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D10", "D12", "D14"),
+}
+
+for target_class, dimension_ids in _REPRESENTATIVE_STRUCTURED_DIMENSIONS_BY_TARGET.items():
+    for dimension_id in dimension_ids:
+        subject = _REPRESENTATIVE_STRUCTURED_ROUTE_SUBJECTS[dimension_id]
+        _DEMO_FIXTURE_ROUTE_DETAILS[(dimension_id, target_class)] = (
+            f"representative {subject} payloads are retained only as fallback demo fixtures "
+            f"until the mainline {subject} route is actually attempted"
+        )
+
 _ROUTE_OVERRIDES: dict[tuple[str, str], list[ProviderRuntimeRoute]] = {
     ("D6", "hk_equity"): [
         build_jin10_gated_route(
