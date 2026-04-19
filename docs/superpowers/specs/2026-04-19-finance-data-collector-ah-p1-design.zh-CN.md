@@ -230,6 +230,34 @@ fallback 可以存在，但必须显式，且不能暗中改变主设计口径�
 - P1 也**不是**“只搭个壳，把维度实现留空”；
 - P1 **是**“对每个维度冻结交付基线，并要求诚实状态表达”。
 
+### 7.5 P1 target-family × dimension applicability matrix
+
+为了进一步防止 planner 自由发挥，P1 还要冻结一张针对代表性目标类的紧凑 applicability matrix。
+
+图例：
+
+- `A` = P1 应产出 artifact
+- `C` = 条件性应产出 artifact；若条件不满足，应返回 `not_applicable`
+- `G` = 业务语义成立，但受市场 / source 约束；builder 必须存在，但运行时可返回 artifact 或诚实 `source_gap`
+- `N` = P1 默认 `not_applicable`
+- `D` = P1 runtime 明确 defer
+
+| 目标类 \ 维度 | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8 | D9 | D10 | D11 | D12 | D13 | D14 | D15 | D16 | D17 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A 股 equity | A | A | A | A | A | A | A | A | A | A | A | A | D | A | C | A | A |
+| H 股 equity | A | A | A | A | A | G | N | A | A | G | A | A | D | A | N | A | A |
+| Index | A | A | N | G | A | N | N | A | A | N | A | A | D | A | N | A | A |
+| ETF | A | A | A | G | A | A | G | A | A | G | A | A | D | A | N | A | A |
+
+适用性说明：
+
+- 对 `ETF`，D3 指 fund / manager / product basics 风格的基础信息，而不是 corporate issuer fundamentals。
+- 对 `Index`，D4 允许采用 index-level aggregate / proxy valuation 语义；如果免费路线拿不到，应返回诚实 `source_gap`，而不是 `not_applicable`。
+- 对 `H 股 equity`，D6 与 D10 明确冻结为 `G` 而不是 `N`：它们仍属于 P1 runtime 意图的一部分，只是 planner 必须预留 source-availability 不确定性。
+- 对 `ETF`，D7 冻结为 `G`：只要交易所 / 产品语义支持，就应有 runtime path；若免费路线薄弱，可返回诚实 gap。
+- 对 D15，只有存在可转债联动语义的 A 股 equity 才应产出 artifact；其余目标必须返回 `not_applicable`。
+- 若继承的 v2 文档里有更宽泛的语义讨论，发生冲突时以本节 7.5 作为 P1 planning surface 的权威口径。
+
 ## 8. 分层架构
 
 P1 分三层：
@@ -658,16 +686,22 @@ P1 的主链路验收 **不要求** `rule_packet` 在每次 run 中默认生成�
 
 ### 17.5 代表性目标验收矩阵
 
-为了让实施规划可执行而不是只停在概念层，P1 必须至少在以下代表性目标类上证明主链路：
+为了让实施规划可执行而不是只停在概念层，P1 必须至少在以下代表性目标类上证明主链路。
+
+对下表每一行，都适用以下验收规则：
+
+- Section 7.5 里标为 `A` 的格子，必须产出非空 artifact；
+- 标为 `C` 的格子，必须产出非空 artifact，或显式返回 `not_applicable` 并说明触发条件不成立；
+- 标为 `G` 的格子，必须产出非空 artifact，或显式返回 `source_gap`；
+- 标为 `N` 的格子，必须返回 `not_applicable`；
+- 标为 `D` 的格子，必须明确解释为 P1 runtime 有意 defer。
 
 | 代表性目标类 | 最小证明义务 |
 |---|---|
-| A 股 equity | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；所有未 defer 的维度都要么有 artifact，要么给出诚实状态 |
-| H 股 equity | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；所有未 defer 的维度都要么有 artifact，要么给出诚实状态 |
-| index | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；issuer-style 维度允许合法返回 `not_applicable` |
-| ETF | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；issuer-style 或可转债联动维度允许合法返回 `not_applicable` |
-
-对以上全部行，D13 在 P1 runtime 中继续明确 defer。
+| A 股 equity | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D3/D4/D5/D6/D7/D8/D9/D10/D11/D12/D14/D16/D17 为 `A`；D15 为 `C`；D13 为 `D` |
+| H 股 equity | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D3/D4/D5/D8/D9/D11/D12/D14/D16/D17 为 `A`；D6/D10 为 `G`；D7/D15 为 `N`；D13 为 `D` |
+| Index | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D5/D8/D9/D11/D12/D14/D16/D17 为 `A`；D4 为 `G`；D3/D6/D7/D10/D15 为 `N`；D13 为 `D` |
+| ETF | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D3/D5/D6/D8/D9/D11/D12/D14/D16/D17 为 `A`；D4/D7/D10 为 `G`；D15 为 `N`；D13 为 `D` |
 
 ### 17.6 边界纪律完成
 
