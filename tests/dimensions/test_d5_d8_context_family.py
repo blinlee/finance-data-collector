@@ -8,6 +8,7 @@ from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.dimensions.d5_industry_board_concept import D5_PUBLIC_ADAPTER, build_d5, build_d5_from_public
 from finance_data_collector.dimensions.d6_fund_flow import D6_PUBLIC_ADAPTER, build_d6, build_d6_from_public
+from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 
 
 @pytest.fixture
@@ -129,6 +130,30 @@ def test_d5_d6_public_adapter_stubs_are_explicit(
     assert adapter.provider_id == "akshare"
     assert adapter.dimension_id == artifact.metadata.dimension_id
     assert artifact.sources[0].provider_id == adapter.provider_id
+    assert artifact.sources[0].role is ProviderRole.PRIMARY
+    assert artifact.sources[0].activation_policy is ActivationPolicy.DEFAULT_ENABLED
+    assert artifact.sources[0].provenance is ProvenanceClass.PUBLIC_API
+
+
+def test_d5_noncanonical_payload_does_not_report_available(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d5(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        context={"unrelated": "value"},
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public industry/context route did not return usable data"]
+    assert artifact.data == {
+        "industry": {},
+        "board": {},
+        "concepts": [],
+        "peers": [],
+    }
 
 
 def test_d6_index_target_is_not_applicable(fake_index_target: TargetContext, as_of: datetime):
