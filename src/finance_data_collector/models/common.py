@@ -10,6 +10,22 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+def validate_relative_artifact_path(value: str) -> str:
+    if value.startswith("/"):
+        msg = "artifact refs must stay relative to the run workspace"
+        raise ValueError(msg)
+    if value.endswith("/"):
+        msg = "artifact refs must point to an explicit file, not a directory"
+        raise ValueError(msg)
+    if "*" in value:
+        msg = "artifact refs must not use wildcards"
+        raise ValueError(msg)
+    if ".." in PurePosixPath(value).parts:
+        msg = "artifact refs must not escape the run workspace"
+        raise ValueError(msg)
+    return value
+
+
 class TimeRange(ContractModel):
     start_date: date
     end_date: date
@@ -38,16 +54,4 @@ class ArtifactRef(ContractModel):
     @field_validator("path")
     @classmethod
     def validate_explicit_file_path(cls, value: str) -> str:
-        if value.startswith("/"):
-            msg = "artifact refs must stay relative to the run workspace"
-            raise ValueError(msg)
-        if value.endswith("/"):
-            msg = "artifact refs must point to an explicit file, not a directory"
-            raise ValueError(msg)
-        if "*" in value:
-            msg = "artifact refs must not use wildcards"
-            raise ValueError(msg)
-        if ".." in PurePosixPath(value).parts:
-            msg = "artifact refs must not escape the run workspace"
-            raise ValueError(msg)
-        return value
+        return validate_relative_artifact_path(value)

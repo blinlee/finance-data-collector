@@ -5,7 +5,7 @@ from datetime import datetime
 from pydantic import Field, field_validator
 
 from finance_data_collector.enums import ArtifactFormat, CoverageStatus, ExecutionRole
-from finance_data_collector.models.common import ContractModel
+from finance_data_collector.models.common import ContractModel, validate_relative_artifact_path
 
 
 class ArtifactIndexEntry(ContractModel):
@@ -28,6 +28,11 @@ class ArtifactIndexEntry(ContractModel):
             msg = "artifact entry fields must not be blank"
             raise ValueError(msg)
         return value
+
+    @field_validator("path")
+    @classmethod
+    def validate_relative_path(cls, value: str) -> str:
+        return validate_relative_artifact_path(value)
 
 
 class ArtifactIndex(ContractModel):

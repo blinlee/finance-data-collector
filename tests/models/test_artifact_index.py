@@ -36,6 +36,32 @@ def test_artifact_index_requires_coverage_status_per_artifact():
         )
 
 
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "/tmp/escape.json",
+        "../escape.json",
+        "dimensions/*",
+        "dimensions/",
+    ],
+)
+def test_artifact_index_rejects_non_explicit_workspace_relative_paths(bad_path: str):
+    artifact = dict(BASE_ARTIFACT)
+    artifact["path"] = bad_path
+
+    with pytest.raises(ValidationError):
+        ArtifactIndex.model_validate(
+            {
+                "schema_version": "2026-04-19.shared-runtime-v1",
+                "run_id": "run_001",
+                "generated_at": "2026-04-19T09:41:00+08:00",
+                "request_ref": "request.json",
+                "shared_snapshot_ref": "shared_snapshot.json",
+                "artifacts": [artifact],
+            }
+        )
+
+
 def test_artifact_index_preserves_coverage_source_and_inclusion_semantics():
     index = ArtifactIndex.model_validate(
         {
