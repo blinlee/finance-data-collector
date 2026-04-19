@@ -587,6 +587,26 @@ def _surfaced_coverage_status(coverage_status: CoverageStatus | None, *, runtime
     return coverage_status.value
 
 
+def _shared_snapshot_dimension_coverage(records: list[DimensionRecord]) -> dict[str, str]:
+    coverage: dict[str, str] = {}
+    for record in records:
+        if not record.included_in_shared_snapshot:
+            continue
+        surfaced = _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state)
+        if surfaced is not None:
+            coverage[record.dimension_id] = surfaced
+    return coverage
+
+
+def _shared_snapshot_section_coverage_status(
+    dimension_id: str,
+    payload: dict[str, Any],
+    *,
+    surfaced_dimension_coverage: dict[str, str],
+) -> str | None:
+    return surfaced_dimension_coverage.get(dimension_id, payload.get("coverage_status"))
+
+
 def _dimension_provider_attempts(
     *,
     dimension_id: str,
@@ -848,7 +868,9 @@ def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any
     return {record.dimension_id: _dimension_matrix_entry(record) for record in records}
 
 
-def _shared_snapshot_sections(payloads: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def _shared_snapshot_sections(
+    payloads: dict[str, dict[str, Any]], *, surfaced_dimension_coverage: dict[str, str]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     d1 = payloads["D1"]
     d2 = payloads["D2"]
     d3 = payloads["D3"]
@@ -874,50 +896,107 @@ def _shared_snapshot_sections(payloads: dict[str, dict[str, Any]]) -> tuple[dict
         },
         "market_heat": d8["data"]["heat_snapshot"],
         "global_regime": {
-            "coverage_status": d17["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D17",
+                d17,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "relative_value_factors": d17["data"]["relative_value_factors"],
         },
     }
     financial_data = {
         "fundamentals": {
-            "coverage_status": d3["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D3",
+                d3,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "profile_type": d3["data"]["profile_type"],
         },
         "valuation": {
-            "coverage_status": d4["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D4",
+                d4,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "valuation_basis": d4["data"]["valuation_basis"],
         },
         "industry_context": d5["data"],
         "fund_flow": {
-            "coverage_status": d6["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D6",
+                d6,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "missing_reasons": d6["state"]["missing_reasons"],
         },
         "market_structure": {
-            "coverage_status": d7["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D7",
+                d7,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "missing_reasons": d7["state"]["missing_reasons"],
         },
         "event_rule_metadata": {
-            "coverage_status": d12["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D12",
+                d12,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "event_keys": sorted(d12["data"]["event_metadata"].keys()),
             "rule_keys": sorted(d12["data"]["rule_metadata"].keys()),
         },
         "index_benchmark": {
-            "coverage_status": d14["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D14",
+                d14,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "target_market": d14["data"]["target_market"],
         },
         "convertible_linkage": {
-            "coverage_status": d15["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D15",
+                d15,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "missing_reasons": d15["state"]["missing_reasons"],
         },
     }
     news_or_sentiment = {
-        "news_digest": {"coverage_status": d9["coverage_status"], "entry_count": len(d9["entries"])},
-        "research_digest": {"coverage_status": d10["coverage_status"], "entry_count": len(d10["entries"])},
+        "news_digest": {
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D9",
+                d9,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
+            "entry_count": len(d9["entries"]),
+        },
+        "research_digest": {
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D10",
+                d10,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
+            "entry_count": len(d10["entries"]),
+        },
         "sentiment_digest": {
-            "coverage_status": d11["coverage_status"],
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D11",
+                d11,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
             "topic_count": len(d11["top_topics"]),
         },
-        "external_context": {"coverage_status": d16["coverage_status"], "entry_count": len(d16["entries"])},
+        "external_context": {
+            "coverage_status": _shared_snapshot_section_coverage_status(
+                "D16",
+                d16,
+                surfaced_dimension_coverage=surfaced_dimension_coverage,
+            ),
+            "entry_count": len(d16["entries"]),
+        },
     }
     return market_data, financial_data, news_or_sentiment
 
@@ -961,8 +1040,12 @@ def _build_shared_snapshot(
     payloads: dict[str, dict[str, Any]],
     generated_at: datetime,
 ) -> SharedSnapshot:
-    market_data, financial_data, news_or_sentiment = _shared_snapshot_sections(payloads)
     dimension_matrix = _dimension_matrix(records)
+    surfaced_dimension_coverage = _shared_snapshot_dimension_coverage(records)
+    market_data, financial_data, news_or_sentiment = _shared_snapshot_sections(
+        payloads,
+        surfaced_dimension_coverage=surfaced_dimension_coverage,
+    )
     built_records = [record for record in records if record.included_in_shared_snapshot]
     registry_target_context = _registry_backed_target_context(
         layout,
@@ -995,11 +1078,7 @@ def _build_shared_snapshot(
         },
         coverage=SharedSnapshotCoverage(
             datasets=datasets,
-            dimensions={
-                record.dimension_id: record.coverage_status
-                for record in built_records
-                if record.coverage_status is not None
-            },
+            dimensions=surfaced_dimension_coverage,
         ),
     )
 
@@ -1727,12 +1806,22 @@ def _artifact_index_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _shared_snapshot_preview(payload: dict[str, Any]) -> dict[str, Any]:
     metadata = payload["metadata"]
+    dimension_matrix = metadata.get("dimension_matrix", {})
+    coverage = dict(payload.get("coverage", {}))
+    coverage_dimensions = dict(coverage.get("dimensions", {}))
+    for dimension_id, entry in dimension_matrix.items():
+        if not isinstance(entry, dict):
+            continue
+        surfaced = entry.get("coverage_status")
+        if surfaced is not None:
+            coverage_dimensions[dimension_id] = surfaced
+    coverage["dimensions"] = coverage_dimensions
     return {
         "target_context": metadata["target_context"],
         "identity_registry_ref": metadata.get("identity_registry_ref"),
-        "coverage": payload["coverage"],
+        "coverage": coverage,
         "dimension_refs": metadata.get("dimension_artifacts", []),
-        "dimension_matrix": metadata.get("dimension_matrix", {}),
+        "dimension_matrix": dimension_matrix,
     }
 
 

@@ -244,6 +244,34 @@ def test_runtime_surfaces_not_attempted_coverage_without_source_gap_leakage(tmp_
     assert d10_status["attempted_providers"] == []
 
 
+def test_shared_snapshot_preview_keeps_not_attempted_routes_internally_consistent(tmp_path):
+    result = run_collection("510300", root=tmp_path)
+
+    snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
+    persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
+    d10_matrix_entry = snapshot_preview["preview"]["dimension_matrix"]["D10"]
+
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D10"] == "not_attempted_yet"
+    assert persisted_snapshot["coverage"]["dimensions"]["D10"] == "not_attempted_yet"
+    assert persisted_snapshot["news_or_sentiment"]["research_digest"]["coverage_status"] == "not_attempted_yet"
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D10"] == d10_matrix_entry["coverage_status"]
+    assert d10_matrix_entry["runtime_state"] == "not_attempted_yet"
+
+
+def test_shared_snapshot_preview_preserves_source_gap_for_attempted_routes(tmp_path):
+    result = run_collection("00700.HK", root=tmp_path)
+
+    snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
+    persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
+    d10_matrix_entry = snapshot_preview["preview"]["dimension_matrix"]["D10"]
+
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D10"] == "source_gap"
+    assert persisted_snapshot["coverage"]["dimensions"]["D10"] == "source_gap"
+    assert persisted_snapshot["news_or_sentiment"]["research_digest"]["coverage_status"] == "source_gap"
+    assert d10_matrix_entry["coverage_status"] == "source_gap"
+    assert d10_matrix_entry["runtime_state"] == "source_gap"
+
+
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
     first = run_collection(
         "600519",

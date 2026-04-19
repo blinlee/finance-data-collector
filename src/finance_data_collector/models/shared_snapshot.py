@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
@@ -40,7 +40,7 @@ class SharedSnapshotMetadata(ContractModel):
 
 class SharedSnapshotCoverage(ContractModel):
     datasets: dict[str, CoverageStatus] = Field(default_factory=dict)
-    dimensions: dict[str, CoverageStatus] = Field(default_factory=dict)
+    dimensions: dict[str, CoverageStatus | Literal["not_attempted_yet"]] = Field(default_factory=dict)
 
 
 class SharedSnapshot(ContractModel):
