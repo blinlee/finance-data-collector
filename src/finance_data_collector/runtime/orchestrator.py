@@ -165,6 +165,8 @@ _DEFERRED_DIMENSIONS = {
 }
 
 _DIGEST_DIMENSIONS = {"D9", "D10", "D11", "D16"}
+_TARGET_SCOPE_PREFIX = "scope_"
+_LEGACY_RUN_PREFIX = "run_"
 
 
 @dataclass(frozen=True)
@@ -259,7 +261,7 @@ def derive_target_scope_id(target: str) -> str:
 
 
 def derive_target_scope_id_from_normalized(normalized: NormalizedTarget) -> str:
-    return f"run_{_scope_slug_for(normalized)}"
+    return f"{_TARGET_SCOPE_PREFIX}{_scope_slug_for(normalized)}"
 
 
 def derive_execution_run_id(normalized: NormalizedTarget, clock: str, nonce: str) -> str:
@@ -278,11 +280,12 @@ def derive_execution_run_id(normalized: NormalizedTarget, clock: str, nonce: str
 
 
 def derive_run_id(target: str) -> str:
-    return derive_target_scope_id(target)
+    normalized = normalize_target(target)
+    return derive_run_id_from_normalized(normalized)
 
 
 def derive_run_id_from_normalized(normalized: NormalizedTarget) -> str:
-    return derive_target_scope_id_from_normalized(normalized)
+    return f"{_LEGACY_RUN_PREFIX}{_scope_slug_for(normalized)}"
 
 
 def _execution_clock_token(moment: datetime) -> str:
@@ -370,22 +373,30 @@ def resolve_run_id(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> str
         safe_identifier = None
 
     if safe_identifier is not None:
+        if safe_identifier.startswith(_TARGET_SCOPE_PREFIX):
+            latest_run_id = _load_latest_run_id(root_path, target_scope_id=safe_identifier)
+            if latest_run_id is not None:
+                return latest_run_id
+            return safe_identifier
+
         candidate = root_path / "runs" / safe_identifier
         if candidate.exists() and candidate.is_dir():
             return safe_identifier
 
-        latest_run_id = _load_latest_run_id(root_path, target_scope_id=safe_identifier)
-        if latest_run_id is not None:
-            return latest_run_id
-
-        if safe_identifier.startswith("run_"):
+        if safe_identifier.startswith(_LEGACY_RUN_PREFIX):
             return safe_identifier
 
     target_scope_id = derive_target_scope_id(identifier)
     latest_run_id = _load_latest_run_id(root_path, target_scope_id=target_scope_id)
     if latest_run_id is not None:
         return latest_run_id
-    return target_scope_id
+
+    legacy_run_id = derive_run_id(identifier)
+    legacy_candidate = root_path / "runs" / legacy_run_id
+    if legacy_candidate.exists() and legacy_candidate.is_dir():
+        return legacy_run_id
+
+    return legacy_run_id
 
 
 def _build_request(target: str, normalized: NormalizedTarget) -> Request:

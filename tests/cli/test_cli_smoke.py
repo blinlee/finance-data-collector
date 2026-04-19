@@ -35,7 +35,7 @@ def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_pa
     assert payload["action"] == "run"
     assert payload["ok"] is True
     assert payload["run_id"].startswith("run_")
-    assert payload["target_scope_id"].startswith("run_")
+    assert payload["target_scope_id"].startswith("scope_")
     assert payload["target_scope_id"] != payload["run_id"]
     assert payload["artifact_count"] == 16
     assert len(payload["artifact_refs"]) == payload["artifact_count"]
