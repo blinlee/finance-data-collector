@@ -128,7 +128,7 @@ Use:
 
 ```bash
 fdc run 600519 --out artifacts --packet --packet-master-id technical_analyst
-fdc read run_cn_equity_600519 rule_packet:technical_analyst --out artifacts
+fdc read <run_id> rule_packet:technical_analyst --out artifacts
 ```
 
 If more than one packet exists for a run, use `rule_packet:<master_id>` instead of the generic `rule_packet` selector.

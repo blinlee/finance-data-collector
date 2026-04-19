@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -30,8 +31,12 @@ def test_cli_exposes_required_command_families(runner: CliRunner):
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
-    for name in ["resolve", "run", "status", "locate", "read", "explain"]:
-        assert name in result.stdout
+    command_names = {
+        match.group(1)
+        for line in result.stdout.splitlines()
+        if (match := re.match(r"^│\s+([a-z]+)\s{2,}", line))
+    }
+    assert command_names == {"resolve", "run", "status", "locate", "read", "explain"}
 
 
 def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_path):
