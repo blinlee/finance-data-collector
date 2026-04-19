@@ -28,6 +28,24 @@ BASE_ENTRY = {
     "history_capability": True,
 }
 
+LEGACY_FLAT_ENTRY = {
+    "canonical_id": "equity.cn.600519",
+    "normalized_code": "600519",
+    "symbol": "SH600519",
+    "display_name": "贵州茅台",
+    "asset_type": "equity",
+    "market": "cn_a",
+    "exchange": "SSE",
+    "currency": "CNY",
+    "timezone": "Asia/Shanghai",
+    "provider_symbols": {"akshare": "600519"},
+    "primary_source": "akshare",
+    "updated_at": "2026-04-19T09:30:00+08:00",
+    "fallback_sources": ["efinance"],
+    "snapshot_capability": True,
+    "history_capability": True,
+}
+
 
 @pytest.mark.parametrize(
     "missing_field",
@@ -70,12 +88,24 @@ def test_shared_canonical_identity_registry_accepts_minimum_contract_shape():
     assert entry.history_capability is True
 
 
+def test_identity_registry_entry_accepts_legacy_flat_identity_shape():
+    entry = SharedCanonicalIdentityRegistryEntry.model_validate(LEGACY_FLAT_ENTRY)
+
+    assert entry.canonical_identity.canonical_id == "equity.cn.600519"
+    assert entry.canonical_identity.normalized_code == "600519"
+    assert entry.canonical_identity.symbol == "SH600519"
+    assert entry.canonical_identity.display_name == "贵州茅台"
+    assert entry.canonical_identity.asset_type is AssetType.EQUITY
+    assert entry.canonical_identity.market is Market.CN_A
+    assert entry.provider_symbols == {"akshare": "600519"}
+
+
 def test_shared_canonical_identity_registry_accepts_legacy_records_alias():
     registry = SharedCanonicalIdentityRegistry.model_validate(
         {
             "schema_version": "2026-04-19.shared-runtime-v1",
             "generated_at": "2026-04-19T09:31:00+08:00",
-            "records": [BASE_ENTRY],
+            "records": [LEGACY_FLAT_ENTRY],
         }
     )
 

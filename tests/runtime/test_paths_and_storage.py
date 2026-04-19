@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -97,3 +98,24 @@ def test_storage_helpers_persist_json_and_markdown_with_locations(tmp_path):
     assert persisted_md.path.read_text(encoding="utf-8") == "# Digest\n\nReady\n"
     assert persisted_json.ref == dimension.ref
     assert persisted_md.ref == digest.ref
+
+
+def test_persist_json_uses_atomic_replace(tmp_path, monkeypatch):
+    layout = build_runtime_layout(tmp_path, run_id="run_demo_004")
+    dimension = layout.dimension_location("D9.news_digest", "json")
+    persist_json(dimension, {"headline_count": 1})
+
+    replace_calls: list[tuple[str, str]] = []
+    original_replace = Path.replace
+
+    def tracking_replace(self: Path, target: Path):
+        replace_calls.append((self.as_posix(), Path(target).as_posix()))
+        return original_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", tracking_replace)
+
+    persist_json(dimension, {"headline_count": 3})
+
+    assert replace_calls, "persist_json should replace the destination atomically"
+    assert replace_calls[-1][1] == dimension.path.as_posix()
+    assert json.loads(dimension.path.read_text(encoding="utf-8")) == {"headline_count": 3}

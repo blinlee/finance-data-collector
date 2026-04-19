@@ -58,6 +58,7 @@ from finance_data_collector.runtime.paths import (
     locate_from_ref,
 )
 from finance_data_collector.runtime.storage import (
+    exclusive_artifact_lock,
     load_json,
     load_json_if_exists,
     load_model_if_exists,
@@ -496,15 +497,16 @@ def persist_shared_registry(
     target_context: TargetContext,
     generated_at: datetime,
 ) -> SharedCanonicalIdentityRegistry:
-    registry = _load_shared_registry_or_empty(layout, generated_at=generated_at)
-    entry = _build_shared_registry_entry(
-        normalized,
-        target_context=target_context,
-        updated_at=generated_at,
-    )
-    updated_registry = registry.upsert(entry, generated_at=generated_at)
-    persist_json(layout.shared_registry, updated_registry)
-    return updated_registry
+    with exclusive_artifact_lock(layout.shared_registry):
+        registry = _load_shared_registry_or_empty(layout, generated_at=generated_at)
+        entry = _build_shared_registry_entry(
+            normalized,
+            target_context=target_context,
+            updated_at=generated_at,
+        )
+        updated_registry = registry.upsert(entry, generated_at=generated_at)
+        persist_json(layout.shared_registry, updated_registry)
+        return updated_registry
 
 
 def _safe_status_message(

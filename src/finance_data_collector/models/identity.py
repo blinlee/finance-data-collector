@@ -60,6 +60,37 @@ class SharedCanonicalIdentityRegistryEntry(ContractModel):
     snapshot_capability: bool | None = None
     history_capability: bool | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_flat_identity_payload(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or "canonical_identity" in data:
+            return data
+
+        canonical_identity_fields = (
+            "canonical_id",
+            "normalized_code",
+            "symbol",
+            "display_name",
+            "asset_type",
+            "market",
+            "exchange",
+            "currency",
+            "timezone",
+        )
+        canonical_identity = {
+            field_name: data[field_name]
+            for field_name in canonical_identity_fields
+            if field_name in data
+        }
+        if not canonical_identity:
+            return data
+
+        payload = dict(data)
+        for field_name in canonical_identity:
+            payload.pop(field_name, None)
+        payload["canonical_identity"] = canonical_identity
+        return payload
+
     @field_validator("primary_source")
     @classmethod
     def validate_primary_source(cls, value: str) -> str:

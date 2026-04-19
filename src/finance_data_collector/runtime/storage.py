@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import json
+import os
+import tempfile
 from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
@@ -26,12 +30,42 @@ def _json_default(value: Any) -> Any:
     raise TypeError(msg)
 
 
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_path_raw = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        text=True,
+    )
+    temp_path = Path(temp_path_raw)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp_path.replace(path)
+    finally:
+        if temp_path.exists():
+            temp_path.unlink()
+
+
+@contextmanager
+def exclusive_artifact_lock(location: ArtifactLocation):
+    lock_path = location.path.with_name(f".{location.path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def persist_json(location: ArtifactLocation, payload: Any) -> ArtifactLocation:
-    location.path.parent.mkdir(parents=True, exist_ok=True)
-    location.path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=_json_default)
-        + "\n",
-        encoding="utf-8",
+    _atomic_write_text(
+        location.path,
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=_json_default) + "\n",
     )
     return location
 
