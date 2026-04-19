@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -9,6 +10,13 @@ from finance_data_collector.cli import app
 @pytest.fixture()
 def runner() -> CliRunner:
     return CliRunner()
+
+
+def test_project_skill_assets_exist():
+    assert Path("SKILL.md").exists()
+    assert Path("references/quickstart.md").exists()
+    assert Path("references/artifact-interpretation.md").exists()
+    assert Path("references/known-limitations.md").exists()
 
 
 def test_cli_exposes_required_command_families(runner: CliRunner):

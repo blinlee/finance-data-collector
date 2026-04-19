@@ -1,3 +1,166 @@
 # finance-data-collector
 
-Bootstrap baseline for the finance data collector project.
+Artifact-centered A/H P1 finance data collector baseline.
+
+This repository ships a thin Typer CLI over a local artifact runtime. It normalizes a small supported target set, builds the representative 17-dimension run envelope, writes artifacts to disk, and exposes compact control-plane commands for inspection and drill-down.
+
+## Current scope
+
+Supported runtime target families:
+
+- CN A-share equities
+- HK equities
+- CN indexes
+- CN ETFs
+
+Current CLI command families:
+
+- `resolve`
+- `run`
+- `status`
+- `locate`
+- `read`
+- `explain`
+
+Important honesty notes:
+
+- D13 remains intentionally `deferred_runtime`
+- digest-first dimensions (`D9`, `D10`, `D11`, `D16`) persist Markdown + JSON sidecar pairs
+- gated / partial / degraded providers stay visible in runtime metadata instead of being silently promoted
+
+## Install locally
+
+### Minimal install
+
+```bash
+python -m pip install -e .
+```
+
+### Dev / test install
+
+```bash
+python -m pip install -e '.[dev]'
+```
+
+This installs the `fdc` console command.
+If your shell still says `fdc: command not found`, activate the same Python environment or prepend that interpreter's bin directory to `PATH`.
+
+## Verify the CLI
+
+```bash
+fdc --help
+```
+
+You should see the six command families listed above.
+
+## Basic usage
+
+### Resolve a target
+
+```bash
+fdc resolve 600519
+fdc resolve 00700.HK
+fdc resolve CSI300
+fdc resolve 510300
+```
+
+Use `resolve` when the input form may be ambiguous. Bare codes such as `000300` are intentionally rejected if they could mean more than one target family.
+
+### Run the representative collection flow
+
+```bash
+fdc run 600519 --out artifacts
+```
+
+Typical response fields:
+
+- `run_id`
+- `request_ref`
+- `artifact_index_ref`
+- `shared_snapshot_ref`
+- `packet_ref`
+- `artifact_count`
+- `artifact_refs`
+
+### Check run status
+
+```bash
+fdc status 600519 --out artifacts
+```
+
+Use `status` to inspect:
+
+- `coverage_summary`
+- `dimension_matrix`
+- per-dimension `runtime_state`
+- indexed artifact ids for the run
+
+### Drill into one artifact
+
+```bash
+fdc locate 600519 D1 --out artifacts
+fdc read 600519 D1 --out artifacts
+fdc explain 600519 D1 --out artifacts
+```
+
+Use:
+
+- `locate` for the concrete file path/ref
+- `read` for a compact preview surface
+- `explain` for the artifact role or honesty-state reason
+
+### Generate an optional rule packet
+
+```bash
+fdc run 600519 --out artifacts --packet --packet-master-id technical_analyst
+fdc read run_cn_equity_600519 rule_packet:technical_analyst --out artifacts
+```
+
+If more than one packet exists for a run, use `rule_packet:<master_id>` instead of the generic `rule_packet` selector.
+
+## Artifact layout
+
+A representative run writes under the chosen `--out` root:
+
+```text
+artifacts/
+└── runs/<run_id>/
+    ├── request.json
+    ├── artifact_index.json
+    ├── shared_snapshot.json
+    ├── dimensions/
+    │   ├── D1_quote_snapshot.json
+    │   ├── D9_news_events.md
+    │   ├── D9_news_events_index.json
+    │   └── ...
+    └── rule_packets/
+        └── <master_id>.json
+```
+
+Notes:
+
+- `artifact_index.json` and `shared_snapshot.json` are navigation / control-plane artifacts
+- digest-first dimensions are indexed by sidecar JSON, not by the Markdown digest
+- D13 stays visible in `dimension_matrix` but does not materialize a runtime file in P1
+
+## Local verification
+
+Run the full test suite:
+
+```bash
+pytest -q
+```
+
+Useful focused smoke checks:
+
+```bash
+pytest tests/cli/test_cli_smoke.py -q
+fdc --help
+```
+
+## More operator guidance
+
+- `SKILL.md` — agent-facing usage contract
+- `references/quickstart.md` — target-family workflows
+- `references/artifact-interpretation.md` — how to read structured-first vs digest-first outputs
+- `references/known-limitations.md` — gated / partial / degraded routes and other honesty limits

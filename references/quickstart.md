@@ -1,0 +1,176 @@
+# Quickstart
+
+## 1. Install locally
+
+```bash
+python -m pip install -e '.[dev]'
+```
+
+This installs the `fdc` console command and the test tooling used in this repo.
+If `fdc` is not on `PATH` afterward, activate the same Python environment or prepend that interpreter's bin directory before running the examples below.
+
+## 2. Confirm the six command families
+
+```bash
+fdc --help
+```
+
+Expected commands:
+
+- `resolve`
+- `run`
+- `status`
+- `locate`
+- `read`
+- `explain`
+
+## 3. Common workflow
+
+### Resolve first when input shape may be ambiguous
+
+```bash
+fdc resolve 600519
+fdc resolve 00700.HK
+fdc resolve CSI300
+fdc resolve 510300
+```
+
+Use `resolve` before `run` when the input could be ambiguous. Example: `000300` is intentionally rejected as ambiguous instead of being guessed.
+
+### Run a collection
+
+```bash
+fdc run 600519 --out artifacts
+```
+
+What you get back:
+
+- `run_id`
+- `request_ref`
+- `artifact_index_ref`
+- `shared_snapshot_ref`
+- `artifact_refs`
+- `artifact_count` (currently `16` because D13 is deferred at runtime)
+
+### Inspect the run envelope
+
+```bash
+fdc status 600519 --out artifacts
+```
+
+Use `status` to inspect:
+
+- per-dimension `runtime_state`
+- `coverage_summary`
+- `dimension_matrix`
+- which artifacts are currently indexed
+
+### Drill down on one artifact
+
+```bash
+fdc locate 600519 D1 --out artifacts
+fdc read 600519 D1 --out artifacts
+fdc explain 600519 D1 --out artifacts
+```
+
+Use:
+
+- `locate` to get the concrete file path/ref
+- `read` to get a compact preview
+- `explain` to understand what the artifact means or why it is in its current state
+
+## 4. Target-family playbooks
+
+## A-share equity (`600519`, `SH600519`)
+
+```bash
+fdc run 600519 --out artifacts
+fdc status 600519 --out artifacts
+fdc read 600519 D9 --out artifacts
+fdc explain 600519 D13 --out artifacts
+```
+
+Representative expectations:
+
+- most dimensions are `available`
+- `D13` is `deferred_runtime`
+- `D15` is usually `not_applicable` unless convertible-linkage semantics are actually established for the target
+
+## HK equity (`00700`, `700.HK`, `00700.HK`)
+
+```bash
+fdc run 00700.HK --out artifacts
+fdc status 00700.HK --out artifacts
+fdc explain 00700.HK D6 --out artifacts
+```
+
+Representative expectations:
+
+- `D6` often surfaces `source_gap` with weaker-public-route honesty
+- `D10` can surface `source_gap`
+- `D7` and `D15` are `not_applicable`
+- `D13` remains `deferred_runtime`
+
+## CN index (`SH000300`, `CSI300`)
+
+```bash
+fdc run CSI300 --out artifacts
+fdc status CSI300 --out artifacts
+fdc explain CSI300 D3 --out artifacts
+```
+
+Representative expectations:
+
+- `D3`, `D6`, `D7`, `D10`, and `D15` are `not_applicable`
+- `D4` can surface `source_gap`
+- `D13` remains `deferred_runtime`
+
+## CN ETF (`510300`, `SH510300`)
+
+```bash
+fdc run 510300 --out artifacts
+fdc status 510300 --out artifacts
+fdc explain 510300 D7 --out artifacts
+```
+
+Representative expectations:
+
+- `D4`, `D7`, and `D10` can surface `source_gap`
+- `D15` is `not_applicable`
+- `D13` remains `deferred_runtime`
+- ETF flow fallback context can mention a governance-gated route without auto-enabling it
+
+## 5. Rule packet generation
+
+Generate an optional rule packet only when you need a downstream consumer handoff.
+
+```bash
+fdc run 600519 --out artifacts --packet --packet-master-id technical_analyst
+fdc read run_cn_equity_600519 rule_packet:technical_analyst --out artifacts
+```
+
+Notes:
+
+- generic `rule_packet` lookup becomes ambiguous if multiple packet ids exist for the same run
+- use `rule_packet:<master_id>` for explicit drill-down
+
+## 6. Where files land
+
+A typical run writes under:
+
+```text
+artifacts/
+└── runs/<run_id>/
+    ├── request.json
+    ├── artifact_index.json
+    ├── shared_snapshot.json
+    ├── dimensions/
+    │   ├── D1_quote_snapshot.json
+    │   ├── D9_news_events.md
+    │   ├── D9_news_events_index.json
+    │   └── ...
+    └── rule_packets/
+        └── <master_id>.json
+```
+
+Remember: digest-first dimensions create both Markdown and JSON sidecar artifacts, but the indexed runtime artifact is the sidecar JSON.
