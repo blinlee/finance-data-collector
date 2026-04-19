@@ -618,40 +618,75 @@ git commit -m "feat: implement D17 global regime factor board"
 - Modify: `src/finance_data_collector/cli.py`
 - Create: `tests/e2e/test_representative_targets.py`
 - Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/cli/test_cli_smoke.py`
 
-**Governed by:** main spec §7.5/§13/§17, all freeze-pack contracts
+**Governed by:** main spec §7.5/§13/§14/§17, all freeze-pack contracts
 
-- [ ] **Step 1: Write failing end-to-end tests for representative targets**
+- [ ] **Step 1: Write failing representative-target acceptance tests for all four required target classes and the real CLI chain**
+
+Required acceptance set:
+- one A-share equity,
+- one Hong Kong equity,
+- one Index,
+- one ETF.
+
+For each representative target, the tests must exercise the actual command-family path:
+
+- `resolve`
+- `run`
+- `status`
+- `locate`
+- `read`
+
+At least one test should also verify `explain` for a non-`available` dimension state.
 
 ```python
-def test_a_share_equity_representative_target_mainline(tmp_path):
-    result = run_pipeline("600519", ...)
-    assert result.coverage["D1"] == "available"
-    assert result.coverage["D15"] in {"available", "not_applicable", "source_gap"}
+def test_a_share_equity_cli_mainline(tmp_path, runner):
+    assert runner.invoke(app, ["resolve", "600519"]).exit_code == 0
+    assert runner.invoke(app, ["run", "600519", "--out", str(tmp_path)]).exit_code == 0
+    status = runner.invoke(app, ["status", "600519", "--out", str(tmp_path)])
+    assert "D1" in status.stdout
+    assert "D13" in status.stdout
 ```
 
-- [ ] **Step 2: Run end-to-end tests to verify failure**
+```python
+def test_hk_equity_index_etf_acceptance_matrix(...):
+    ...
+```
 
-Run: `pytest tests/e2e/test_representative_targets.py -q`
+- [ ] **Step 2: Run end-to-end and CLI acceptance tests to verify failure**
+
+Run: `pytest tests/runtime/test_orchestrator.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py -q`
 Expected: FAIL
 
-- [ ] **Step 3: Wire the orchestrator to all implemented builders**
+- [ ] **Step 3: Wire the orchestrator and CLI to all implemented builders with explicit delivery-matrix handling**
 
 Required outcomes:
-- respect applicability matrix and delivery matrix
-- produce request/index/snapshot on every mainline run
-- generate packet only when requested
-- keep CLI outputs lightweight and artifact-centered
+- respect the applicability matrix and delivery matrix for A-share equity, Hong Kong equity, Index, and ETF representative targets,
+- produce request/index/snapshot on every mainline run,
+- generate packet only when requested,
+- keep CLI outputs lightweight and artifact-centered,
+- surface D13 explicitly as intentionally deferred in P1 rather than silently omitting it,
+- ensure `status` / `locate` / `read` / `explain` can reflect `available`, `not_applicable`, `source_gap`, and deferred-runtime semantics coherently.
 
-- [ ] **Step 4: Run orchestrator + e2e tests**
+- [ ] **Step 4: Assert representative-target matrix outcomes explicitly**
 
-Run: `pytest tests/runtime/test_orchestrator.py tests/e2e/test_representative_targets.py -q`
+Required outcome checks:
+- A-share equity path proves the expected `A` / `C` / `D` coverage behavior,
+- Hong Kong equity path proves the expected `A` / `G` / `N` / `D` behavior,
+- Index path proves the expected `A` / `G` / `N` / `D` behavior,
+- ETF path proves the expected `A` / `G` / `N` / `D` behavior,
+- D13 appears in runtime-visible coverage/status/explain output as intentionally deferred for all representative targets.
+
+- [ ] **Step 5: Run orchestrator + CLI + representative-target tests**
+
+Run: `pytest tests/runtime/test_orchestrator.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py -q`
 Expected: PASS
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/cli.py tests/runtime/test_orchestrator.py tests/e2e/test_representative_targets.py
+git add src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/cli.py tests/runtime/test_orchestrator.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py
 git commit -m "feat: wire orchestration and representative target coverage"
 ```
 

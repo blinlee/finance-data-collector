@@ -436,22 +436,75 @@ git commit -m "feat: implement D17 global regime factor board"
 - 修改：`src/finance_data_collector/cli.py`
 - 创建：`tests/e2e/test_representative_targets.py`
 - 修改：`tests/runtime/test_orchestrator.py`
+- 修改：`tests/cli/test_cli_smoke.py`
 
-**受约束于：** 主 spec §7.5/§13/§17，全部 freeze-pack contracts
+**受约束于：** 主 spec §7.5/§13/§14/§17，全部 freeze-pack contracts
 
-- [ ] **Step 1：先写代表性目标 end-to-end 失败测试**
-- [ ] **Step 2：运行 `pytest tests/e2e/test_representative_targets.py -q`，确认失败**
-- [ ] **Step 3：把 orchestrator 接上全部已实现 builder**
-  - 服从 applicability matrix 与 delivery matrix
-  - 每次主链 run 默认产出 request/index/snapshot
-  - packet 只在显式请求时生成
-  - CLI 继续保持轻量、artifact-centered
+- [ ] **Step 1：先为 4 类代表目标 + 真 CLI 链路写失败测试**
 
-- [ ] **Step 4：跑 orchestrator + e2e 测试，确认通过**
-- [ ] **Step 5：提交**
+必须覆盖的代表性目标集合：
+- 1 个 A 股 equity
+- 1 个 H 股 equity
+- 1 个 Index
+- 1 个 ETF
+
+对每个代表目标，测试必须真正跑到命令族链路：
+
+- `resolve`
+- `run`
+- `status`
+- `locate`
+- `read`
+
+并且至少有 1 条测试要覆盖非 `available` 维度下的 `explain`。
+
+```python
+def test_a_share_equity_cli_mainline(tmp_path, runner):
+    assert runner.invoke(app, ["resolve", "600519"]).exit_code == 0
+    assert runner.invoke(app, ["run", "600519", "--out", str(tmp_path)]).exit_code == 0
+    status = runner.invoke(app, ["status", "600519", "--out", str(tmp_path)])
+    assert "D1" in status.stdout
+    assert "D13" in status.stdout
+```
+
+```python
+def test_hk_equity_index_etf_acceptance_matrix(...):
+    ...
+```
+
+- [ ] **Step 2：运行 end-to-end + CLI 验收测试，确认失败**
+
+Run: `pytest tests/runtime/test_orchestrator.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py -q`
+Expected: FAIL
+
+- [ ] **Step 3：把 orchestrator 与 CLI 接到全部已实现 builder，并显式实现 delivery-matrix 语义**
+
+要求：
+- 对 A 股 equity、H 股 equity、Index、ETF 的代表目标，服从 applicability matrix 与 delivery matrix
+- 每次主链 run 默认产出 request/index/snapshot
+- packet 只在显式请求时生成
+- CLI 继续保持 lightweight、artifact-centered
+- D13 必须在 P1 中显式表现为“intentionally deferred”，不能静默消失
+- `status` / `locate` / `read` / `explain` 必须能一致反映 `available`、`not_applicable`、`source_gap` 与 deferred-runtime 语义
+
+- [ ] **Step 4：显式断言代表性目标矩阵结果**
+
+必须检查：
+- A 股 equity 路径证明预期的 `A` / `C` / `D` 行为
+- H 股 equity 路径证明预期的 `A` / `G` / `N` / `D` 行为
+- Index 路径证明预期的 `A` / `G` / `N` / `D` 行为
+- ETF 路径证明预期的 `A` / `G` / `N` / `D` 行为
+- D13 对所有代表目标都必须在 runtime 可见的 coverage/status/explain 输出中出现为 intentionally deferred
+
+- [ ] **Step 5：运行 orchestrator + CLI + representative-target 测试，确认通过**
+
+Run: `pytest tests/runtime/test_orchestrator.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py -q`
+Expected: PASS
+
+- [ ] **Step 6：提交**
 
 ```bash
-git add src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/cli.py tests/runtime/test_orchestrator.py tests/e2e/test_representative_targets.py
+git add src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/cli.py tests/runtime/test_orchestrator.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py
 git commit -m "feat: wire orchestration and representative target coverage"
 ```
 
