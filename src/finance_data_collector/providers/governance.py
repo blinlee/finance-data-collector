@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from finance_data_collector.providers.base import (
     ActivationPolicy,
     FallbackContext,
@@ -48,3 +50,41 @@ def build_fallback_context(
         risk_tags=list(meta.risk_tags),
         fallback_allowed=can_auto_activate(meta),
     )
+
+
+def provider_governance_details(
+    meta_or_provider: ProviderMeta | str,
+    *,
+    allow_unknown: bool = False,
+) -> dict[str, Any]:
+    try:
+        meta = meta_or_provider if isinstance(meta_or_provider, ProviderMeta) else provider_meta(meta_or_provider)
+    except KeyError:
+        if not allow_unknown:
+            raise
+        provider_id = meta_or_provider.provider_id if isinstance(meta_or_provider, ProviderMeta) else meta_or_provider
+        return {
+            "provider_id": provider_id,
+            "family_name": None,
+            "role": None,
+            "activation_policy": None,
+            "provenance": None,
+            "risk_tags": [],
+            "coverage_scope": [],
+            "notes": "provider is intentionally retained without formal registry metadata",
+            "auto_activate": False,
+            "limitation": "provider remains outside the formal governance registry",
+        }
+
+    return {
+        "provider_id": meta.provider_id,
+        "family_name": meta.family_name,
+        "role": meta.role.value,
+        "activation_policy": meta.activation_policy.value,
+        "provenance": meta.provenance.value,
+        "risk_tags": list(meta.risk_tags),
+        "coverage_scope": list(meta.coverage_scope),
+        "notes": meta.notes,
+        "auto_activate": can_auto_activate(meta),
+        "limitation": activation_limitation(meta),
+    }

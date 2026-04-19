@@ -1,0 +1,379 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.common import ContractModel
+from finance_data_collector.providers.base import ActivationPolicy
+from finance_data_collector.providers.governance import provider_governance_details
+
+
+PRICE_LIKE_WINDOW_KEYS = (
+    "latest_value",
+    "change_5d",
+    "change_20d",
+    "change_60d",
+    "vs_ma20_pct",
+    "vs_ma60_pct",
+)
+REQUIRED_BLOCKS = (
+    "equity_indices",
+    "index_futures",
+    "volatility",
+    "fx",
+    "rates",
+    "commodities",
+    "etf_flows",
+    "relative_value_factors",
+)
+BOARD_DERIVED_METRIC_KEYS = (
+    "global_risk_mode",
+    "asia_open_pressure",
+    "commodity_shock_signal",
+)
+BASE_UNCERTAINTY_FLAGS = (
+    "exact_dxy_history_partial",
+    "vix_backup_partial",
+    "jin10_etf_enablement_gated",
+)
+
+
+class GlobalRegimeBoard(ContractModel):
+    coverage_status: CoverageStatus
+    data: dict[str, Any]
+    derived_metrics: dict[str, Any]
+    source_providers: list[str]
+    missing_reasons: list[str]
+    uncertainty_flags: list[str]
+
+
+def _mapping_or_empty(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    return dict(value)
+
+
+def _list_of_mappings(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return []
+
+    normalized: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            continue
+        payload = dict(item)
+        if payload:
+            normalized.append(payload)
+    return normalized
+
+
+def _string_or_none(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip()
+    return normalized or None
+
+
+def _number_or_none(value: Any) -> float | int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    return None
+
+
+def _identity_slice(entry: Mapping[str, Any]) -> dict[str, Any]:
+    normalized = {
+        key: _string_or_none(entry.get(key))
+        for key in ("canonical_id", "symbol", "display_name")
+    }
+    return {key: value for key, value in normalized.items() if value is not None}
+
+
+def _ensure_metric_reserve(value: Mapping[str, Any] | None, *, reserve_keys: Sequence[str]) -> dict[str, Any]:
+    reserved = {key: None for key in reserve_keys}
+    reserved.update(_mapping_or_empty(value))
+    return reserved
+
+
+def _normalize_equity_indices(entries: Any) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in _list_of_mappings(entries):
+        payload = _identity_slice(item)
+        payload["target_market"] = _string_or_none(item.get("target_market")) or "global"
+        region = _string_or_none(item.get("region"))
+        if region is not None:
+            payload["region"] = region
+        provider = _string_or_none(item.get("provider"))
+        if provider is not None:
+            payload["provider"] = provider
+        payload["price_like"] = _ensure_metric_reserve(
+            _mapping_or_empty(item.get("price_like")),
+            reserve_keys=PRICE_LIKE_WINDOW_KEYS,
+        )
+        normalized.append(payload)
+    return normalized
+
+
+def _normalize_entries(entries: Any, *, metric_fields: Sequence[str]) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for item in _list_of_mappings(entries):
+        payload = _identity_slice(item)
+        for field in metric_fields:
+            value = item.get(field)
+            if isinstance(value, (str, int, float, bool)):
+                payload[field] = value
+        provider = _string_or_none(item.get("provider"))
+        if provider is not None:
+            payload["provider"] = provider
+        normalized.append(payload)
+    return normalized
+
+
+def _normalize_volatility_block(block: Any) -> dict[str, Any]:
+    payload = _mapping_or_empty(block)
+    normalized: dict[str, Any] = {
+        "vix": {},
+        "vix_backup": {},
+    }
+    if payload.get("vix"):
+        normalized["vix"] = _normalize_entries(
+            [payload["vix"]],
+            metric_fields=("last", "change_pct"),
+        )[0]
+    if payload.get("vix_backup"):
+        normalized["vix_backup"] = _normalize_entries(
+            [payload["vix_backup"]],
+            metric_fields=("last", "change_pct"),
+        )[0]
+    return normalized
+
+
+def _normalize_fx_block(block: Any) -> dict[str, Any]:
+    payload = _mapping_or_empty(block)
+    normalized: dict[str, Any] = {
+        "dxy": {},
+        "broad_usd_proxy": {},
+    }
+    if payload.get("dxy"):
+        dxy = _normalize_entries([payload["dxy"]], metric_fields=("last", "change_pct"))[0]
+        dxy["is_proxy"] = bool(payload["dxy"].get("is_proxy", False))
+        normalized["dxy"] = dxy
+    if payload.get("broad_usd_proxy"):
+        proxy = _normalize_entries(
+            [payload["broad_usd_proxy"]],
+            metric_fields=("last", "change_pct", "series"),
+        )[0]
+        proxy["is_proxy"] = bool(payload["broad_usd_proxy"].get("is_proxy", True))
+        normalized["broad_usd_proxy"] = proxy
+    return normalized
+
+
+def _normalize_rates_block(block: Any) -> dict[str, Any]:
+    payload = _mapping_or_empty(block)
+    normalized: dict[str, Any] = {
+        "us2y": {},
+        "us10y": {},
+    }
+    for key in ("us2y", "us10y"):
+        if payload.get(key):
+            normalized[key] = _normalize_entries(
+                [payload[key]],
+                metric_fields=("series", "last", "unit"),
+            )[0]
+    return normalized
+
+
+def _find_entry(entries: Sequence[Mapping[str, Any]], *, names: Sequence[str]) -> dict[str, Any]:
+    normalized_names = {name.lower() for name in names}
+    for entry in entries:
+        display_name = _string_or_none(entry.get("display_name"))
+        symbol = _string_or_none(entry.get("symbol"))
+        if display_name and display_name.lower() in normalized_names:
+            return dict(entry)
+        if symbol and symbol.lower() in normalized_names:
+            return dict(entry)
+    return {}
+
+
+def _derive_relative_value_factors(
+    *,
+    rates: Mapping[str, Any],
+    commodities: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    gold = _find_entry(commodities, names=("gold", "gc=f"))
+    silver = _find_entry(commodities, names=("silver", "si=f"))
+    brent = _find_entry(commodities, names=("brent", "bz=f"))
+    wti = _find_entry(commodities, names=("wti", "cl=f"))
+    us2y = _mapping_or_empty(rates.get("us2y"))
+    us10y = _mapping_or_empty(rates.get("us10y"))
+
+    gold_last = _number_or_none(gold.get("last"))
+    silver_last = _number_or_none(silver.get("last"))
+    brent_last = _number_or_none(brent.get("last"))
+    wti_last = _number_or_none(wti.get("last"))
+    us2y_last = _number_or_none(us2y.get("last"))
+    us10y_last = _number_or_none(us10y.get("last"))
+
+    gold_silver_ratio = None
+    if gold_last is not None and silver_last not in {None, 0}:
+        gold_silver_ratio = gold_last / silver_last
+
+    us10y_minus_us2y_bps = None
+    if us10y_last is not None and us2y_last is not None:
+        us10y_minus_us2y_bps = (us10y_last - us2y_last) * 100
+
+    brent_wti_spread = None
+    if brent_last is not None and wti_last is not None:
+        brent_wti_spread = brent_last - wti_last
+
+    return {
+        "gold_silver_ratio": gold_silver_ratio,
+        "10Y-2Y": us10y_minus_us2y_bps,
+        "us10y_minus_us2y_bps": us10y_minus_us2y_bps,
+        "Brent-WTI": brent_wti_spread,
+        "brent_wti_spread": brent_wti_spread,
+        "derived_by": "local_derived",
+    }
+
+
+def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, Mapping):
+        provider = _string_or_none(value.get("provider"))
+        if provider is not None and provider not in seen:
+            seen.add(provider)
+            sink.append(provider)
+        for child in value.values():
+            _collect_provider_ids(child, sink, seen)
+        return
+
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        for item in value:
+            _collect_provider_ids(item, sink, seen)
+
+
+def _block_has_payload(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return any(_block_has_payload(item) for item in value.values())
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return any(_block_has_payload(item) for item in value)
+    if value is None:
+        return False
+    if value == "":
+        return False
+    return True
+
+
+def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    unresolved = {
+        "exact_dxy_history": {
+            "status": "partial",
+            "activation_policy": ActivationPolicy.DEFAULT_PARTIAL.value,
+            "primary_provider": "akshare",
+            "fallback_provider": "fred",
+            "note": "Exact DXY history remains unresolved; broad USD proxy must stay labeled as proxy.",
+        },
+        "vix_backup_depth": {
+            "status": "partial",
+            "activation_policy": ActivationPolicy.DEFAULT_PARTIAL.value,
+            "primary_provider": "yfinance",
+            "fallback_provider": "finance_data_reader",
+            "note": "VIX backup remains weaker than the primary Yahoo-family path.",
+        },
+        "jin10_etf_enablement": {
+            "status": "gated",
+            "activation_policy": ActivationPolicy.GATED_BEFORE_ENABLEMENT.value,
+            "provider": "jin10_etf_flows",
+            "note": "Jin10 ETF flow support exists but formal enablement remains governance-gated.",
+        },
+    }
+
+    wti = _find_entry(commodities, names=("wti", "cl=f"))
+    if _string_or_none(wti.get("history_status")) == "partial":
+        unresolved["wti_history_stability"] = {
+            "status": "partial",
+            "activation_policy": ActivationPolicy.DEFAULT_PARTIAL.value,
+            "provider": _string_or_none(wti.get("provider")) or "akshare",
+            "note": "WTI history stability is uneven and must not be flattened into full support.",
+        }
+    return unresolved
+
+
+def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeBoard:
+    equity_indices = _normalize_equity_indices(global_inputs.get("equity_indices"))
+    index_futures = _normalize_entries(
+        global_inputs.get("index_futures"),
+        metric_fields=("region", "last", "change_pct"),
+    )
+    volatility = _normalize_volatility_block(global_inputs.get("volatility"))
+    fx = _normalize_fx_block(global_inputs.get("fx"))
+    rates = _normalize_rates_block(global_inputs.get("rates"))
+    commodities = _normalize_entries(
+        global_inputs.get("commodities"),
+        metric_fields=("category", "last", "change_pct", "history_status"),
+    )
+    etf_flows = _normalize_entries(
+        global_inputs.get("etf_flows"),
+        metric_fields=("metric", "latest_value", "change_1d", "as_of_date"),
+    )
+    relative_value_factors = _derive_relative_value_factors(rates=rates, commodities=commodities)
+
+    data = {
+        "equity_indices": equity_indices,
+        "index_futures": index_futures,
+        "volatility": volatility,
+        "fx": fx,
+        "rates": rates,
+        "commodities": commodities,
+        "etf_flows": etf_flows,
+        "relative_value_factors": relative_value_factors,
+    }
+
+    source_providers: list[str] = []
+    seen_provider_ids: set[str] = set()
+    for block_name in REQUIRED_BLOCKS:
+        _collect_provider_ids(data[block_name], source_providers, seen_provider_ids)
+    if "local_derived" not in seen_provider_ids:
+        source_providers.append("local_derived")
+        seen_provider_ids.add("local_derived")
+
+    provider_governance = {
+        provider_id: provider_governance_details(provider_id, allow_unknown=True)
+        for provider_id in source_providers
+    }
+    unresolved_items = _build_unresolved_items(commodities)
+    data["provider_governance"] = provider_governance
+    data["unresolved_items"] = unresolved_items
+
+    derived_metrics = _ensure_metric_reserve(
+        _mapping_or_empty(global_inputs.get("derived_metrics")),
+        reserve_keys=BOARD_DERIVED_METRIC_KEYS,
+    )
+
+    missing_reasons: list[str] = []
+    if any(_block_has_payload(data[block_name]) for block_name in REQUIRED_BLOCKS):
+        coverage_status = CoverageStatus.AVAILABLE
+    else:
+        coverage_status = CoverageStatus.SOURCE_GAP
+        missing_reasons = ["global regime board did not return usable payload"]
+
+    uncertainty_flags: list[str] = []
+    seen_flags: set[str] = set()
+    for flag in [*BASE_UNCERTAINTY_FLAGS, *global_inputs.get("uncertainty_flags", [])]:
+        normalized_flag = _string_or_none(flag)
+        if normalized_flag is None or normalized_flag in seen_flags:
+            continue
+        seen_flags.add(normalized_flag)
+        uncertainty_flags.append(normalized_flag)
+    if "wti_history_stability" in unresolved_items and "wti_history_partial" not in seen_flags:
+        uncertainty_flags.append("wti_history_partial")
+
+    return GlobalRegimeBoard(
+        coverage_status=coverage_status,
+        data=data,
+        derived_metrics=derived_metrics,
+        source_providers=source_providers,
+        missing_reasons=missing_reasons,
+        uncertainty_flags=uncertainty_flags,
+    )
