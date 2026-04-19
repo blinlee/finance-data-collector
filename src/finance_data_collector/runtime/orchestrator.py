@@ -615,9 +615,14 @@ def _dimension_execution_truth(
     evidence = {ProviderAttemptEvidence(route.attempt_evidence) for route in routes}
     fixture_source_providers: list[str] = []
     source_providers = list(raw_source_providers)
+    non_executed_surface_evidence = {
+        ProviderAttemptEvidence.DEMO_FIXTURE,
+        ProviderAttemptEvidence.GATED_BEFORE_ENABLEMENT,
+    }
 
-    if evidence and evidence == {ProviderAttemptEvidence.DEMO_FIXTURE}:
-        fixture_source_providers = source_providers
+    if evidence and evidence <= non_executed_surface_evidence:
+        if evidence == {ProviderAttemptEvidence.DEMO_FIXTURE}:
+            fixture_source_providers = source_providers
         source_providers = []
 
     provider_attempts = build_provider_attempts_from_execution(

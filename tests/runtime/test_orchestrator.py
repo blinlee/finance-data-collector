@@ -339,14 +339,21 @@ def test_runtime_dimension_matrix_surfaces_gated_before_enablement_without_sourc
     d6_status = status["dimension_matrix"]["D6"]
     preview = read_artifact(tmp_path, result["run_id"], "D6")
     snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
+    persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
 
     assert d6_status["runtime_state"] == "gated_before_enablement"
     assert d6_status["coverage_status"] == "gated_before_enablement"
     assert d6_status["attempted_providers"] == []
+    assert d6_status["source_providers"] == []
+    assert d6_status["fixture_source_providers"] == []
     assert any(attempt["outcome"] == "gated_before_enablement" for attempt in d6_status["provider_attempts"])
     assert preview["preview"]["coverage_status"] == "gated_before_enablement"
+    assert preview["preview"]["attempted_providers"] == []
+    assert preview["preview"]["source_providers"] == []
     assert status["coverage_summary"]["dimensions"]["D6"] == "gated_before_enablement"
     assert snapshot_preview["preview"]["coverage"]["dimensions"]["D6"] == "gated_before_enablement"
+    assert snapshot_preview["preview"]["dimension_matrix"]["D6"]["source_providers"] == []
+    assert persisted_snapshot["data_sources"]["dimensions"]["D6"] == []
 
 
 @pytest.mark.parametrize(

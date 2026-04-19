@@ -182,4 +182,13 @@ def test_hk_equity_index_etf_acceptance_matrix(
     )
     assert dimension_matrix["D13"]["applicability_code"] == "D"
     assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
+    if target == "00700.HK":
+        gated_dimension = _invoke_json(runner, ["read", target, "D6", "--out", str(tmp_path)])
+        shared_snapshot_payload = _invoke_json(runner, ["read", target, "shared_snapshot", "--out", str(tmp_path)])
+
+        assert gated_dimension["preview"]["coverage_status"] == "gated_before_enablement"
+        assert gated_dimension["preview"]["attempted_providers"] == []
+        assert gated_dimension["preview"]["source_providers"] == []
+        assert dimension_matrix["D6"]["source_providers"] == []
+        assert shared_snapshot_payload["preview"]["dimension_matrix"]["D6"]["source_providers"] == []
     assert explain_payload["runtime_state"] == expected_explain_state
