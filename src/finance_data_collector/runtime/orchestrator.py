@@ -621,7 +621,7 @@ def _surfaced_dimension_payload(payload: dict[str, Any], record: DimensionRecord
 
 
 def _persist_dimension_payload(record: DimensionRecord, payload: dict[str, Any]) -> dict[str, Any]:
-    normalized_payload = _surfaced_dimension_payload(payload, record)
+    persisted_payload = deepcopy(payload)
     persist_json(
         ArtifactLocation(
             artifact_id=record.artifact_id,
@@ -629,9 +629,9 @@ def _persist_dimension_payload(record: DimensionRecord, payload: dict[str, Any])
             path=record.absolute_path,
             format="json",
         ),
-        normalized_payload,
+        persisted_payload,
     )
-    return normalized_payload
+    return _surfaced_dimension_payload(payload, record)
 
 
 def _shared_snapshot_dimension_coverage(records: list[DimensionRecord]) -> dict[str, str]:

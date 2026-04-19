@@ -416,11 +416,20 @@ def test_non_executed_dimension_payloads_and_previews_drop_raw_source_gap_metada
     assert preview["preview"]["coverage_status"] == expected_status
     assert preview["preview"]["missing_reasons"] == []
     assert preview["preview"]["uncertainty_flags"] == []
-    assert persisted_dimension["coverage_status"] == expected_status
-    assert persisted_dimension["state"]["coverage_status"] == expected_status
-    assert persisted_dimension["state"]["missing_reasons"] == []
-    assert persisted_dimension["state"]["uncertainty_flags"] == []
-    assert persisted_dimension["sources"] == []
+
+    assert persisted_dimension["coverage_status"] == "source_gap"
+    assert persisted_dimension["state"]["coverage_status"] == "source_gap"
+    assert persisted_dimension["state"]["missing_reasons"]
+    assert persisted_dimension["sources"]
+    for injected_field in [
+        "runtime_state",
+        "message",
+        "source_providers",
+        "fixture_source_providers",
+        "attempted_providers",
+        "provider_attempts",
+    ]:
+        assert injected_field not in persisted_dimension
 
     for section_name, entry_name, field_name in snapshot_checks:
         assert persisted_snapshot[section_name][entry_name][field_name] == []
