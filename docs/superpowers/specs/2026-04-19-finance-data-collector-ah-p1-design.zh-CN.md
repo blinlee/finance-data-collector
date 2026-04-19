@@ -366,13 +366,50 @@ P1 substrate 必须落实以下概念：
 - 继续服务下游；
 - 但不能反过来统治整个架构。
 
-### 9.3 Artifact 真相规则
+### 9.3 Shared asset 边界纪律
+
+仅仅“有这些对象”还不够；它们的边界语义也必须冻结。
+
+#### `shared_canonical_identity_registry` 边界
+
+- 它是 **run 外共享真源**，不是某次 run 内部的临时 scratch artifact。
+- 写入责任属于 identity resolution / adapter onboarding 路径。
+- dimension builder、packet builder、CLI reader、下游 consumer 默认都是**读取方**，不是临时改写方。
+- ticker / symbol 这类兼容输入柄可以出现在部分对象里，但 route / join 的主语义必须继续锚定在 canonical identity 上。
+
+#### `request` 边界
+
+- 它是 run 的 fail-fast 输入定义。
+- ticker / alias 这类输入柄可以存在，但 route / join / build 前必须先解析成 canonical identity。
+- `request` 不应依赖会悄悄改变运行语义的顶层默认补值。
+
+#### `artifact_index` 边界
+
+- 它不只是文件清单。
+- 它至少要保留 artifact discoverability、inclusion visibility、source / as-of visibility（若相关）、以及 locate/read/packet planning 所需的 consumer-routing 语义。
+- 它是围绕 artifact 的发现 / 编排索引，不是 artifact 本体的替身。
+
+#### `shared_snapshot` 边界
+
+- 它仍然是由 run 产物组装出来的共享分析视图。
+- 它不能退化成只有路径的空 manifest。
+- 它也不能膨胀成仓库 dump；应只承载下游需要的高价值 summary + refs。
+
+### 9.4 Downstream handoff 与读取边界纪律
+
+- 当请求 packetized output 时，`rule_packet` 仍是直接面向下游的 handoff shape。
+- `artifact_index` 是发现 / 编排索引，**不是** child 默认直接分析输入。
+- `shared_snapshot` 是共享分析视图，**不是** `dimensions/*` 全目录的自由浏览替身。
+- packet builder 可以读取 `shared_snapshot` 与选定的 dimension artifacts 来裁 packet。
+- 下游 reader 不得自由扫 `dimensions/*`；原始 artifact 读取应通过显式 allowlist refs，也就是等价于 `input_refs.artifacts` 的语义边界。
+
+### 9.5 Artifact 真相规则
 
 Artifacts 是**数据面**，是本地真相源。
 
 CLI 和 skill 是围绕这个真相层工作的控制与消费界面。
 
-### 9.4 形状可演化规则
+### 9.6 形状可演化规则
 
 此前 v2 文档并不是按 CLI + skill-first 的产品形态写的。
 
@@ -419,12 +456,52 @@ P1 至少支持两类 substrate 产物模式：
 
 适用于 D1/D2/D3/D4/D5/D6/D7/D8/D12/D14/D15/D17。
 
+每个 canonical structured artifact 都必须保留一层最小 metadata reserve，保证运行时结果可解释、可审计。至少应保留：
+
+- 稳定的 artifact identity / ref，
+- run / target / dimension traceability，
+- 有意义时的 time-range / as-of 语义，
+- `coverage_status`，
+- source visibility，
+- 需要时的 missing-cause / uncertainty flags。
+
 #### digest-first + sidecar index
 
 适用于 D9/D10/D11/D16。
 
 digest 是人和 LLM 首先看的对象；
 sidecar index 是系统用于引用与定位的对象。
+
+sidecar 不是装饰件。它至少要保留：
+
+- sidecar entry 回链到人类可读 digest 的能力（例如 `md_anchor` 或等价机制），
+- `coverage_status`，
+- source visibility，
+- 结构化的 `derived_metrics` reserve，
+- `locate` / `read` / `explain` 需要的 uncertainty / state-cause 字段。
+
+### 10.4 D16 / D17 planning baseline reserve
+
+P1 必须把以下 D16 / D17 planning 语义继续保留清楚。
+
+#### D16 baseline
+
+- 标准运行形态仍然是 **main digest + sidecar index**，不是自由发挥的 macro essay。
+- sidecar 应保留结构化的 impact / explainability 切片，例如 `impact_channels`、`affected_markets`，以及可推导时的 urgency / risk-bias 类字段。
+- 如果某字段暂时无法稳定推导，应在 artifact 里保留为 uncertainty 或 unresolved，而不是直接静默删槽位。
+
+#### D17 baseline
+
+- D17 仍然是结构化 **global regime / factor board**，不是松散的 context appendix。
+- 规划基线继续保留八个核心 block：`equity_indices`、`index_futures`、`volatility`、`fx`、`rates`、`commodities`、`etf_flows`、`relative_value_factors`。
+- bridge index 语义继续显式挂在 `equity_indices` 内；D17 不能塌回一个重复 D14 的市场内宽度板。
+- `relative_value_factors` 继续是 local-derived 的正式责任，不是 provider 不方便时可以顺手砍掉的尾巴。
+
+#### D16 / D17 governance reserve
+
+- unresolved item 必须通过显式 activation-policy 语义治理，不能静默消失。
+- 具体文件名可以继续演化，但 planning surface 应保留 provider-priority 与 provider-health 这类支持资产所代表的治理语义。
+- 这些治理 / 支撑资产 **不需要** 统治最早期 CLI happy path，但它们仍然是正式 implementation planning input。
 
 ## 11. CLI 设计
 
@@ -544,7 +621,23 @@ P1 默认采用简单运行流。
 
 `agent intent -> skill 选择命令族 -> CLI 从零触发本轮 build/read -> artifacts 本地落盘 -> CLI 返回轻量结果 -> skill 视需要继续 drill-down`
 
-### 13.2 P1 不做复用优化
+### 13.2 标准 build order
+
+上面的产品级路径，落实到 substrate 层后，仍必须能映射成 implementation planning 可依赖的 build order。
+
+一个标准 run 应理解为：
+
+1. 先捕获 fail-fast 的 `request`，
+2. 通过共享 identity 层把输入柄 resolve 成 canonical identity，
+3. route providers 并构建语义适用的 dimension artifacts，
+4. 写入 / 更新 `artifact_index`，保留 artifact、coverage、source visibility 等语义，
+5. 从高价值跨维度输出组装 `shared_snapshot`，
+6. 当下游明确请求 packetized handoff 时，再按需构建 `rule_packet`，
+7. CLI 返回轻量结果，并通过 `locate` / `read` / `explain` 支持后续 drill-down。
+
+这是一条运行时阶段纪律，不是要求引入重型 orchestration。
+
+### 13.3 P1 不做复用优化
 
 P1 **不要求**：
 
@@ -599,6 +692,19 @@ P1 至少应清楚表达以下状态：
 - 对 `conditional_must_implement` 维度，目标不匹配时必须显式返回 `not_applicable`，不能直接消失；
 - 对 `deferred_runtime` 维度，P1 可以直接说明“runtime builder 有意 defer”，而不是假装它只是临时 missing。
 
+### 14.5 `requirement_gap` 使用纪律
+
+`requirement_gap` 只允许用于：规划 contract 确实还没有冻结到足以负责任实施的情况。
+
+它**不能**偷懒替代以下状态：
+
+- `not_applicable`，
+- `source_gap`，
+- `runtime_failed`，或
+- 明确已 defer 的 runtime scope。
+
+一旦 delivery matrix、applicability matrix、D16/D17 baseline reserve 已经冻结了预期行为，默认实现就应优先返回这些具体状态，而不是退回 `requirement_gap`。
+
 ## 15. 最小正式 Contract
 
 P1 要冻结的是边界，不是一次性冻结所有内部形状。
@@ -625,9 +731,11 @@ P1 要冻结的是边界，不是一次性冻结所有内部形状。
 Artifacts 至少要支持：
 
 1. target/run/dimension 可追索；
-2. 最小元信息；
+2. 一层最小 metadata reserve，至少保留稳定 artifact identity/ref、`coverage_status`、以及在有意义时的 source / as-of visibility；
 3. CLI 稳定 locate；
-4. 能保留某维度为何 available/gap/failed/not_applicable 的归因。
+4. 能保留某维度为何 available/gap/failed/not_applicable 的归因；
+5. 需要时保留 uncertainty / missing-cause；
+6. 对 digest-first 维度，sidecar 必须能结构化回链到人类可读 digest，并保留 `derived_metrics` reserve。
 
 ### 15.3 允许形状演化
 
@@ -661,10 +769,12 @@ P1 完成的标准如下。
 
 Greenfield 底座真的被建出来，而不是只停在文档里：
 
-- 共享 identity 层；
-- request / artifact-index / shared-snapshot 概念；
-- dimension artifact 生成；
-- 本地持久化模型。
+- 共享 identity 层，并且写读边界已冻结；
+- request / artifact-index / shared-snapshot 概念，并且生命周期纪律清楚；
+- dimension artifact 生成，并保留 traceability / coverage / source 语义；
+- downstream handoff / read boundary 纪律；
+- 本地持久化模型；
+- D16 main+sidecar baseline 与 D17 八块基线继续作为实现输入被保住。
 
 ### 17.3 Delivery matrix 完成
 
@@ -681,6 +791,10 @@ Greenfield 底座真的被建出来，而不是只停在文档里：
 `skill -> CLI -> local artifact`
 
 且基于 from-scratch 基线。
+
+实现中还必须保留标准运行顺序：
+
+`request -> resolve -> build -> index -> snapshot -> [optional packet] -> locate/read/explain`
 
 P1 的主链路验收 **不要求** `rule_packet` 在每次 run 中默认生成。
 

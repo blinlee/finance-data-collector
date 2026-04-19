@@ -366,13 +366,50 @@ Role:
 - should remain compatible with downstream consumption needs,
 - should not dominate the entire architecture.
 
-### 9.3 Artifact truth rule
+### 9.3 Shared-asset boundary discipline
+
+The existence of these objects is not enough; their boundary semantics must also remain frozen.
+
+#### `shared_canonical_identity_registry` boundary
+
+- It is a **run-external shared truth source**, not a per-run scratch artifact.
+- Writing responsibility belongs to identity-resolution / adapter-onboarding paths.
+- Dimension builders, packet builders, CLI readers, and downstream consumers are default **readers**, not ad-hoc rewriters.
+- Compatibility handles such as raw ticker/symbol text may appear in selected artifacts, but canonical routing/join semantics must remain anchored on canonical identity.
+
+#### `request` boundary
+
+- It is the fail-fast input definition for a run.
+- Input handles such as ticker / alias are allowed, but route/join/build must resolve them to canonical identity before substantive artifact construction.
+- The request object must not rely on silent top-level default filling that changes runtime semantics invisibly.
+
+#### `artifact_index` boundary
+
+- It is more than a file listing.
+- It must preserve artifact-discovery, inclusion visibility, source / as-of visibility where relevant, and consumer-routing semantics for locate/read/packet planning.
+- It is the orchestration/discovery index around artifacts, not a replacement for the artifacts themselves.
+
+#### `shared_snapshot` boundary
+
+- It remains a shared analysis view assembled from run outputs.
+- It must not collapse into a path-only empty manifest.
+- It must not become a warehouse dump either; it should hold concise, high-value summaries plus refs needed by downstream consumers.
+
+### 9.4 Downstream handoff and read-boundary discipline
+
+- `rule_packet` remains the direct downstream handoff shape when packetized output is requested.
+- `artifact_index` is a discovery/orchestration index, **not** the default direct analysis input for downstream children.
+- `shared_snapshot` is a shared analysis view, **not** a free-browse substitute for the entire `dimensions/*` tree.
+- Packet builders may read `shared_snapshot` plus selected dimension artifacts in order to cut downstream packets.
+- Downstream readers must not freely scan `dimensions/*`; raw artifact access should flow through explicit allowlisted refs equivalent to `input_refs.artifacts` semantics.
+
+### 9.5 Artifact truth rule
 
 Artifacts are the **data plane** and the local source of truth.
 
 The CLI and skill are consumers / orchestrators around this truth plane.
 
-### 9.4 Shape flexibility rule
+### 9.6 Shape flexibility rule
 
 The previous v2 documents were not designed from a CLI+skill-first implementation shape.
 
@@ -419,12 +456,52 @@ P1 should support at least two substrate artifact patterns:
 
 For dimensions like D1/D2/D3/D4/D5/D6/D7/D8/D12/D14/D15/D17.
 
+Each canonical structured artifact must preserve a minimum metadata reserve so runtime outputs remain explainable and auditable. At minimum this reserve should keep:
+
+- stable artifact identity / ref,
+- run / target / dimension traceability,
+- time-range or as-of context where meaningful,
+- `coverage_status`,
+- source visibility,
+- missing-cause or uncertainty flags where relevant.
+
 #### digest-first + sidecar index
 
 For dimensions like D9/D10/D11/D16.
 
 The digest is what humans/LLMs read first.
 The sidecar index is what the system uses for references and structured lookup.
+
+The sidecar is not decorative. It must preserve, at minimum:
+
+- back-linking from sidecar entries into the human-readable digest (for example `md_anchor` or equivalent),
+- `coverage_status`,
+- source visibility,
+- a structured `derived_metrics` reserve,
+- uncertainty/state-cause fields needed by `locate` / `read` / `explain`.
+
+### 10.4 D16 / D17 planning baseline reserve
+
+P1 must keep the following D16 / D17 planning semantics explicit.
+
+#### D16 baseline
+
+- Standard runtime form remains **main digest + sidecar index**, not a free-form macro essay.
+- The sidecar should preserve structured impact/explainability slices such as `impact_channels`, `affected_markets`, and derived urgency / risk-bias style fields where derivable.
+- When a field cannot yet be derived cleanly, the artifact should preserve that as uncertainty or unresolved status rather than silently omitting the slot.
+
+#### D17 baseline
+
+- D17 remains a structured **global regime / factor board**, not a loose context appendix.
+- The planning baseline retains eight core blocks: `equity_indices`, `index_futures`, `volatility`, `fx`, `rates`, `commodities`, `etf_flows`, `relative_value_factors`.
+- Bridge-index semantics remain explicit inside `equity_indices`; D17 must not collapse back into a duplicate D14 market-internal board.
+- `relative_value_factors` remain a local-derived responsibility, not an optional leftover if raw providers are inconvenient.
+
+#### D16 / D17 governance reserve
+
+- Unresolved items must be governed through explicit activation-policy semantics rather than silent omission.
+- Exact file names may evolve, but the planning surface should preserve the semantics represented by provider-priority and provider-health support assets.
+- These governance/support assets do **not** need to dominate the earliest CLI happy path, but they remain valid implementation-planning inputs.
 
 ## 11. CLI Design
 
@@ -544,7 +621,23 @@ P1 defaults to a simple runtime flow.
 
 `agent intent -> skill chooses command family -> CLI triggers from-scratch build/read action -> artifacts persist locally -> CLI returns lightweight result -> skill optionally performs drill-down`
 
-### 13.2 No reuse optimization in P1
+### 13.2 Standard build order
+
+The product-level flow above must still map to a substrate build order that implementation planning can rely on.
+
+A standard run should be understood as:
+
+1. capture a fail-fast `request`,
+2. resolve input handles to canonical identity via the shared identity layer,
+3. route providers and build the applicable dimension artifacts,
+4. write/update `artifact_index` with artifact, coverage, and source visibility semantics,
+5. assemble `shared_snapshot` from the high-value cross-dimension outputs,
+6. optionally build `rule_packet` when a downstream consumer explicitly requests packetized handoff,
+7. return lightweight CLI results and support drill-down through `locate` / `read` / `explain`.
+
+This is a runtime-stage discipline, not a demand for heavyweight orchestration.
+
+### 13.3 No reuse optimization in P1
 
 P1 does **not** require:
 
@@ -599,6 +692,19 @@ The honesty-state model must be interpreted together with the P1 delivery matrix
 - for `conditional_must_implement` dimensions, the runtime must explicitly classify non-matching targets as `not_applicable` instead of silently omitting the dimension;
 - for `deferred_runtime` dimensions, P1 may explain that the runtime builder is intentionally deferred rather than pretending the dimension is merely missing.
 
+### 14.5 `requirement_gap` discipline
+
+`requirement_gap` is allowed only for cases where the planning contract has genuinely not been frozen enough to implement responsibly.
+
+It must **not** become a lazy substitute for:
+
+- `not_applicable`,
+- `source_gap`,
+- `runtime_failed`, or
+- explicitly deferred runtime scope.
+
+Once the delivery matrix, applicability matrix, and D16/D17 baseline reserves define expected behavior, the default implementation should prefer those concrete states over falling back to `requirement_gap`.
+
 ## 15. Minimal Formal Contracts
 
 P1 should freeze boundaries, not every internal shape.
@@ -625,9 +731,11 @@ Stable semantic outputs:
 Artifacts must support at least:
 
 1. target/run/dimension traceability,
-2. minimum metadata,
+2. a minimum metadata reserve that keeps stable artifact identity/ref, coverage status, and source/as-of visibility where meaningful,
 3. stable locating by CLI,
-4. ability to preserve why a dimension is available/gap/failed/inapplicable.
+4. ability to preserve why a dimension is available/gap/failed/inapplicable,
+5. uncertainty / missing-cause retention where relevant,
+6. for digest-first dimensions, a structured back-link from sidecar entries into the human-readable digest plus a retained `derived_metrics` reserve.
 
 ### 15.3 Shape evolution is allowed
 
@@ -661,10 +769,12 @@ The project has a recognizable agent-facing shape:
 
 The greenfield substrate foundations are actually built, not just described:
 
-- shared identity layer,
-- request/artifact-index/shared-snapshot concepts,
-- dimension artifact generation,
-- local persistence model.
+- shared identity layer with frozen write/read boundary,
+- request/artifact-index/shared-snapshot concepts with lifecycle discipline,
+- dimension artifact generation with retained traceability / coverage / source semantics,
+- downstream handoff/read boundary discipline,
+- local persistence model,
+- D16 main+sidecar baseline and D17 eight-block baseline preserved as implementation inputs.
 
 ### 17.3 Delivery-matrix success
 
@@ -681,6 +791,10 @@ The mainline flow is real:
 `skill -> CLI -> local artifact`
 
 from a from-scratch baseline.
+
+The implementation also preserves the standard runtime order:
+
+`request -> resolve -> build -> index -> snapshot -> [optional packet] -> locate/read/explain`
 
 Mainline success in P1 does **not** require `rule_packet` to be generated by default for every run.
 
