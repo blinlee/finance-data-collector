@@ -131,6 +131,13 @@ def _normalize_entries(entries: Any, *, metric_fields: Sequence[str]) -> list[di
     return normalized
 
 
+def _normalize_single_entry(entry: Any, *, metric_fields: Sequence[str]) -> dict[str, Any]:
+    normalized_entries = _normalize_entries([entry], metric_fields=metric_fields)
+    if not normalized_entries:
+        return {}
+    return normalized_entries[0]
+
+
 def _normalize_volatility_block(block: Any) -> dict[str, Any]:
     payload = _mapping_or_empty(block)
     normalized: dict[str, Any] = {
@@ -138,15 +145,15 @@ def _normalize_volatility_block(block: Any) -> dict[str, Any]:
         "vix_backup": {},
     }
     if payload.get("vix"):
-        normalized["vix"] = _normalize_entries(
-            [payload["vix"]],
+        normalized["vix"] = _normalize_single_entry(
+            payload["vix"],
             metric_fields=("last", "change_pct"),
-        )[0]
+        )
     if payload.get("vix_backup"):
-        normalized["vix_backup"] = _normalize_entries(
-            [payload["vix_backup"]],
+        normalized["vix_backup"] = _normalize_single_entry(
+            payload["vix_backup"],
             metric_fields=("last", "change_pct"),
-        )[0]
+        )
     return normalized
 
 
@@ -156,17 +163,21 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
         "dxy": {},
         "broad_usd_proxy": {},
     }
-    if payload.get("dxy"):
-        dxy = _normalize_entries([payload["dxy"]], metric_fields=("last", "change_pct"))[0]
-        dxy["is_proxy"] = bool(payload["dxy"].get("is_proxy", False))
-        normalized["dxy"] = dxy
-    if payload.get("broad_usd_proxy"):
-        proxy = _normalize_entries(
-            [payload["broad_usd_proxy"]],
+    dxy_payload = _mapping_or_empty(payload.get("dxy"))
+    if dxy_payload:
+        dxy = _normalize_single_entry(dxy_payload, metric_fields=("last", "change_pct"))
+        if dxy:
+            dxy["is_proxy"] = bool(dxy_payload.get("is_proxy", False))
+            normalized["dxy"] = dxy
+    proxy_payload = _mapping_or_empty(payload.get("broad_usd_proxy"))
+    if proxy_payload:
+        proxy = _normalize_single_entry(
+            proxy_payload,
             metric_fields=("last", "change_pct", "series"),
-        )[0]
-        proxy["is_proxy"] = bool(payload["broad_usd_proxy"].get("is_proxy", True))
-        normalized["broad_usd_proxy"] = proxy
+        )
+        if proxy:
+            proxy["is_proxy"] = bool(proxy_payload.get("is_proxy", True))
+            normalized["broad_usd_proxy"] = proxy
     return normalized
 
 
@@ -178,10 +189,10 @@ def _normalize_rates_block(block: Any) -> dict[str, Any]:
     }
     for key in ("us2y", "us10y"):
         if payload.get(key):
-            normalized[key] = _normalize_entries(
-                [payload[key]],
+            normalized[key] = _normalize_single_entry(
+                payload[key],
                 metric_fields=("series", "last", "unit"),
-            )[0]
+            )
     return normalized
 
 
@@ -253,9 +264,14 @@ def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
             _collect_provider_ids(item, sink, seen)
 
 
-def _block_has_payload(value: Any) -> bool:
+def _block_has_payload(value: Any, *, ignored_keys: Sequence[str] = ()) -> bool:
     if isinstance(value, Mapping):
-        return any(_block_has_payload(item) for item in value.values())
+        ignored = set(ignored_keys)
+        return any(
+            _block_has_payload(item)
+            for key, item in value.items()
+            if key not in ignored
+        )
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return any(_block_has_payload(item) for item in value)
     if value is None:
@@ -352,7 +368,13 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
     )
 
     missing_reasons: list[str] = []
-    if any(_block_has_payload(data[block_name]) for block_name in REQUIRED_BLOCKS):
+    if any(
+        _block_has_payload(
+            data[block_name],
+            ignored_keys=("derived_by",) if block_name == "relative_value_factors" else (),
+        )
+        for block_name in REQUIRED_BLOCKS
+    ):
         coverage_status = CoverageStatus.AVAILABLE
     else:
         coverage_status = CoverageStatus.SOURCE_GAP

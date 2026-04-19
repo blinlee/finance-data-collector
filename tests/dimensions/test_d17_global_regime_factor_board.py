@@ -293,3 +293,59 @@ def test_d17_keeps_multi_source_governance_visible(fake_global_inputs: dict[str,
     assert local_derived_source.role is ProviderRole.PRIMARY
     assert local_derived_source.activation_policy is ActivationPolicy.DEFAULT_ENABLED
     assert local_derived_source.provenance is ProvenanceClass.MIXED
+
+
+def test_d17_stays_source_gap_when_only_local_derived_metadata_exists(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d17({"target_context": fake_target_context}, run_id="run_demo_001", as_of=as_of)
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["global regime board did not return usable payload"]
+    assert artifact.data["relative_value_factors"] == {
+        "gold_silver_ratio": None,
+        "10Y-2Y": None,
+        "us10y_minus_us2y_bps": None,
+        "Brent-WTI": None,
+        "brent_wti_spread": None,
+        "derived_by": "local_derived",
+    }
+
+
+@pytest.mark.parametrize(
+    ("block_name", "block_value", "expected_block"),
+    [
+        (
+            "volatility",
+            {"vix": "bad-payload", "vix_backup": 1},
+            {"vix": {}, "vix_backup": {}},
+        ),
+        (
+            "fx",
+            {"dxy": "bad-payload", "broad_usd_proxy": 1},
+            {"dxy": {}, "broad_usd_proxy": {}},
+        ),
+        (
+            "rates",
+            {"us2y": "bad-payload", "us10y": 1},
+            {"us2y": {}, "us10y": {}},
+        ),
+    ],
+)
+def test_d17_degrades_malformed_nested_blocks_to_empty_payload(
+    block_name: str,
+    block_value: dict[str, object],
+    expected_block: dict[str, object],
+    fake_target_context: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d17(
+        {"target_context": fake_target_context, block_name: block_value},
+        run_id="run_demo_001",
+        as_of=as_of,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.data[block_name] == expected_block
