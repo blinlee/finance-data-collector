@@ -137,55 +137,52 @@ def test_runtime_readers_module_matches_orchestrator_dimension_surfaces(tmp_path
     )
 
 
-def test_runtime_helpers_reject_ambiguous_generic_rule_packet_lookup(tmp_path):
-    result = run_collection(
+def test_runtime_helpers_resolve_generic_rule_packet_to_latest_execution_for_target(tmp_path):
+    first = run_collection(
         "600519",
         root=tmp_path,
         include_packet=True,
         packet_master_id="technical_analyst",
     )
-    run_collection(
+    second = run_collection(
         "600519",
         root=tmp_path,
         include_packet=True,
         packet_master_id="fundamental_analyst",
     )
 
-    expected_message = (
-        "ambiguous rule_packet for run "
-        f"{result['run_id']}; available packet ids: fundamental_analyst, technical_analyst"
-    )
+    latest_location = locate_artifact(tmp_path, "600519", "rule_packet")
+    latest_preview = read_artifact(tmp_path, "600519", "rule_packet")
+    latest_explanation = explain_artifact(tmp_path, "600519", "rule_packet")
 
-    with pytest.raises(ValueError, match=expected_message):
-        locate_artifact(tmp_path, result["run_id"], "rule_packet")
-    with pytest.raises(ValueError, match=expected_message):
-        read_artifact(tmp_path, result["run_id"], "rule_packet")
-    with pytest.raises(ValueError, match=expected_message):
-        explain_artifact(tmp_path, result["run_id"], "rule_packet")
+    assert latest_location["ref"] == second["packet_ref"]
+    assert latest_preview["ref"] == second["packet_ref"]
+    assert latest_explanation["ref"] == second["packet_ref"]
+    assert latest_location["ref"] != first["packet_ref"]
 
 
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
-    result = run_collection(
+    first = run_collection(
         "600519",
         root=tmp_path,
         include_packet=True,
         packet_master_id="technical_analyst",
     )
-    run_collection(
+    second = run_collection(
         "600519",
         root=tmp_path,
         include_packet=True,
         packet_master_id="fundamental_analyst",
     )
 
-    location = locate_artifact(tmp_path, result["run_id"], "rule_packet:technical_analyst")
-    assert location["artifact_id"] == "rule_packet:technical_analyst"
-    assert location["ref"] == f"runs/{result['run_id']}/rule_packets/technical_analyst.json"
+    first_location = locate_artifact(tmp_path, first["run_id"], "rule_packet:technical_analyst")
+    assert first_location["artifact_id"] == "rule_packet:technical_analyst"
+    assert first_location["ref"] == f"runs/{first['run_id']}/rule_packets/technical_analyst.json"
 
-    preview = read_artifact(tmp_path, result["run_id"], "rule_packet:fundamental_analyst")
-    assert preview["artifact_id"] == "rule_packet:fundamental_analyst"
-    assert preview["preview"]["master_id"] == "fundamental_analyst"
+    second_preview = read_artifact(tmp_path, second["run_id"], "rule_packet:fundamental_analyst")
+    assert second_preview["artifact_id"] == "rule_packet:fundamental_analyst"
+    assert second_preview["preview"]["master_id"] == "fundamental_analyst"
 
-    explanation = explain_artifact(tmp_path, result["run_id"], "rule_packet:technical_analyst")
+    explanation = explain_artifact(tmp_path, first["run_id"], "rule_packet:technical_analyst")
     assert explanation["artifact_id"] == "rule_packet:technical_analyst"
     assert "explicit allowlisted refs" in explanation["message"]

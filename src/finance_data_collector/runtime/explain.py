@@ -105,3 +105,10 @@ def status_payload(
 
 def explain_status(status: CoverageStatus, primary: str | None, fallback: str | None) -> str:
     return status_payload(status=status, primary=primary, fallback=fallback).message
+
+
+def explain_identifier_resolution() -> str:
+    return (
+        "target selectors resolve to the latest completed execution; pass an explicit run_id "
+        "to inspect historical artifacts"
+    )

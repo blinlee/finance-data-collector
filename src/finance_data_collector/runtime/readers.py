@@ -3,7 +3,8 @@
 This module remains importable for Python consumers that still use the older
 `finance_data_collector.runtime.readers` path, but the public control-plane
 behavior now delegates directly to the orchestrator helpers so CLI and Python
-imports stay in lockstep.
+imports stay in lockstep, including latest-run-by-target resolution and
+explicit historical lookup by concrete run_id.
 """
 
 from __future__ import annotations

@@ -54,6 +54,20 @@ class RuntimeLayout:
         )
 
 
+def latest_run_pointer_location(root: Path | str, *, target_scope_id: str) -> ArtifactLocation:
+    root_path = Path(root)
+    safe_target_scope_id = validate_runtime_identifier(target_scope_id, field_name="target_scope_id")
+    shared_dir = _ensure_within_root(root_path, root_path / "shared")
+    latest_runs_dir = _ensure_within_root(root_path, shared_dir / "latest_runs")
+    pointer_path = _ensure_within_root(root_path, latest_runs_dir / f"{safe_target_scope_id}.json")
+    return ArtifactLocation(
+        artifact_id=f"latest_run:{safe_target_scope_id}",
+        ref=_ref(root_path, pointer_path),
+        path=pointer_path,
+        format="json",
+    )
+
+
 def _ensure_within_root(root: Path, path: Path) -> Path:
     resolved_root = root.resolve(strict=False)
     resolved_path = path.resolve(strict=False)

@@ -45,5 +45,11 @@ def load_json(location: ArtifactLocation) -> Any:
     return json.loads(location.path.read_text(encoding="utf-8"))
 
 
+def load_json_if_exists(location: ArtifactLocation) -> Any | None:
+    if not location.path.is_file():
+        return None
+    return load_json(location)
+
+
 def load_text(location: ArtifactLocation) -> str:
     return location.path.read_text(encoding="utf-8")

@@ -35,6 +35,8 @@ def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_pa
     assert payload["action"] == "run"
     assert payload["ok"] is True
     assert payload["run_id"].startswith("run_")
+    assert payload["target_scope_id"].startswith("run_")
+    assert payload["target_scope_id"] != payload["run_id"]
     assert payload["artifact_count"] == 16
     assert len(payload["artifact_refs"]) == payload["artifact_count"]
     assert payload["packet_ref"] is None
@@ -111,3 +113,20 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     assert payload["preview"]["coverage_status"] == "available"
     assert payload["preview"]["data_keys"] == ["quote_snapshot", "trading_session"]
     assert "data" not in payload
+
+
+
+def test_cli_status_by_target_uses_latest_execution_without_stale_packet_leakage(runner: CliRunner, tmp_path):
+    first_result = runner.invoke(app, ["run", "600519", "--packet", "--out", str(tmp_path)])
+    second_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
+
+    first_payload = json.loads(first_result.stdout)
+    second_payload = json.loads(second_result.stdout)
+
+    status_result = runner.invoke(app, ["status", "600519", "--out", str(tmp_path)])
+
+    assert status_result.exit_code == 0
+    payload = json.loads(status_result.stdout)
+    assert payload["run_id"] == second_payload["run_id"]
+    assert payload["run_id"] != first_payload["run_id"]
+    assert payload["rule_packet"] is None

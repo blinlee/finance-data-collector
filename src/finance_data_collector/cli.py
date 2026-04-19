@@ -24,7 +24,7 @@ def _echo_json(payload: dict[str, Any]) -> None:
 
 @app.command()
 def resolve(target: str) -> None:
-    """Normalize a supported target into runtime context."""
+    """Normalize a supported target into runtime context and a stable target scope id."""
 
     _echo_json(resolve_target_payload(target))
 
@@ -57,7 +57,7 @@ def status(
     identifier: str,
     out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
 ) -> None:
-    """Show compact run state and coverage summary."""
+    """Show compact run state for the latest target execution or an explicit historical run_id."""
 
     _echo_json(status_for_run(identifier, root=out))
 
@@ -68,7 +68,7 @@ def locate(
     artifact_id: str,
     out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
 ) -> None:
-    """Locate a concrete local artifact path/ref."""
+    """Locate a concrete local artifact path/ref for the latest target run or an explicit run_id."""
 
     _echo_json(locate_artifact(out, identifier, artifact_id))
 
@@ -79,7 +79,7 @@ def read(
     artifact_id: str,
     out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
 ) -> None:
-    """Read a compact artifact preview instead of the full body."""
+    """Read a compact artifact preview for the latest target run or an explicit run_id."""
 
     _echo_json(read_artifact(out, identifier, artifact_id))
 
@@ -90,6 +90,6 @@ def explain(
     artifact_id: str,
     out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
 ) -> None:
-    """Explain a compact artifact or runtime surface."""
+    """Explain a compact artifact or runtime surface for the latest target run or an explicit run_id."""
 
     _echo_json(explain_artifact(out, identifier, artifact_id))

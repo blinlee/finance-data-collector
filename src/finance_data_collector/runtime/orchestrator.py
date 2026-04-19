@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import secrets
 from typing import Any
 
 from finance_data_collector.dimensions.d10_research_digest import build_d10
@@ -42,9 +43,15 @@ from finance_data_collector.models.shared_snapshot import (
     SnapshotArtifactRef,
 )
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
-from finance_data_collector.runtime.explain import explain_status
-from finance_data_collector.runtime.paths import ArtifactLocation, RuntimeLayout, build_runtime_layout, locate_from_ref
-from finance_data_collector.runtime.storage import load_json, persist_json
+from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_status
+from finance_data_collector.runtime.paths import (
+    ArtifactLocation,
+    RuntimeLayout,
+    build_runtime_layout,
+    latest_run_pointer_location,
+    locate_from_ref,
+)
+from finance_data_collector.runtime.storage import load_json, load_json_if_exists, persist_json
 from finance_data_collector.settings import ARTIFACTS_ROOT
 
 SCHEMA_VERSION = "2026-04-19.shared-runtime-v1"
@@ -241,15 +248,92 @@ def _timezone_for_market(normalized: NormalizedTarget) -> str | None:
     return None
 
 
-def derive_run_id(target: str) -> str:
+def _scope_slug_for(normalized: NormalizedTarget) -> str:
+    slug = f"{normalized.market}_{normalized.target_family}_{normalized.normalized_code}".lower()
+    return re.sub(r"[^a-z0-9._-]+", "_", slug).strip("_")
+
+
+def derive_target_scope_id(target: str) -> str:
     normalized = normalize_target(target)
-    return derive_run_id_from_normalized(normalized)
+    return derive_target_scope_id_from_normalized(normalized)
+
+
+def derive_target_scope_id_from_normalized(normalized: NormalizedTarget) -> str:
+    return f"run_{_scope_slug_for(normalized)}"
+
+
+def derive_execution_run_id(normalized: NormalizedTarget, clock: str, nonce: str) -> str:
+    safe_clock = re.sub(r"[^0-9A-Za-z_-]+", "", clock).strip("_")
+    safe_nonce = re.sub(r"[^0-9A-Za-z_-]+", "", nonce).strip("_")
+    if not safe_clock:
+        msg = "clock must contribute a non-empty execution token"
+        raise ValueError(msg)
+    if not safe_nonce:
+        msg = "nonce must contribute a non-empty execution token"
+        raise ValueError(msg)
+    return (
+        f"run_{normalized.market}_{normalized.target_family}_{normalized.normalized_code}_"
+        f"{safe_clock}_{safe_nonce}"
+    )
+
+
+def derive_run_id(target: str) -> str:
+    return derive_target_scope_id(target)
 
 
 def derive_run_id_from_normalized(normalized: NormalizedTarget) -> str:
-    slug = f"{normalized.market}_{normalized.target_family}_{normalized.normalized_code}".lower()
-    safe_slug = re.sub(r"[^a-z0-9._-]+", "_", slug).strip("_")
-    return f"run_{safe_slug}"
+    return derive_target_scope_id_from_normalized(normalized)
+
+
+def _execution_clock_token(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _execution_nonce() -> str:
+    return secrets.token_hex(4)
+
+
+def _latest_run_pointer(root: Path | str, *, target_scope_id: str) -> ArtifactLocation:
+    return latest_run_pointer_location(root, target_scope_id=target_scope_id)
+
+
+def _load_latest_run_id(root: Path | str, *, target_scope_id: str) -> str | None:
+    pointer = _latest_run_pointer(root, target_scope_id=target_scope_id)
+    payload = load_json_if_exists(pointer)
+    if not isinstance(payload, dict):
+        return None
+
+    latest_run_id = payload.get("latest_run_id")
+    if not isinstance(latest_run_id, str):
+        return None
+
+    try:
+        safe_latest_run_id = validate_runtime_identifier(latest_run_id, field_name="latest_run_id")
+    except ValueError:
+        return None
+
+    candidate = Path(root) / "runs" / safe_latest_run_id
+    if candidate.is_dir():
+        return safe_latest_run_id
+    return None
+
+
+def _persist_latest_run_id(
+    root: Path | str,
+    *,
+    target_scope_id: str,
+    run_id: str,
+    generated_at: datetime,
+) -> None:
+    persist_json(
+        _latest_run_pointer(root, target_scope_id=target_scope_id),
+        {
+            "schema_version": SCHEMA_VERSION,
+            "target_scope_id": target_scope_id,
+            "latest_run_id": run_id,
+            "updated_at": generated_at,
+        },
+    )
 
 
 def _target_class_for(normalized: NormalizedTarget) -> str:
@@ -273,7 +357,7 @@ def resolve_target_payload(target: str) -> dict[str, Any]:
         "ok": True,
         "target_context": target_context.model_dump(mode="json"),
         "normalized_target": normalized.model_dump(mode="json"),
-        "run_id": derive_run_id_from_normalized(normalized),
+        "target_scope_id": derive_target_scope_id_from_normalized(normalized),
     }
 
 
@@ -289,10 +373,19 @@ def resolve_run_id(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> str
         candidate = root_path / "runs" / safe_identifier
         if candidate.exists() and candidate.is_dir():
             return safe_identifier
+
+        latest_run_id = _load_latest_run_id(root_path, target_scope_id=safe_identifier)
+        if latest_run_id is not None:
+            return latest_run_id
+
         if safe_identifier.startswith("run_"):
             return safe_identifier
 
-    return derive_run_id(identifier)
+    target_scope_id = derive_target_scope_id(identifier)
+    latest_run_id = _load_latest_run_id(root_path, target_scope_id=target_scope_id)
+    if latest_run_id is not None:
+        return latest_run_id
+    return target_scope_id
 
 
 def _build_request(target: str, normalized: NormalizedTarget) -> Request:
@@ -1103,8 +1196,14 @@ def run_collection(
     packet_master_id: str = "default.packet",
 ) -> dict[str, Any]:
     normalized = normalize_target(target)
-    layout = build_runtime_layout(root, run_id=derive_run_id_from_normalized(normalized))
+    target_scope_id = derive_target_scope_id_from_normalized(normalized)
     generated_at = _utcnow()
+    run_id = derive_execution_run_id(
+        normalized,
+        clock=_execution_clock_token(generated_at),
+        nonce=_execution_nonce(),
+    )
+    layout = build_runtime_layout(root, run_id=run_id)
     stage_order: list[str] = []
 
     request = _build_request(target, normalized)
@@ -1156,10 +1255,18 @@ def run_collection(
         packet_ref = packet_location.ref
         stage_order.append("packet")
 
+    _persist_latest_run_id(
+        root,
+        target_scope_id=target_scope_id,
+        run_id=layout.run_id,
+        generated_at=generated_at,
+    )
+
     return {
         "action": "run",
         "ok": True,
         "run_id": layout.run_id,
+        "target_scope_id": target_scope_id,
         "target_context": target_context.model_dump(mode="json"),
         "request_ref": layout.request.ref,
         "artifact_index_ref": layout.artifact_index.ref,
@@ -1209,6 +1316,10 @@ def _rule_packet_location(layout: RuntimeLayout, artifact_id: str) -> ArtifactLo
 
     msg = f"unsupported artifact_id: {artifact_id}"
     raise KeyError(msg)
+
+
+def _rule_packet_refs(layout: RuntimeLayout) -> list[str]:
+    return sorted(packet_path.relative_to(layout.root).as_posix() for packet_path in layout.rule_packets_dir.glob("*.json"))
 
 
 def _load_dimension_matrix(layout: RuntimeLayout) -> dict[str, dict[str, Any]]:
@@ -1447,20 +1558,25 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
 
     location = resolved.location
     assert location is not None
+    resolution_note = explain_identifier_resolution()
     messages = {
         "request": (
-            "request captures the fail-fast run input before resolution and should remain small and explicit"
+            "request captures the fail-fast run input before resolution and should remain small and explicit; "
+            f"{resolution_note}"
         ),
         "artifact_index": (
-            "artifact_index is discovery metadata for locate/status flows rather than the default analysis payload"
+            "artifact_index is discovery metadata for locate/status flows rather than the default analysis payload; "
+            f"{resolution_note}"
         ),
         "shared_snapshot": (
-            "shared_snapshot is a compact cross-dimension view; use locate/read for deeper drill-down instead of turning CLI stdout into the data plane"
+            "shared_snapshot is a compact cross-dimension view; use locate/read for deeper drill-down instead of turning CLI stdout into the data plane; "
+            f"{resolution_note}"
         ),
     }
     message = messages.get(
         artifact_id,
-        "rule_packet is an optional downstream handoff artifact with explicit allowlisted refs",
+        "rule_packet is an optional downstream handoff artifact with explicit allowlisted refs; "
+        f"{resolution_note}",
     )
 
     return {
@@ -1477,6 +1593,7 @@ def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dic
     layout = _layout_for(identifier, root=root)
     artifact_index = load_json(layout.artifact_index)
     shared_snapshot = load_json(layout.shared_snapshot)
+    packet_refs = _rule_packet_refs(layout)
 
     coverage = shared_snapshot.get("coverage", {})
     metadata = shared_snapshot.get("metadata", {})
@@ -1493,4 +1610,6 @@ def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dic
         },
         "dimension_matrix": metadata.get("dimension_matrix", {}),
         "available_artifacts": [artifact["artifact_id"] for artifact in artifact_index.get("artifacts", [])],
+        "rule_packet": packet_refs[0] if len(packet_refs) == 1 else None,
+        "rule_packets": packet_refs,
     }

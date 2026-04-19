@@ -45,7 +45,8 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     deferred_read_payload = _invoke_json(runner, ["read", "600519", "D13", "--out", str(tmp_path)])
     explain_payload = _invoke_json(runner, ["explain", "600519", "D13", "--out", str(tmp_path)])
 
-    assert resolve_payload["run_id"] == run_payload["run_id"]
+    assert resolve_payload["target_scope_id"] == run_payload["target_scope_id"]
+    assert resolve_payload["target_scope_id"] != run_payload["run_id"]
     assert run_payload["artifact_count"] == 16
     assert status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
@@ -125,7 +126,8 @@ def test_hk_equity_index_etf_acceptance_matrix(
     read_payload = _invoke_json(runner, ["read", target, "D1", "--out", str(tmp_path)])
     explain_payload = _invoke_json(runner, ["explain", target, explain_dimension, "--out", str(tmp_path)])
 
-    assert resolve_payload["run_id"] == run_payload["run_id"]
+    assert resolve_payload["target_scope_id"] == run_payload["target_scope_id"]
+    assert resolve_payload["target_scope_id"] != run_payload["run_id"]
     assert status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True
