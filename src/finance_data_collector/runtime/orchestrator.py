@@ -460,28 +460,45 @@ def _snapshot_ref(record: DimensionRecord) -> SnapshotArtifactRef:
     )
 
 
-def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any]]:
+def _planned_artifact_metadata(record: DimensionRecord) -> dict[str, Any]:
     return {
-        record.dimension_id: {
-            "dimension_id": record.dimension_id,
-            "artifact_id": record.artifact_id,
-            "title": record.title,
-            "delivery_class": record.delivery_class,
-            "applicability_code": record.applicability_code,
-            "runtime_state": record.runtime_state,
-            "coverage_status": record.coverage_status.value if record.coverage_status is not None else None,
-            "path": record.run_relative_path,
-            "ref": record.root_ref,
-            "format": record.format.value,
-            "exists": record.absolute_path.exists(),
-            "source_providers": record.source_providers,
-            "missing_reasons": record.missing_reasons,
-            "uncertainty_flags": record.uncertainty_flags,
-            "message": record.message,
-            "included_in_shared_snapshot": record.included_in_shared_snapshot,
-        }
-        for record in records
+        "planned_path": record.run_relative_path,
+        "planned_ref": record.root_ref,
     }
+
+
+def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
+    entry = {
+        "dimension_id": record.dimension_id,
+        "artifact_id": record.artifact_id,
+        "title": record.title,
+        "delivery_class": record.delivery_class,
+        "applicability_code": record.applicability_code,
+        "runtime_state": record.runtime_state,
+        "coverage_status": record.coverage_status.value if record.coverage_status is not None else None,
+        "path": record.run_relative_path,
+        "ref": record.root_ref,
+        "format": record.format.value,
+        "exists": record.absolute_path.exists(),
+        "source_providers": record.source_providers,
+        "missing_reasons": record.missing_reasons,
+        "uncertainty_flags": record.uncertainty_flags,
+        "message": record.message,
+        "included_in_shared_snapshot": record.included_in_shared_snapshot,
+    }
+    if record.runtime_state == "deferred_runtime":
+        entry.update(
+            {
+                "path": None,
+                "ref": None,
+                **_planned_artifact_metadata(record),
+            }
+        )
+    return entry
+
+
+def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any]]:
+    return {record.dimension_id: _dimension_matrix_entry(record) for record in records}
 
 
 def _shared_snapshot_sections(payloads: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -1258,6 +1275,8 @@ def locate_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict
             "exists": False,
             "runtime_state": entry["runtime_state"],
             "applicability_code": entry["applicability_code"],
+            "planned_ref": entry.get("planned_ref"),
+            "planned_path": entry.get("planned_path"),
         }
 
     location = resolved.location
@@ -1366,6 +1385,8 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
                 "runtime_state": entry["runtime_state"],
                 "delivery_class": entry["delivery_class"],
                 "applicability_code": entry["applicability_code"],
+                "planned_ref": entry.get("planned_ref"),
+                "planned_path": entry.get("planned_path"),
                 "message": entry["message"],
             },
         }
@@ -1416,6 +1437,8 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "artifact_id": entry["artifact_id"],
             "dimension_id": entry["dimension_id"],
             "ref": entry["ref"] if entry["runtime_state"] != "deferred_runtime" else None,
+            "planned_ref": entry.get("planned_ref"),
+            "planned_path": entry.get("planned_path"),
             "message": entry["message"],
             "runtime_state": entry["runtime_state"],
             "applicability_code": entry["applicability_code"],

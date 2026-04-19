@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from finance_data_collector.runtime import readers as runtime_readers
 from finance_data_collector.runtime.orchestrator import (
     explain_artifact,
     locate_artifact,
@@ -68,13 +69,31 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
     assert deferred_location["artifact_id"] == "D13.commodity_special"
     assert deferred_location["exists"] is False
     assert deferred_location["runtime_state"] == "deferred_runtime"
+    assert deferred_location["ref"] is None
+    assert deferred_location["path"] is None
+    assert deferred_location["planned_ref"] == f"runs/{result['run_id']}/dimensions/D13_commodity_special.json"
+    assert deferred_location["planned_path"] == "dimensions/D13_commodity_special.json"
+
+    status = status_for_run(result["run_id"], root=tmp_path)
+    deferred_status = status["dimension_matrix"]["D13"]
+    assert deferred_status["runtime_state"] == "deferred_runtime"
+    assert deferred_status["ref"] is None
+    assert deferred_status["path"] is None
+    assert deferred_status["planned_ref"] == deferred_location["planned_ref"]
+    assert deferred_status["planned_path"] == "dimensions/D13_commodity_special.json"
 
     deferred_preview = read_artifact(tmp_path, result["run_id"], "D13")
+    assert deferred_preview["ref"] is None
     assert deferred_preview["preview"]["runtime_state"] == "deferred_runtime"
+    assert deferred_preview["preview"]["planned_ref"] == deferred_location["planned_ref"]
+    assert deferred_preview["preview"]["planned_path"] == deferred_status["planned_path"]
     assert "intentionally deferred" in deferred_preview["preview"]["message"]
 
     deferred_explanation = explain_artifact(tmp_path, result["run_id"], "D13")
     assert deferred_explanation["runtime_state"] == "deferred_runtime"
+    assert deferred_explanation["ref"] is None
+    assert deferred_explanation["planned_ref"] == deferred_location["planned_ref"]
+    assert deferred_explanation["planned_path"] == deferred_status["planned_path"]
     assert "intentionally deferred" in deferred_explanation["message"]
 
 
@@ -93,6 +112,29 @@ def test_runtime_helpers_fail_for_missing_runs_without_creating_directories(tmp_
 
     assert not (tmp_path / "shared").exists(), name
     assert not (tmp_path / "runs").exists(), name
+
+
+def test_runtime_readers_module_matches_orchestrator_dimension_surfaces(tmp_path):
+    result = run_collection("00700.HK", root=tmp_path)
+
+    assert runtime_readers.status_for_run(result["run_id"], root=tmp_path) == status_for_run(
+        result["run_id"], root=tmp_path
+    )
+    assert runtime_readers.locate_artifact(tmp_path, result["run_id"], "D6") == locate_artifact(
+        tmp_path, result["run_id"], "D6"
+    )
+    assert runtime_readers.locate_artifact(tmp_path, result["run_id"], "D13") == locate_artifact(
+        tmp_path, result["run_id"], "D13"
+    )
+    assert runtime_readers.read_artifact(tmp_path, result["run_id"], "D6") == read_artifact(
+        tmp_path, result["run_id"], "D6"
+    )
+    assert runtime_readers.read_artifact(tmp_path, result["run_id"], "D13") == read_artifact(
+        tmp_path, result["run_id"], "D13"
+    )
+    assert runtime_readers.explain_artifact(tmp_path, result["run_id"], "D13") == explain_artifact(
+        tmp_path, result["run_id"], "D13"
+    )
 
 
 def test_runtime_helpers_reject_ambiguous_generic_rule_packet_lookup(tmp_path):

@@ -41,6 +41,8 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     status_payload = _invoke_json(runner, ["status", "600519", "--out", str(tmp_path)])
     locate_payload = _invoke_json(runner, ["locate", "600519", "D1", "--out", str(tmp_path)])
     read_payload = _invoke_json(runner, ["read", "600519", "D1", "--out", str(tmp_path)])
+    deferred_locate_payload = _invoke_json(runner, ["locate", "600519", "D13", "--out", str(tmp_path)])
+    deferred_read_payload = _invoke_json(runner, ["read", "600519", "D13", "--out", str(tmp_path)])
     explain_payload = _invoke_json(runner, ["explain", "600519", "D13", "--out", str(tmp_path)])
 
     assert resolve_payload["run_id"] == run_payload["run_id"]
@@ -59,7 +61,21 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert dimension_matrix["D15"]["applicability_code"] == "C"
     assert dimension_matrix["D13"]["applicability_code"] == "D"
     assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
+    assert dimension_matrix["D13"]["ref"] is None
+    assert dimension_matrix["D13"]["path"] is None
+    assert dimension_matrix["D13"]["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
+    assert dimension_matrix["D13"]["planned_path"] == "dimensions/D13_commodity_special.json"
+
+    assert deferred_locate_payload["runtime_state"] == "deferred_runtime"
+    assert deferred_locate_payload["ref"] is None
+    assert deferred_locate_payload["path"] is None
+    assert deferred_locate_payload["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
+    assert deferred_read_payload["preview"]["runtime_state"] == "deferred_runtime"
+    assert deferred_read_payload["preview"]["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
+
     assert explain_payload["runtime_state"] == "deferred_runtime"
+    assert explain_payload["ref"] is None
+    assert explain_payload["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
     assert "intentionally deferred" in explain_payload["message"]
 
 

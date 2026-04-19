@@ -48,7 +48,43 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     assert payload["action"] == "status"
     assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
+    assert payload["dimension_matrix"]["D13"]["ref"] is None
+    assert payload["dimension_matrix"]["D13"]["path"] is None
+    assert payload["dimension_matrix"]["D13"]["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
+    assert payload["dimension_matrix"]["D13"]["planned_path"] == "dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
+
+
+def test_cli_deferred_dimension_keeps_planned_metadata_off_real_locators(runner: CliRunner, tmp_path):
+    run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+
+    locate_result = runner.invoke(app, ["locate", run_payload["run_id"], "D13", "--out", str(tmp_path)])
+    read_result = runner.invoke(app, ["read", run_payload["run_id"], "D13", "--out", str(tmp_path)])
+    explain_result = runner.invoke(app, ["explain", run_payload["run_id"], "D13", "--out", str(tmp_path)])
+
+    assert locate_result.exit_code == 0
+    assert read_result.exit_code == 0
+    assert explain_result.exit_code == 0
+
+    locate_payload = json.loads(locate_result.stdout)
+    read_payload = json.loads(read_result.stdout)
+    explain_payload = json.loads(explain_result.stdout)
+
+    assert locate_payload["ref"] is None
+    assert locate_payload["path"] is None
+    assert locate_payload["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
+    assert locate_payload["planned_path"] == "dimensions/D13_commodity_special.json"
+
+    assert read_payload["ref"] is None
+    assert read_payload["preview"]["runtime_state"] == "deferred_runtime"
+    assert read_payload["preview"]["planned_ref"] == locate_payload["planned_ref"]
+    assert read_payload["preview"]["planned_path"] == "dimensions/D13_commodity_special.json"
+
+    assert explain_payload["ref"] is None
+    assert explain_payload["runtime_state"] == "deferred_runtime"
+    assert explain_payload["planned_ref"] == locate_payload["planned_ref"]
+    assert explain_payload["planned_path"] == "dimensions/D13_commodity_special.json"
 
 
 def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliRunner, tmp_path):
