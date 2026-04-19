@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from finance_data_collector.models.common import validate_relative_artifact_path
 from finance_data_collector.settings import ARTIFACTS_ROOT
 
 
@@ -105,11 +106,12 @@ def build_runtime_layout(root: Path | str = ARTIFACTS_ROOT, *, run_id: str) -> R
 
 def locate_from_ref(root: Path | str, ref: str, *, artifact_id: str | None = None) -> ArtifactLocation:
     root_path = Path(root)
-    path = root_path / Path(ref)
+    safe_ref = validate_relative_artifact_path(ref)
+    path = root_path / Path(safe_ref)
     suffix = path.suffix.lstrip(".") or None
     return ArtifactLocation(
         artifact_id=artifact_id or path.stem,
-        ref=ref,
+        ref=safe_ref,
         path=path,
         format=suffix,
     )

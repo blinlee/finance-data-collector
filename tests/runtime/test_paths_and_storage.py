@@ -1,6 +1,8 @@
 import json
 
-from finance_data_collector.runtime.paths import build_runtime_layout
+import pytest
+
+from finance_data_collector.runtime.paths import build_runtime_layout, locate_from_ref
 from finance_data_collector.runtime.storage import persist_json, persist_markdown
 
 
@@ -28,6 +30,20 @@ def test_runtime_layout_returns_explicit_locations_for_dimension_and_packet_arti
     assert dimension.artifact_id == "D1.quote_snapshot"
     assert dimension.ref == "runs/run_demo_002/dimensions/D1.quote_snapshot.json"
     assert packet.ref == "runs/run_demo_002/rule_packets/master.alpha.json"
+
+
+@pytest.mark.parametrize(
+    "bad_ref",
+    [
+        "/etc/passwd",
+        "../secret.txt",
+        "runs/*/request.json",
+        "runs/run_demo_003/",
+    ],
+)
+def test_locate_from_ref_rejects_workspace_escaping_or_non_explicit_refs(tmp_path, bad_ref):
+    with pytest.raises(ValueError):
+        locate_from_ref(tmp_path, bad_ref)
 
 
 def test_storage_helpers_persist_json_and_markdown_with_locations(tmp_path):
