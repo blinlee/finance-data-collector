@@ -1,9 +1,10 @@
 import pytest
 
-from finance_data_collector.providers.base import ActivationPolicy, ProviderRole
+from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.governance import (
     build_fallback_context,
     can_auto_activate,
+    provider_governance_details,
 )
 from finance_data_collector.providers.registry import provider_meta
 
@@ -38,6 +39,23 @@ def test_fallback_context_preserves_route_and_limitation_semantics():
     assert context.limitation == "fallback route is not fully hardened"
     assert context.reason == "primary provider returned no usable payload"
     assert context.fallback_allowed is True
+
+
+def test_local_derived_provider_metadata_is_explicit():
+    meta = provider_meta("local_derived")
+    details = provider_governance_details("local_derived")
+
+    assert meta.role is ProviderRole.PRIMARY
+    assert meta.activation_policy is ActivationPolicy.DEFAULT_ENABLED
+    assert meta.provenance is ProvenanceClass.MIXED
+    assert "d17" in meta.coverage_scope
+    assert "relative_value" in meta.coverage_scope
+
+    assert details["role"] == ProviderRole.PRIMARY.value
+    assert details["activation_policy"] == ActivationPolicy.DEFAULT_ENABLED.value
+    assert details["provenance"] == ProvenanceClass.MIXED.value
+    assert details["auto_activate"] is True
+    assert "relative-value factors" in details["notes"]
 
 
 @pytest.mark.parametrize(

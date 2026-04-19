@@ -89,6 +89,16 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         coverage_scope=["etf_flow", "cn_etf", "gated"],
         notes="Technically viable but governance-gated before formal enablement.",
     ),
+    "local_derived": ProviderMeta(
+        provider_id="local_derived",
+        family_name="Local Derived Layer",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.MIXED,
+        risk_tags=[],
+        coverage_scope=["d17", "relative_value", "local_derived"],
+        notes="First-class D17 local-derived layer for relative-value factors over the frozen provider stack.",
+    ),
 }
 
 

@@ -7,7 +7,7 @@ import pytest
 from finance_data_collector.dimensions.d17_global_regime_factor_board import build_d17
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.providers.base import ActivationPolicy
+from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 
 
 @pytest.fixture
@@ -268,10 +268,28 @@ def test_d17_derives_relative_value_factors_locally(fake_global_inputs: dict[str
 def test_d17_keeps_multi_source_governance_visible(fake_global_inputs: dict[str, object], as_of: datetime):
     artifact = build_d17(fake_global_inputs, run_id="run_demo_001", as_of=as_of)
 
-    source_provider_ids = {source.provider_id for source in artifact.sources}
-    assert {"yfinance", "akshare", "fred", "finance_data_reader", "jin10_etf_flows", "local_derived"} <= source_provider_ids
+    sources_by_provider = {source.provider_id: source for source in artifact.sources}
+    assert {
+        "yfinance",
+        "akshare",
+        "fred",
+        "finance_data_reader",
+        "jin10_etf_flows",
+        "local_derived",
+    } <= set(sources_by_provider)
 
     governance = artifact.data["provider_governance"]
     assert governance["jin10_etf_flows"]["activation_policy"] == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
     assert governance["jin10_etf_flows"]["auto_activate"] is False
     assert governance["finance_data_reader"]["activation_policy"] == ActivationPolicy.DEFAULT_PARTIAL.value
+
+    local_derived_governance = governance["local_derived"]
+    assert local_derived_governance["role"] == ProviderRole.PRIMARY.value
+    assert local_derived_governance["activation_policy"] == ActivationPolicy.DEFAULT_ENABLED.value
+    assert local_derived_governance["provenance"] == ProvenanceClass.MIXED.value
+    assert local_derived_governance["auto_activate"] is True
+
+    local_derived_source = sources_by_provider["local_derived"]
+    assert local_derived_source.role is ProviderRole.PRIMARY
+    assert local_derived_source.activation_policy is ActivationPolicy.DEFAULT_ENABLED
+    assert local_derived_source.provenance is ProvenanceClass.MIXED
