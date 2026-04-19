@@ -57,6 +57,25 @@ def test_rule_packet_rejects_directory_wide_artifact_ref():
         RulePacket.model_validate(payload)
 
 
+def test_rule_packet_requires_time_range_or_run_scope_ref():
+    payload = dict(BASE_PACKET)
+    payload.pop("time_range")
+
+    with pytest.raises(ValidationError):
+        RulePacket.model_validate(payload)
+
+
+def test_rule_packet_accepts_run_scope_ref_without_time_range():
+    payload = dict(BASE_PACKET)
+    payload.pop("time_range")
+    payload["run_scope_ref"] = "run:2026-04-19T09:30Z"
+
+    packet = RulePacket.model_validate(payload)
+
+    assert packet.run_scope_ref == "run:2026-04-19T09:30Z"
+    assert packet.time_range is None
+
+
 def test_rule_packet_keeps_allowlisted_artifact_refs_and_flags():
     packet = RulePacket.model_validate(BASE_PACKET)
 

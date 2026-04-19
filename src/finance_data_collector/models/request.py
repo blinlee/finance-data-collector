@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 
 from pydantic import Field, field_validator, model_validator
 
@@ -33,7 +33,7 @@ class Request(ContractModel):
     target: RequestedTargetHandle
     start_date: date | None = None
     end_date: date | None = None
-    as_of: datetime | None = None
+    as_of: date | None = None
     runtime_hints: RuntimeHints = Field(default_factory=RuntimeHints)
 
     @field_validator("schema_version")
@@ -54,8 +54,5 @@ class Request(ContractModel):
             raise ValueError(msg)
         if has_start and has_end and self.end_date < self.start_date:
             msg = "end_date must be on or after start_date"
-            raise ValueError(msg)
-        if self.as_of is None and not (has_start and has_end):
-            msg = "request requires either an as_of timestamp or a complete start_date/end_date window"
             raise ValueError(msg)
         return self

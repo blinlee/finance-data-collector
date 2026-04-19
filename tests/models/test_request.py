@@ -32,13 +32,11 @@ def test_request_rejects_partial_date_window():
         )
 
 
-def test_request_accepts_explicit_target_handle_and_scope_hints():
+def test_request_accepts_explicit_target_handle_and_scope_hints_without_time_scope():
     request = Request.model_validate(
         {
             "schema_version": "2026-04-19.shared-runtime-v1",
             "target": BASE_TARGET,
-            "start_date": "2026-01-01",
-            "end_date": "2026-01-31",
             "runtime_hints": {
                 "selected_dimensions": ["D1", "D2"],
                 "selected_consumers": ["technical_analyst"],
@@ -50,3 +48,15 @@ def test_request_accepts_explicit_target_handle_and_scope_hints():
     assert request.target.value == "SH600519"
     assert request.runtime_hints.selected_dimensions == ["D1", "D2"]
     assert request.runtime_hints.selected_consumers == ["technical_analyst"]
+
+
+def test_request_accepts_as_of_scope_when_present():
+    request = Request.model_validate(
+        {
+            "schema_version": "2026-04-19.shared-runtime-v1",
+            "target": BASE_TARGET,
+            "as_of": "2026-01-31",
+        }
+    )
+
+    assert request.as_of.isoformat() == "2026-01-31"

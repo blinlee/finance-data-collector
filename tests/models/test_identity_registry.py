@@ -19,9 +19,13 @@ BASE_RECORD = {
 }
 
 
-def test_identity_registry_record_requires_provider_symbols():
+@pytest.mark.parametrize(
+    "missing_field",
+    ["canonical_id", "symbol", "display_name", "provider_symbols"],
+)
+def test_identity_registry_record_requires_contract_fields(missing_field: str):
     payload = dict(BASE_RECORD)
-    payload.pop("provider_symbols")
+    payload.pop(missing_field)
 
     with pytest.raises(ValidationError):
         IdentityRegistryRecord.model_validate(payload)
