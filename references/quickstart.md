@@ -92,9 +92,9 @@ fdc explain 600519 D13 --out artifacts
 
 Representative expectations:
 
-- most dimensions are `available`
+- most scaffolded dimensions currently surface `not_attempted_yet`
 - `D13` is `deferred_runtime`
-- `D15` is usually `not_applicable` unless convertible-linkage semantics are actually established for the target
+- `D15` currently surfaces `source_gap` when convertible-linkage mapping cannot be resolved for the target
 
 ## HK equity (`00700`, `700.HK`, `00700.HK`)
 
@@ -106,8 +106,8 @@ fdc explain 00700.HK D6 --out artifacts
 
 Representative expectations:
 
-- `D6` often surfaces `source_gap` with weaker-public-route honesty
-- `D10` can surface `source_gap`
+- `D6` currently surfaces `gated_before_enablement`
+- `D10` currently surfaces `not_attempted_yet`
 - `D7` and `D15` are `not_applicable`
 - `D13` remains `deferred_runtime`
 
@@ -122,7 +122,7 @@ fdc explain CSI300 D3 --out artifacts
 Representative expectations:
 
 - `D3`, `D6`, `D7`, `D10`, and `D15` are `not_applicable`
-- `D4` can surface `source_gap`
+- `D4` currently surfaces `not_attempted_yet`
 - `D13` remains `deferred_runtime`
 
 ## CN ETF (`510300`, `SH510300`)
@@ -135,7 +135,7 @@ fdc explain 510300 D7 --out artifacts
 
 Representative expectations:
 
-- `D4`, `D7`, and `D10` can surface `source_gap`
+- `D4`, `D7`, and `D10` currently surface `not_attempted_yet`
 - `D15` is `not_applicable`
 - `D13` remains `deferred_runtime`
 - ETF flow fallback context can mention a governance-gated route without auto-enabling it

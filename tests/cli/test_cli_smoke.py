@@ -27,6 +27,21 @@ def test_runtime_docs_describe_latest_run_and_shared_registry_truthfully():
     assert "latest run" in text.lower()
 
 
+def test_operator_docs_match_hardened_representative_runtime_truths():
+    quickstart = Path("references/quickstart.md").read_text()
+    limitations = Path("references/known-limitations.md").read_text()
+
+    assert "most scaffolded dimensions currently surface `not_attempted_yet`" in quickstart
+    assert "`D15` currently surfaces `source_gap`" in quickstart
+    assert "`D6` currently surfaces `gated_before_enablement`" in quickstart
+    assert "`D4`, `D7`, and `D10` currently surface `not_attempted_yet`" in quickstart
+
+    assert "`D6` fund flow currently surfaces `gated_before_enablement`" in limitations
+    assert "`D4` currently surfaces `not_attempted_yet`" in limitations
+    assert "`D4`, `D7`, `D10` currently surface `not_attempted_yet`" in limitations
+    assert "most scaffold/demo-fixture-backed dimensions currently surface `not_attempted_yet`" in limitations
+
+
 def test_cli_exposes_required_command_families(runner: CliRunner):
     result = runner.invoke(app, ["--help"])
 

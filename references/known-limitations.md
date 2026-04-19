@@ -112,14 +112,16 @@ Representative limits by target family:
 - **HK equity**
   - `D7` market structure: `not_applicable`
   - `D15` convertible linkage: `not_applicable`
-  - `D6` fund flow can surface `source_gap` with weaker-public-route honesty
+  - `D6` fund flow currently surfaces `gated_before_enablement`
+  - `D10` currently surfaces `not_attempted_yet`
 - **CN index**
   - `D3`, `D6`, `D7`, `D10`, `D15`: `not_applicable`
-  - `D4` can surface `source_gap`
+  - `D4` currently surfaces `not_attempted_yet`
 - **CN ETF**
   - `D15`: `not_applicable`
-  - `D4`, `D7`, `D10` can surface `source_gap`
+  - `D4`, `D7`, `D10` currently surface `not_attempted_yet`
 - **A-share equity**
+  - most scaffold/demo-fixture-backed dimensions currently surface `not_attempted_yet`
   - `D15` can honestly surface `source_gap` when the convertible-bond linkage route runs but cannot resolve a mapping for the target
   - unresolved mapping should remain labeled as a linkage limitation (`convertible_mapping_unresolved`), not flattened into success
 
