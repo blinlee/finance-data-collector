@@ -22,6 +22,23 @@ class ActivationPolicy(str, Enum):
     GATED_BEFORE_ENABLEMENT = "gated_before_enablement"
 
 
+class ProviderRouteRole(str, Enum):
+    MAINLINE_PUBLIC = "mainline_public"
+    GATED_FALLBACK = "gated_fallback"
+    DEMO_FIXTURE = "demo_fixture"
+    NOT_APPLICABLE = "not_applicable"
+
+
+class ProviderAttemptOutcome(str, Enum):
+    AVAILABLE = "available"
+    INSUFFICIENT = "insufficient"
+    RUNTIME_FAILED = "runtime_failed"
+    NOT_ATTEMPTED = "not_attempted"
+    GATED_BEFORE_ENABLEMENT = "gated_before_enablement"
+    NOT_APPLICABLE = "not_applicable"
+    DEMO_FIXTURE = "demo_fixture"
+
+
 class ProvenanceClass(str, Enum):
     OFFICIAL = "official"
     PUBLIC_API = "public_api"

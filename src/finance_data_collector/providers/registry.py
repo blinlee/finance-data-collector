@@ -99,6 +99,16 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         coverage_scope=["d17", "relative_value", "local_derived"],
         notes="First-class D17 local-derived layer for relative-value factors over the frozen provider stack.",
     ),
+    "representative_fixture": ProviderMeta(
+        provider_id="representative_fixture",
+        family_name="Representative Fixture",
+        role=ProviderRole.ENHANCEMENT,
+        activation_policy=ActivationPolicy.DEFAULT_DEGRADED,
+        provenance=ProvenanceClass.MIXED,
+        risk_tags=["demo_fixture", "not_mainline_truth"],
+        coverage_scope=["demo", "fallback_fixture"],
+        notes="Representative/demo literals may remain for scaffold visibility, but they are never the primary mainline runtime truth source.",
+    ),
 }
 
 

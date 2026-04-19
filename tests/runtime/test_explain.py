@@ -1,6 +1,7 @@
 from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.common import ProviderAttempt
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole
-from finance_data_collector.runtime.explain import explain_status, status_payload
+from finance_data_collector.runtime.explain import explain_runtime_state, explain_status, status_payload
 
 
 def test_explain_status_for_available_primary_route():
@@ -59,3 +60,45 @@ def test_explain_status_for_requirement_gap_without_provider_context():
 
     assert "requirement" in message
     assert "not been frozen enough" in message
+
+
+def test_explain_runtime_state_for_attempted_source_gap_mentions_attempts():
+    message = explain_runtime_state(
+        runtime_state="source_gap",
+        coverage_status=CoverageStatus.SOURCE_GAP,
+        attempted_providers=["akshare"],
+        provider_attempts=[
+            ProviderAttempt(
+                provider="akshare",
+                route_role="mainline_public",
+                attempted=True,
+                outcome="insufficient",
+                detail="public research route returned no usable reports",
+            )
+        ],
+    )
+
+    assert "source_gap" in message
+    assert "akshare" in message
+    assert "attempted" in message
+
+
+def test_explain_runtime_state_for_demo_fixture_does_not_claim_source_gap():
+    message = explain_runtime_state(
+        runtime_state="not_attempted_yet",
+        coverage_status=CoverageStatus.AVAILABLE,
+        attempted_providers=[],
+        provider_attempts=[
+            ProviderAttempt(
+                provider="representative_fixture",
+                route_role="demo_fixture",
+                attempted=False,
+                outcome="demo_fixture",
+                detail="representative sentiment samples retained for scaffold visibility",
+            )
+        ],
+    )
+
+    assert "not_attempted_yet" in message
+    assert "demo fixture" in message
+    assert "source_gap" not in message

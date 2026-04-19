@@ -60,11 +60,17 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
     assert preview["artifact_id"] == "D6.fund_flow"
     assert preview["preview"]["coverage_status"] == "source_gap"
     assert preview["preview"]["data_keys"] == ["flow_snapshot", "participant_breakdown", "period_flows"]
+    assert preview["preview"]["attempted_providers"] == ["akshare"]
+    assert any(
+        attempt["provider"] == "akshare" and attempt["attempted"] is True
+        for attempt in preview["preview"]["provider_attempts"]
+    )
     assert "data" not in preview
 
     explanation = explain_artifact(tmp_path, result["run_id"], "D6")
     assert explanation["artifact_id"] == "D6.fund_flow"
     assert explanation["runtime_state"] == "source_gap"
+    assert explanation["attempted_providers"] == ["akshare"]
     assert "source_gap" in explanation["message"]
 
     deferred_location = locate_artifact(tmp_path, result["run_id"], "D13")
@@ -77,6 +83,9 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
     assert deferred_location["planned_path"] == "dimensions/D13_commodity_special.json"
 
     status = status_for_run(result["run_id"], root=tmp_path)
+    d10_status = status["dimension_matrix"]["D10"]
+    assert d10_status["runtime_state"] == "source_gap"
+    assert d10_status["attempted_providers"]
     deferred_status = status["dimension_matrix"]["D13"]
     assert deferred_status["runtime_state"] == "deferred_runtime"
     assert deferred_status["ref"] is None
@@ -207,6 +216,18 @@ def test_runtime_helpers_resolve_generic_rule_packet_to_latest_execution_for_tar
     assert latest_preview["ref"] == second["packet_ref"]
     assert latest_explanation["ref"] == second["packet_ref"]
     assert latest_location["ref"] != first["packet_ref"]
+
+
+def test_runtime_dimension_matrix_marks_demo_fixture_routes_as_not_attempted_yet(tmp_path):
+    result = run_collection("510300", root=tmp_path)
+
+    status = status_for_run(result["run_id"], root=tmp_path)
+    d11_status = status["dimension_matrix"]["D11"]
+
+    assert d11_status["coverage_status"] == "available"
+    assert d11_status["runtime_state"] == "not_attempted_yet"
+    assert d11_status["attempted_providers"] == []
+    assert any(attempt["outcome"] == "demo_fixture" for attempt in d11_status["provider_attempts"])
 
 
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):

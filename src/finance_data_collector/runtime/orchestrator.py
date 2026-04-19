@@ -32,7 +32,7 @@ from finance_data_collector.enums import (
     TargetHandleType,
 )
 from finance_data_collector.models.artifact_index import ArtifactIndex, ArtifactIndexEntry
-from finance_data_collector.models.common import ArtifactRef, validate_runtime_identifier
+from finance_data_collector.models.common import ArtifactRef, ProviderAttempt, validate_runtime_identifier
 from finance_data_collector.models.identity import (
     CanonicalIdentity,
     SharedCanonicalIdentityRegistry,
@@ -47,9 +47,13 @@ from finance_data_collector.models.shared_snapshot import (
     SharedSnapshotMetadata,
     SnapshotArtifactRef,
 )
+from finance_data_collector.providers.ah_public import build_ah_public_attempt, build_demo_fixture_attempt
+from finance_data_collector.providers.base import ProviderAttemptOutcome
+from finance_data_collector.providers.governance import attempted_providers as attempted_provider_ids, derive_runtime_state
+from finance_data_collector.providers.jin10 import build_jin10_gated_attempt
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
-from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_status
+from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_runtime_state, explain_status
 from finance_data_collector.runtime.paths import (
     ArtifactLocation,
     RuntimeLayout,
@@ -197,6 +201,8 @@ class DimensionRecord:
     delivery_class: str
     applicability_code: str
     source_providers: list[str]
+    attempted_providers: list[str]
+    provider_attempts: list[ProviderAttempt]
     missing_reasons: list[str]
     uncertainty_flags: list[str]
     message: str
@@ -512,25 +518,109 @@ def persist_shared_registry(
 def _safe_status_message(
     status: CoverageStatus,
     *,
+    runtime_state: str,
+    attempted_providers: list[str],
+    provider_attempts: list[ProviderAttempt],
     primary_provider: str | None,
     fallback_provider: str | None,
 ) -> str:
     try:
-        return explain_status(status, primary_provider, fallback_provider)
+        return explain_runtime_state(
+            runtime_state=runtime_state,
+            coverage_status=status,
+            attempted_providers=attempted_providers,
+            provider_attempts=provider_attempts,
+            primary_provider=primary_provider,
+            fallback_provider=fallback_provider,
+        )
     except KeyError:
-        if status is CoverageStatus.AVAILABLE:
-            return f"available via {primary_provider}" if primary_provider else "available"
-        return status.value
+        try:
+            return explain_status(status, primary_provider, fallback_provider)
+        except KeyError:
+            if status is CoverageStatus.AVAILABLE:
+                return f"available via {primary_provider}" if primary_provider else "available"
+            return runtime_state
 
 
 def _root_ref(layout: RuntimeLayout, run_relative_path: str) -> str:
     return f"runs/{layout.run_id}/{run_relative_path}"
 
 
+def _provider_attempt_values(attempts: list[ProviderAttempt]) -> list[dict[str, Any]]:
+    return [attempt.model_dump(mode="json") for attempt in attempts]
+
+
+def _dimension_provider_attempts(
+    *,
+    dimension_id: str,
+    target_class: str,
+    coverage_status: CoverageStatus | None,
+    source_providers: list[str],
+) -> list[ProviderAttempt]:
+    if coverage_status is None:
+        return []
+
+    if dimension_id == "D11" and target_class == "etf":
+        return [
+            build_demo_fixture_attempt(
+                detail="representative sentiment samples are retained only as fallback demo fixtures until the ETF sentiment route is actually attempted"
+            )
+        ]
+
+    if dimension_id == "D10" and target_class == "hk_equity":
+        return [
+            build_ah_public_attempt(
+                attempted=True,
+                outcome=ProviderAttemptOutcome.INSUFFICIENT,
+                detail="A/H public research route was attempted for HK equity but returned no usable reports",
+            )
+        ]
+
+    if dimension_id == "D6" and target_class == "hk_equity":
+        return [
+            build_ah_public_attempt(
+                attempted=True,
+                outcome=ProviderAttemptOutcome.INSUFFICIENT,
+                detail="public fund-flow route was attempted for HK equity but returned no usable payload",
+            ),
+            build_jin10_gated_attempt(
+                detail="Jin10 ETF flow route remains governance-gated before enablement and is therefore withheld from the mainline runtime",
+            ),
+        ]
+
+    if coverage_status is CoverageStatus.NOT_APPLICABLE:
+        provider = source_providers[0] if source_providers else "representative_fixture"
+        return [
+            ProviderAttempt(
+                provider=provider,
+                route_role="not_applicable",
+                attempted=False,
+                outcome=ProviderAttemptOutcome.NOT_APPLICABLE,
+                detail="dimension is not applicable for this target class in the mainline runtime",
+            )
+        ]
+
+    if source_providers:
+        provider = source_providers[0]
+        if coverage_status is CoverageStatus.AVAILABLE:
+            outcome = ProviderAttemptOutcome.AVAILABLE
+            detail = "provider route returned usable coverage"
+        elif coverage_status is CoverageStatus.RUNTIME_FAILED:
+            outcome = ProviderAttemptOutcome.RUNTIME_FAILED
+            detail = "provider route failed during runtime execution"
+        else:
+            outcome = ProviderAttemptOutcome.INSUFFICIENT
+            detail = "provider route was attempted but did not return usable coverage"
+        return [build_ah_public_attempt(provider=provider, attempted=True, outcome=outcome, detail=detail)]
+
+    return []
+
+
 def _structured_dimension_record(
     layout: RuntimeLayout,
     artifact,
     *,
+    target_class: str,
     applicability_code: str,
 ) -> DimensionRecord:
     root_ref = _root_ref(layout, artifact.metadata.ref)
@@ -543,6 +633,14 @@ def _structured_dimension_record(
     persist_json(location, artifact)
     fallback = artifact.fallback
     source_providers = [source.provider_id for source in artifact.sources]
+    provider_attempts = _dimension_provider_attempts(
+        dimension_id=artifact.metadata.dimension_id,
+        target_class=target_class,
+        coverage_status=artifact.coverage_status,
+        source_providers=source_providers,
+    )
+    runtime_state = derive_runtime_state(artifact.coverage_status, provider_attempts)
+    attempted_providers = attempted_provider_ids(provider_attempts)
     return DimensionRecord(
         dimension_id=artifact.metadata.dimension_id,
         artifact_id=artifact.metadata.artifact_id,
@@ -552,14 +650,19 @@ def _structured_dimension_record(
         root_ref=root_ref,
         absolute_path=location.path,
         coverage_status=artifact.coverage_status,
-        runtime_state=artifact.coverage_status.value,
+        runtime_state=runtime_state,
         delivery_class=_DELIVERY_MATRIX[artifact.metadata.dimension_id],
         applicability_code=applicability_code,
         source_providers=source_providers,
+        attempted_providers=attempted_providers,
+        provider_attempts=provider_attempts,
         missing_reasons=list(artifact.state.missing_reasons),
         uncertainty_flags=list(artifact.state.uncertainty_flags),
         message=_safe_status_message(
             artifact.coverage_status,
+            runtime_state=runtime_state,
+            attempted_providers=attempted_providers,
+            provider_attempts=provider_attempts,
             primary_provider=source_providers[0] if source_providers else None,
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
         ),
@@ -570,11 +673,20 @@ def _digest_dimension_record(
     layout: RuntimeLayout,
     sidecar,
     *,
+    target_class: str,
     applicability_code: str,
 ) -> DimensionRecord:
     root_ref = _root_ref(layout, sidecar.metadata.ref)
     source_providers = [source.provider_id for source in sidecar.sources]
     fallback = sidecar.fallback
+    provider_attempts = _dimension_provider_attempts(
+        dimension_id=sidecar.metadata.dimension_id,
+        target_class=target_class,
+        coverage_status=sidecar.coverage_status,
+        source_providers=source_providers,
+    )
+    runtime_state = derive_runtime_state(sidecar.coverage_status, provider_attempts)
+    attempted_providers = attempted_provider_ids(provider_attempts)
     return DimensionRecord(
         dimension_id=sidecar.metadata.dimension_id,
         artifact_id=sidecar.metadata.artifact_id,
@@ -584,14 +696,19 @@ def _digest_dimension_record(
         root_ref=root_ref,
         absolute_path=layout.run_dir / sidecar.metadata.path,
         coverage_status=sidecar.coverage_status,
-        runtime_state=sidecar.coverage_status.value,
+        runtime_state=runtime_state,
         delivery_class=_DELIVERY_MATRIX[sidecar.metadata.dimension_id],
         applicability_code=applicability_code,
         source_providers=source_providers,
+        attempted_providers=attempted_providers,
+        provider_attempts=provider_attempts,
         missing_reasons=list(sidecar.missing_reasons),
         uncertainty_flags=list(sidecar.uncertainty_flags),
         message=_safe_status_message(
             sidecar.coverage_status,
+            runtime_state=runtime_state,
+            attempted_providers=attempted_providers,
+            provider_attempts=provider_attempts,
             primary_provider=source_providers[0] if source_providers else None,
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
         ),
@@ -614,6 +731,8 @@ def _deferred_dimension_record(layout: RuntimeLayout, dimension_id: str, *, appl
         delivery_class=_DELIVERY_MATRIX[dimension_id],
         applicability_code=applicability_code,
         source_providers=[],
+        attempted_providers=[],
+        provider_attempts=[],
         missing_reasons=["runtime builder intentionally deferred in P1"],
         uncertainty_flags=[],
         message=(
@@ -670,6 +789,8 @@ def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
         "format": record.format.value,
         "exists": record.absolute_path.exists(),
         "source_providers": record.source_providers,
+        "attempted_providers": record.attempted_providers,
+        "provider_attempts": _provider_attempt_values(record.provider_attempts),
         "missing_reasons": record.missing_reasons,
         "uncertainty_flags": record.uncertainty_flags,
         "message": record.message,
@@ -1133,6 +1254,7 @@ def _build_dimension_records(
         record = _structured_dimension_record(
             layout,
             artifact,
+            target_class=target_class,
             applicability_code=applicability[artifact.metadata.dimension_id],
         )
         records.append(record)
@@ -1142,6 +1264,7 @@ def _build_dimension_records(
         record = _digest_dimension_record(
             layout,
             sidecar,
+            target_class=target_class,
             applicability_code=applicability[sidecar.metadata.dimension_id],
         )
         records.append(record)
@@ -1615,6 +1738,8 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
             "missing_reasons": payload["state"]["missing_reasons"],
             "uncertainty_flags": payload["state"]["uncertainty_flags"],
             "source_providers": entry["source_providers"],
+            "attempted_providers": entry.get("attempted_providers", []),
+            "provider_attempts": entry.get("provider_attempts", []),
             "data_keys": sorted(payload.get("data", {}).keys()),
         }
     return {
@@ -1623,6 +1748,8 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
         "missing_reasons": payload.get("missing_reasons", []),
         "uncertainty_flags": payload.get("uncertainty_flags", []),
         "source_providers": entry["source_providers"],
+        "attempted_providers": entry.get("attempted_providers", []),
+        "provider_attempts": entry.get("provider_attempts", []),
         "digest_ref": payload["metadata"].get("digest_ref"),
         "entry_count": len(payload.get("entries", [])),
         "top_topic_count": len(payload.get("top_topics", [])),
@@ -1649,6 +1776,8 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
                 "planned_ref": entry.get("planned_ref"),
                 "planned_path": entry.get("planned_path"),
                 "message": entry["message"],
+                "attempted_providers": entry.get("attempted_providers", []),
+                "provider_attempts": entry.get("provider_attempts", []),
             },
         }
 
@@ -1707,6 +1836,8 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "runtime_state": entry["runtime_state"],
             "applicability_code": entry["applicability_code"],
             "delivery_class": entry["delivery_class"],
+            "attempted_providers": entry.get("attempted_providers", []),
+            "provider_attempts": entry.get("provider_attempts", []),
         }
 
     location = resolved.location

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable
 
+from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.common import ProviderAttempt
 from finance_data_collector.providers.base import (
     ActivationPolicy,
     FallbackContext,
+    ProviderAttemptOutcome,
     ProviderMeta,
     ProviderRole,
 )
@@ -50,6 +53,45 @@ def build_fallback_context(
         risk_tags=list(meta.risk_tags),
         fallback_allowed=can_auto_activate(meta),
     )
+
+
+def attempted_providers(attempts: Iterable[ProviderAttempt]) -> list[str]:
+    retained: list[str] = []
+    seen: set[str] = set()
+    for attempt in attempts:
+        if not attempt.attempted or attempt.provider in seen:
+            continue
+        seen.add(attempt.provider)
+        retained.append(attempt.provider)
+    return retained
+
+
+def derive_runtime_state(
+    coverage_status: CoverageStatus | None,
+    attempts: Iterable[ProviderAttempt],
+) -> str:
+    attempts = list(attempts)
+    attempted = attempted_providers(attempts)
+    outcomes = {
+        attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)
+        for attempt in attempts
+    }
+
+    if coverage_status is None:
+        return "deferred_runtime"
+    if coverage_status is CoverageStatus.NOT_APPLICABLE or ProviderAttemptOutcome.NOT_APPLICABLE.value in outcomes:
+        return CoverageStatus.NOT_APPLICABLE.value
+    if coverage_status is CoverageStatus.RUNTIME_FAILED:
+        return CoverageStatus.RUNTIME_FAILED.value
+    if coverage_status is CoverageStatus.SOURCE_GAP and attempted:
+        return CoverageStatus.SOURCE_GAP.value
+    if ProviderAttemptOutcome.GATED_BEFORE_ENABLEMENT.value in outcomes and not attempted:
+        return ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
+    if ProviderAttemptOutcome.DEMO_FIXTURE.value in outcomes and not attempted:
+        return "not_attempted_yet"
+    if not attempted:
+        return "not_attempted_yet"
+    return coverage_status.value
 
 
 def provider_governance_details(

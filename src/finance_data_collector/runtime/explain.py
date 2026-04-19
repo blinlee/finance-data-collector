@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from finance_data_collector.enums import CoverageStatus
-from finance_data_collector.models.common import ContractModel
+from finance_data_collector.models.common import ContractModel, ProviderAttempt
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole
 from finance_data_collector.providers.governance import build_fallback_context
 from finance_data_collector.providers.registry import provider_meta
@@ -105,6 +105,64 @@ def status_payload(
 
 def explain_status(status: CoverageStatus, primary: str | None, fallback: str | None) -> str:
     return status_payload(status=status, primary=primary, fallback=fallback).message
+
+
+def explain_runtime_state(
+    *,
+    runtime_state: str,
+    coverage_status: CoverageStatus,
+    attempted_providers: list[str],
+    provider_attempts: list[ProviderAttempt],
+    primary_provider: str | None = None,
+    fallback_provider: str | None = None,
+) -> str:
+    if runtime_state == "not_attempted_yet":
+        demo_fixture = next(
+            (
+                attempt
+                for attempt in provider_attempts
+                if (attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)) == "demo_fixture"
+            ),
+            None,
+        )
+        if demo_fixture is not None:
+            return (
+                "not_attempted_yet: mainline provider route has not been attempted yet; "
+                f"demo fixture retained for scaffold visibility ({demo_fixture.detail or 'demo fixture retained'})"
+            )
+        return "not_attempted_yet: mainline provider route has not been attempted yet"
+
+    if runtime_state == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value:
+        gated = next(
+            (
+                attempt
+                for attempt in provider_attempts
+                if (
+                    attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)
+                )
+                == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
+            ),
+            None,
+        )
+        return (
+            "gated_before_enablement: route remains governance-gated before formal enablement"
+            if gated is None or not gated.detail
+            else f"gated_before_enablement: {gated.detail}"
+        )
+
+    if runtime_state == CoverageStatus.SOURCE_GAP.value and attempted_providers:
+        details = [
+            f"{attempt.provider} attempted as {attempt.route_role}"
+            for attempt in provider_attempts
+            if attempt.attempted
+        ]
+        detail_suffix = f"; evidence: {', '.join(details)}" if details else ""
+        return (
+            f"source_gap: attempted providers {', '.join(attempted_providers)} did not return usable coverage"
+            f"{detail_suffix}"
+        )
+
+    return explain_status(coverage_status, primary_provider, fallback_provider)
 
 
 def explain_identifier_resolution() -> str:

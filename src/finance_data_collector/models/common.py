@@ -91,6 +91,19 @@ class TimeRange(ContractModel):
         return self
 
 
+class ProviderAttempt(ContractModel):
+    provider: str
+    route_role: str
+    attempted: bool
+    outcome: str
+    detail: str | None = None
+
+    @field_validator("provider")
+    @classmethod
+    def validate_provider(cls, value: str) -> str:
+        return _normalize_non_blank(value, field_name="provider")
+
+
 class ArtifactRef(ContractModel):
     artifact_id: str
     path: str
