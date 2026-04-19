@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
+import re
 from typing import Any, Iterable, Mapping, Sequence
 
 from pydantic import Field, field_validator, model_validator
@@ -10,6 +12,8 @@ from finance_data_collector.models.common import ContractModel, validate_relativ
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import ActivationPolicy, FallbackContext, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.registry import provider_meta
+from finance_data_collector.runtime.paths import ArtifactLocation
+from finance_data_collector.runtime.storage import persist_markdown
 
 
 class ArtifactNaming(ContractModel):
@@ -29,6 +33,20 @@ class ArtifactNaming(ContractModel):
     @classmethod
     def validate_relative_path(cls, value: str) -> str:
         return validate_relative_artifact_path(value)
+
+
+class DigestArtifactNaming(ContractModel):
+    artifact_id: str
+    digest: ArtifactNaming
+    sidecar: ArtifactNaming
+
+    @field_validator("artifact_id")
+    @classmethod
+    def validate_artifact_id(cls, value: str) -> str:
+        if not value:
+            msg = "artifact_id must not be blank"
+            raise ValueError(msg)
+        return value
 
 
 class ArtifactSource(ContractModel):
@@ -120,6 +138,155 @@ class StructuredDimensionArtifact(ContractModel):
         return self.state.fallback
 
 
+class DigestSidecarMetadata(ContractModel):
+    artifact_id: str
+    dimension_id: str
+    title: str
+    family: str = "digest_first"
+    path: str
+    ref: str
+    digest_ref: str
+    run_id: str
+    generated_at: datetime
+    as_of: datetime | None = None
+    target_context: TargetContext
+
+    @field_validator("artifact_id", "dimension_id", "title", "family", "run_id")
+    @classmethod
+    def validate_non_blank(cls, value: str) -> str:
+        if not value:
+            msg = "digest metadata fields must not be blank"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("path", "ref", "digest_ref")
+    @classmethod
+    def validate_relative_path(cls, value: str) -> str:
+        return validate_relative_artifact_path(value)
+
+
+class DigestSidecarEntry(ContractModel):
+    entry_id: str
+    title: str
+    source: str
+    md_anchor: str
+    date: str | None = None
+    event_time: str | None = None
+    event_type: str | None = None
+    institution: str | None = None
+    rating: str | None = None
+    rating_action: str | None = None
+    topic: str | None = None
+    topic_scope: str | None = None
+    stance: str | None = None
+    mention_count: int | None = None
+    region: str | None = None
+    category: str | None = None
+    impact_channels: list[str] = Field(default_factory=list)
+    affected_markets: list[str] = Field(default_factory=list)
+    evidence_refs: list[str] = Field(default_factory=list)
+    summary: str | None = None
+    derived_metrics: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("entry_id", "title", "source")
+    @classmethod
+    def validate_non_blank(cls, value: str) -> str:
+        if not value:
+            msg = "digest sidecar entries require non-blank identifiers, titles, and sources"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("md_anchor")
+    @classmethod
+    def validate_md_anchor(cls, value: str) -> str:
+        if not value or not value.startswith("#"):
+            msg = "md_anchor must be a non-blank markdown anchor beginning with '#'"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("topic_scope")
+    @classmethod
+    def validate_topic_scope(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        if value not in {"target_linked", "market_wide"}:
+            msg = "topic_scope must be 'target_linked' or 'market_wide'"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("mention_count")
+    @classmethod
+    def validate_mention_count(cls, value: int | None) -> int | None:
+        if value is None:
+            return value
+        if value < 0:
+            msg = "mention_count must be non-negative"
+            raise ValueError(msg)
+        return value
+
+
+class DigestSourceBreakdown(ContractModel):
+    source: str
+    type: str
+    item_count: int = 0
+    effective_item_count: int = 0
+
+    @field_validator("source", "type")
+    @classmethod
+    def validate_non_blank(cls, value: str) -> str:
+        if not value:
+            msg = "source breakdown requires non-blank source and type"
+            raise ValueError(msg)
+        return value
+
+
+class DigestTopTopic(ContractModel):
+    topic: str
+    topic_scope: str
+    stance: str = "neutral_or_mixed"
+    mention_count: int = 0
+    llm_digest: str | None = None
+
+    @field_validator("topic")
+    @classmethod
+    def validate_topic(cls, value: str) -> str:
+        if not value:
+            msg = "topic must not be blank"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("topic_scope")
+    @classmethod
+    def validate_topic_scope(cls, value: str) -> str:
+        if value not in {"target_linked", "market_wide"}:
+            msg = "topic_scope must be 'target_linked' or 'market_wide'"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("mention_count")
+    @classmethod
+    def validate_mention_count(cls, value: int) -> int:
+        if value < 0:
+            msg = "mention_count must be non-negative"
+            raise ValueError(msg)
+        return value
+
+
+class DigestDimensionSidecar(ContractModel):
+    metadata: DigestSidecarMetadata
+    coverage_status: CoverageStatus
+    missing_reasons: list[str] = Field(default_factory=list)
+    uncertainty_flags: list[str] = Field(default_factory=list)
+    fallback: FallbackContext | None = None
+    sources: list[ArtifactSource] = Field(default_factory=list)
+    entries: list[DigestSidecarEntry] = Field(default_factory=list)
+    source_breakdown: list[DigestSourceBreakdown] = Field(default_factory=list)
+    top_topics: list[DigestTopTopic] = Field(default_factory=list)
+    linked_d9_event_ids: list[str] = Field(default_factory=list)
+    coverage_window: str | None = None
+    derived_metrics: dict[str, Any] = Field(default_factory=dict)
+
+
 def structured_artifact_naming(dimension_id: str, slug: str) -> ArtifactNaming:
     filename = f"{dimension_id}_{slug}.json"
     path = f"dimensions/{filename}"
@@ -127,6 +294,31 @@ def structured_artifact_naming(dimension_id: str, slug: str) -> ArtifactNaming:
         artifact_id=f"{dimension_id}.{slug}",
         path=path,
         ref=path,
+    )
+
+
+def digest_artifact_naming(
+    dimension_id: str,
+    *,
+    artifact_slug: str,
+    digest_filename: str,
+    sidecar_filename: str,
+) -> DigestArtifactNaming:
+    digest_ref = f"dimensions/{digest_filename}"
+    sidecar_ref = f"dimensions/{sidecar_filename}"
+    artifact_id = f"{dimension_id}.{artifact_slug}"
+    return DigestArtifactNaming(
+        artifact_id=artifact_id,
+        digest=ArtifactNaming(
+            artifact_id=artifact_id,
+            path=digest_ref,
+            ref=digest_ref,
+        ),
+        sidecar=ArtifactNaming(
+            artifact_id=artifact_id,
+            path=sidecar_ref,
+            ref=sidecar_ref,
+        ),
     )
 
 
@@ -254,3 +446,202 @@ def build_structured_artifact(
         data=mapping_or_empty(data),
         derived_metrics=mapping_or_empty(derived_metrics),
     )
+
+
+def ensure_derived_metrics_reserve(
+    value: Mapping[str, Any] | None,
+    *,
+    reserve_keys: Sequence[str] = (),
+) -> dict[str, Any]:
+    reserved = {key: None for key in reserve_keys}
+    reserved.update(mapping_or_empty(value))
+    return reserved
+
+
+def markdown_anchor(value: str, *, fallback: str) -> str:
+    normalized = re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")
+    if not normalized:
+        normalized = re.sub(r"[^a-z0-9]+", "-", fallback.strip().lower()).strip("-") or "entry"
+    return f"#{normalized}"
+
+
+def build_digest_entry(
+    *,
+    entry_id: str,
+    title: str,
+    source: str,
+    md_anchor: str | None = None,
+    reserve_metric_keys: Sequence[str] = (),
+    **kwargs: Any,
+) -> DigestSidecarEntry:
+    anchor = md_anchor or markdown_anchor(title, fallback=entry_id)
+    if not anchor.startswith("#"):
+        anchor = f"#{anchor.lstrip('#')}"
+    payload = dict(kwargs)
+    payload["evidence_refs"] = list_of_non_empty_strings_or_empty(payload.get("evidence_refs"))
+    payload["impact_channels"] = list_of_non_empty_strings_or_empty(payload.get("impact_channels"))
+    payload["affected_markets"] = list_of_non_empty_strings_or_empty(payload.get("affected_markets"))
+    payload["derived_metrics"] = ensure_derived_metrics_reserve(
+        payload.get("derived_metrics"),
+        reserve_keys=reserve_metric_keys,
+    )
+    return DigestSidecarEntry(
+        entry_id=entry_id,
+        title=title,
+        source=source,
+        md_anchor=anchor,
+        **payload,
+    )
+
+
+def build_digest_sidecar(
+    *,
+    dimension_id: str,
+    artifact_slug: str,
+    title: str,
+    digest_filename: str,
+    sidecar_filename: str,
+    target_context: TargetContext,
+    run_id: str,
+    coverage_status: CoverageStatus,
+    as_of: datetime | None = None,
+    generated_at: datetime | None = None,
+    source_providers: Sequence[str] | None = None,
+    source_notes: Mapping[str, str] | None = None,
+    entries: Sequence[DigestSidecarEntry] | None = None,
+    source_breakdown: Sequence[DigestSourceBreakdown] | None = None,
+    top_topics: Sequence[DigestTopTopic] | None = None,
+    linked_d9_event_ids: Sequence[str] | None = None,
+    coverage_window: str | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+    missing_reasons: Sequence[str] | None = None,
+    uncertainty_flags: Sequence[str] | None = None,
+    fallback: FallbackContext | None = None,
+) -> DigestDimensionSidecar:
+    naming = digest_artifact_naming(
+        dimension_id,
+        artifact_slug=artifact_slug,
+        digest_filename=digest_filename,
+        sidecar_filename=sidecar_filename,
+    )
+    timestamp = generated_at or datetime.now(timezone.utc)
+    return DigestDimensionSidecar(
+        metadata=DigestSidecarMetadata(
+            artifact_id=naming.artifact_id,
+            dimension_id=dimension_id,
+            title=title,
+            path=naming.sidecar.path,
+            ref=naming.sidecar.ref,
+            digest_ref=naming.digest.ref,
+            run_id=run_id,
+            generated_at=timestamp,
+            as_of=as_of,
+            target_context=target_context,
+        ),
+        coverage_status=coverage_status,
+        missing_reasons=list(missing_reasons or []),
+        uncertainty_flags=list(uncertainty_flags or []),
+        fallback=fallback,
+        sources=retain_sources(source_providers or (), notes=source_notes),
+        entries=list(entries or []),
+        source_breakdown=list(source_breakdown or []),
+        top_topics=list(top_topics or []),
+        linked_d9_event_ids=list(linked_d9_event_ids or []),
+        coverage_window=coverage_window,
+        derived_metrics=ensure_derived_metrics_reserve(derived_metrics),
+    )
+
+
+def render_digest_entry_markdown(entry: DigestSidecarEntry) -> list[str]:
+    anchor_id = entry.md_anchor.lstrip("#")
+    lines = [f'<a id="{anchor_id}"></a>', f"### {entry.title}"]
+
+    if entry.summary:
+        lines.extend(["", entry.summary])
+
+    details: list[str] = []
+    if entry.date:
+        details.append(f"Date: {entry.date}")
+    if entry.event_time:
+        details.append(f"Time: {entry.event_time}")
+    if entry.event_type:
+        details.append(f"Event type: {entry.event_type}")
+    if entry.category:
+        details.append(f"Category: {entry.category}")
+    if entry.region:
+        details.append(f"Region: {entry.region}")
+    if entry.institution:
+        details.append(f"Institution: {entry.institution}")
+    if entry.rating:
+        details.append(f"Rating: {entry.rating}")
+    if entry.rating_action:
+        details.append(f"Rating action: {entry.rating_action}")
+    if entry.topic:
+        details.append(f"Topic: {entry.topic}")
+    if entry.topic_scope:
+        details.append(f"Topic scope: {entry.topic_scope}")
+    if entry.stance:
+        details.append(f"Stance: {entry.stance}")
+    if entry.mention_count is not None:
+        details.append(f"Mention count: {entry.mention_count}")
+    details.append(f"Source: {entry.source}")
+    if entry.impact_channels:
+        details.append(f"Impact channels: {', '.join(entry.impact_channels)}")
+    if entry.affected_markets:
+        details.append(f"Affected markets: {', '.join(entry.affected_markets)}")
+    if entry.evidence_refs:
+        details.append(f"Evidence refs: {', '.join(entry.evidence_refs)}")
+
+    if details:
+        lines.append("")
+        lines.extend(f"- {detail}" for detail in details)
+
+    return lines
+
+
+def write_digest_markdown(
+    output_dir: Path | str,
+    *,
+    artifact_id: str,
+    digest_ref: str,
+    title: str,
+    overview: str | None = None,
+    sections: Sequence[tuple[str, Sequence[str] | str]] = (),
+    generated_at: datetime | None = None,
+    as_of: datetime | None = None,
+) -> Path:
+    lines = [f"# {title}", ""]
+
+    metadata_bits: list[str] = []
+    if generated_at is not None:
+        metadata_bits.append(f"Generated at: {generated_at.isoformat()}")
+    if as_of is not None:
+        metadata_bits.append(f"As of: {as_of.isoformat()}")
+    if metadata_bits:
+        lines.extend(f"- {bit}" for bit in metadata_bits)
+        lines.append("")
+
+    if overview:
+        lines.extend([overview, ""])
+
+    for section_title, content in sections:
+        lines.append(f"## {section_title}")
+        lines.append("")
+        if isinstance(content, str):
+            lines.append(content)
+        else:
+            content_lines = list(content)
+            if content_lines:
+                lines.extend(content_lines)
+            else:
+                lines.append("- No retained items.")
+        lines.append("")
+
+    location = ArtifactLocation(
+        artifact_id=artifact_id,
+        ref=digest_ref,
+        path=Path(output_dir) / Path(digest_ref),
+        format="md",
+    )
+    persist_markdown(location, "\n".join(lines).strip())
+    return location.path

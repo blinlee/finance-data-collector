@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from finance_data_collector.dimensions.d9_news_digest import build_d9
+from finance_data_collector.dimensions.d10_research_digest import build_d10
+from finance_data_collector.dimensions.d11_sentiment_digest import build_d11
+from finance_data_collector.enums import AssetType, CoverageStatus, Market
+from finance_data_collector.models.identity import TargetContext
+
+
+@pytest.fixture
+def as_of() -> datetime:
+    return datetime(2026, 4, 19, 9, 30, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def fake_a_share_equity() -> TargetContext:
+    return TargetContext(
+        canonical_id="equity.cn_a.600519",
+        symbol="SH600519",
+        display_name="Kweichow Moutai",
+        asset_type=AssetType.EQUITY,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+
+@pytest.fixture
+def fake_hk_equity() -> TargetContext:
+    return TargetContext(
+        canonical_id="equity.hk.00700",
+        symbol="00700.HK",
+        display_name="Tencent Holdings",
+        asset_type=AssetType.EQUITY,
+        market=Market.HK,
+        exchange="HK",
+        currency="HKD",
+        timezone="Asia/Hong_Kong",
+    )
+
+
+@pytest.fixture
+def fake_index_target() -> TargetContext:
+    return TargetContext(
+        canonical_id="index.cn_a.000300",
+        symbol="SH000300",
+        display_name="CSI 300",
+        asset_type=AssetType.INDEX,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+
+def test_d9_outputs_digest_markdown_and_sidecar_with_evidence_refs(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d9(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        entries=[
+            {
+                "event_id": "evt-001",
+                "date": "2026-04-19",
+                "event_type": "announcement",
+                "title": "Moutai guides stable channel inventory",
+                "source": "Exchange filing",
+                "summary": "Management reiterated channel discipline and stable wholesale pricing.",
+                "raw_body": "Full raw filing body should not be dumped into the digest output.",
+                "evidence_refs": ["evidence/filings/moutai_q1.pdf"],
+                "derived_metrics": {"importance": 0.82},
+            }
+        ],
+    )
+
+    assert digest_path.name == "D9_news_events.md"
+    assert digest_path.suffix == ".md"
+    assert sidecar.metadata.dimension_id == "D9"
+    assert sidecar.metadata.digest_ref == "dimensions/D9_news_events.md"
+    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+    assert sidecar.entries[0].entry_id == "evt-001"
+    assert sidecar.entries[0].evidence_refs == ["evidence/filings/moutai_q1.pdf"]
+    assert sidecar.entries[0].md_anchor.startswith("#")
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "Moutai guides stable channel inventory" in digest_text
+    assert "Full raw filing body should not be dumped" not in digest_text
+
+
+def test_d10_preserves_research_sidecar_without_dumping_raw_payload(
+    fake_hk_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d10(
+        fake_hk_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        entries=[
+            {
+                "report_id": "rpt-001",
+                "date": "2026-04-18",
+                "institution": "Global Broker",
+                "rating": "buy",
+                "rating_action": "maintain",
+                "title": "Tencent ad recovery remains intact",
+                "source": "Broker portal",
+                "summary": "The broker kept its constructive view on ads and mini-game monetization.",
+                "raw_excerpt": "A very long excerpt from the original report should stay out of the digest-first CLI surface.",
+                "evidence_refs": ["research/tencent-20260418.pdf"],
+            }
+        ],
+    )
+
+    assert digest_path.name == "D10_research_digest.md"
+    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+    assert sidecar.entries[0].institution == "Global Broker"
+    assert sidecar.entries[0].rating == "buy"
+    assert sidecar.entries[0].rating_action == "maintain"
+    assert sidecar.entries[0].evidence_refs == ["research/tencent-20260418.pdf"]
+    assert sidecar.entries[0].derived_metrics["importance"] is None
+    assert "A very long excerpt" not in digest_path.read_text(encoding="utf-8")
+
+
+def test_d10_index_target_is_not_applicable(fake_index_target: TargetContext, as_of: datetime, tmp_path):
+    digest_path, sidecar = build_d10(
+        fake_index_target,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert digest_path.name == "D10_research_digest.md"
+    assert sidecar.coverage_status is CoverageStatus.NOT_APPLICABLE
+    assert sidecar.missing_reasons == ["research/rating digest is not a P1 artifact for this target class"]
+    assert sidecar.entries == []
+
+
+def test_d11_remains_topic_first_with_source_breakdown_and_llm_digest(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d11(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        coverage_window="72h rolling",
+        source_breakdown=[
+            {
+                "source": "jin10_flash",
+                "type": "macro_news",
+                "item_count": 8,
+                "effective_item_count": 5,
+            }
+        ],
+        top_topics=[
+            {
+                "topic": "Baijiu demand resilience",
+                "topic_scope": "target_linked",
+                "stance": "bullish",
+                "mention_count": 12,
+                "llm_digest": "Coverage stays constructive because channel sell-through remains stable.",
+            },
+            {
+                "topic": "Northbound rotation",
+                "topic_scope": "market_wide",
+                "stance": "neutral_or_mixed",
+                "mention_count": 9,
+                "llm_digest": "Foreign flow discussion is mixed after a strong quarter-to-date run.",
+            },
+        ],
+        representative_items=[
+            {
+                "entry_id": "sent-001",
+                "title": "Discussion clustered around demand resilience",
+                "source": "jin10_flash",
+                "topic": "Baijiu demand resilience",
+                "topic_scope": "target_linked",
+                "stance": "bullish",
+                "summary": "Representative narrative points to resilient banquet demand and pricing power.",
+            }
+        ],
+        linked_d9_event_ids=["evt-001"],
+        derived_metrics={"bullish_topic_share": 0.5},
+    )
+
+    assert digest_path.name == "D11_sentiment_digest.md"
+    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+    assert sidecar.coverage_window == "72h rolling"
+    assert sidecar.source_breakdown[0].effective_item_count == 5
+    assert sidecar.top_topics[0].topic_scope == "target_linked"
+    assert sidecar.top_topics[0].llm_digest.startswith("Coverage stays constructive")
+    assert sidecar.linked_d9_event_ids == ["evt-001"]
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "## Target-linked topics" in digest_text
+    assert "## Source coverage / source breakdown" in digest_text

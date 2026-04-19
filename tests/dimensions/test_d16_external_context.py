@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from finance_data_collector.dimensions.d16_external_context import build_d16
+from finance_data_collector.enums import AssetType, CoverageStatus, Market
+from finance_data_collector.models.identity import TargetContext
+
+
+@pytest.fixture
+def as_of() -> datetime:
+    return datetime(2026, 4, 19, 9, 30, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def fake_target_context() -> TargetContext:
+    return TargetContext(
+        canonical_id="equity.cn_a.600519",
+        symbol="SH600519",
+        display_name="Kweichow Moutai",
+        asset_type=AssetType.EQUITY,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+
+@pytest.fixture
+def fake_macro_bundle(fake_target_context: TargetContext) -> dict[str, object]:
+    return {
+        "target_context": fake_target_context,
+        "overview": "Fed guidance, a softer USD tone, and a tariff headline jointly shaped risk appetite.",
+        "events": [
+            {
+                "event_id": "macro-001",
+                "event_time": "2026-04-19T02:00:00+00:00",
+                "region": "US",
+                "category": "macro_release",
+                "title": "Federal Reserve speakers reinforce data dependence",
+                "source": "jin10_flash",
+                "summary": "Officials pushed back on near-term easing expectations but emphasized incoming data.",
+                "impact_channels": ["rates", "fx"],
+                "affected_markets": ["us", "hk", "cn"],
+                "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.64},
+                "evidence_refs": ["macro/fed-20260419.json"],
+            },
+            {
+                "event_id": "macro-002",
+                "event_time": "2026-04-19T05:00:00+00:00",
+                "region": "Global",
+                "category": "policy",
+                "title": "Fresh tariff headline raises supply-chain concerns",
+                "source": "macro_note",
+                "summary": "The headline mainly matters through shipping cost and export-demand expectations.",
+                "impact_channels": ["equities", "commodities"],
+                "affected_markets": ["cn", "hk"],
+                "evidence_refs": ["macro/tariff-note.md"],
+            },
+        ],
+        "macro_releases": ["Fed speakers stressed patience and data dependence."],
+        "policy_risk_events": ["Tariff rhetoric may keep export-sensitive sectors volatile."],
+        "holiday_context": ["No major market holiday mismatch today."],
+        "background_explainers": ["A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets."],
+        "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
+        "uncertainty_flags": ["cross-market transmission_still_evolving"],
+    }
+
+
+def test_d16_outputs_digest_and_sidecar(fake_macro_bundle: dict[str, object], as_of: datetime, tmp_path):
+    digest_path, sidecar = build_d16(
+        fake_macro_bundle,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert digest_path.name == "D16_external_macro_geopolitical_context.md"
+    assert digest_path.suffix == ".md"
+    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+    assert sidecar.derived_metrics is not None
+    assert sidecar.entries[0].md_anchor
+    assert sidecar.entries[0].impact_channels == ["rates", "fx"]
+    assert sidecar.entries[0].affected_markets == ["us", "hk", "cn"]
+    assert sidecar.metadata.digest_ref == "dimensions/D16_external_macro_geopolitical_context.md"
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "## Macro releases and interpretation" in digest_text
+    assert "## Policy / geopolitical / risk events" in digest_text
+
+
+def test_d16_source_gap_still_preserves_derived_metrics_reserve(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d16(
+        {"target_context": fake_target_context},
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert digest_path.exists()
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
+    assert sidecar.entries == []
+    assert sidecar.derived_metrics == {"global_risk_bias": None, "urgency_score": None}
+    assert sidecar.missing_reasons == ["external macro/policy route did not return usable context"]
