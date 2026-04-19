@@ -1,0 +1,37 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Mapping
+
+from finance_data_collector.dimensions.base import StructuredDimensionArtifact, build_structured_artifact
+from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.identity import TargetContext
+
+
+def build_d1(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    snapshot: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    quote_snapshot = dict(snapshot or {})
+    coverage_status = CoverageStatus.AVAILABLE if quote_snapshot else CoverageStatus.SOURCE_GAP
+    missing_reasons = []
+    if coverage_status is CoverageStatus.SOURCE_GAP:
+        missing_reasons = ["public quote snapshot route did not return usable data"]
+
+    return build_structured_artifact(
+        dimension_id="D1",
+        slug="quote_snapshot",
+        title="Quote Snapshot",
+        target_context=target_context,
+        run_id=run_id,
+        as_of=as_of,
+        coverage_status=coverage_status,
+        data={
+            "quote_snapshot": quote_snapshot,
+            "trading_session": {},
+        },
+        missing_reasons=missing_reasons,
+    )

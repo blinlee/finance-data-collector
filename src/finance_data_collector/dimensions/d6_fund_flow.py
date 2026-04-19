@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Mapping
+
+from finance_data_collector.dimensions.base import StructuredDimensionArtifact, build_structured_artifact
+from finance_data_collector.enums import AssetType, CoverageStatus, Market
+from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.governance import build_fallback_context
+
+
+def build_d6(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    flow_snapshot: Mapping[str, Any] | None = None,
+    period_flows: Mapping[str, Any] | None = None,
+    participant_breakdown: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    if target_context.asset_type is AssetType.INDEX:
+        return build_structured_artifact(
+            dimension_id="D6",
+            slug="fund_flow",
+            title="Fund Flow",
+            target_context=target_context,
+            run_id=run_id,
+            as_of=as_of,
+            coverage_status=CoverageStatus.NOT_APPLICABLE,
+            data={
+                "flow_snapshot": {},
+                "period_flows": {},
+                "participant_breakdown": {},
+            },
+            missing_reasons=["fund flow semantics do not apply to index targets in P1"],
+        )
+
+    flow_payload = dict(flow_snapshot or {})
+    period_payload = dict(period_flows or {})
+    participant_payload = dict(participant_breakdown or {})
+    has_flow_data = bool(flow_payload or period_payload or participant_payload)
+
+    coverage_status = CoverageStatus.AVAILABLE if has_flow_data else CoverageStatus.SOURCE_GAP
+    missing_reasons = []
+    uncertainty_flags: list[str] = []
+    fallback = None
+
+    if coverage_status is CoverageStatus.SOURCE_GAP:
+        missing_reasons = ["public fund flow route did not return usable data"]
+        if target_context.market is Market.HK:
+            uncertainty_flags.append("weaker_public_route")
+        if target_context.asset_type is AssetType.FUND:
+            fallback = build_fallback_context(
+                primary_provider="akshare",
+                fallback_provider="jin10_etf_flows",
+                reason="ETF flow fallback is governance-gated and therefore withheld from the default P1 path",
+            )
+            uncertainty_flags.append("gated_fallback_withheld")
+
+    return build_structured_artifact(
+        dimension_id="D6",
+        slug="fund_flow",
+        title="Fund Flow",
+        target_context=target_context,
+        run_id=run_id,
+        as_of=as_of,
+        coverage_status=coverage_status,
+        data={
+            "flow_snapshot": flow_payload,
+            "period_flows": period_payload,
+            "participant_breakdown": participant_payload,
+        },
+        derived_metrics=derived_metrics,
+        missing_reasons=missing_reasons,
+        uncertainty_flags=uncertainty_flags,
+        fallback=fallback,
+    )
