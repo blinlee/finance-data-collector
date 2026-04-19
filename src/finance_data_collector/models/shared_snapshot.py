@@ -27,7 +27,10 @@ class SharedSnapshotMetadata(ContractModel):
     target_context: TargetContext
     identity_registry_ref: str
     dimension_artifacts: list[SnapshotArtifactRef] = Field(default_factory=list)
-    dimension_matrix: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    dimension_matrix: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="summary-plane mirror of dimension runtime state; artifact_index remains authoritative for control-plane lookup",
+    )
 
     @field_validator("identity_registry_ref")
     @classmethod

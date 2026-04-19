@@ -157,3 +157,33 @@ def test_cli_status_by_target_uses_latest_execution_without_stale_packet_leakage
     assert payload["run_id"] == second_payload["run_id"]
     assert payload["run_id"] != first_payload["run_id"]
     assert payload["rule_packet"] is None
+
+
+def test_cli_dimension_lookup_uses_artifact_index_without_shared_snapshot(runner: CliRunner, tmp_path):
+    run_result = runner.invoke(app, ["run", "CSI300", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+    (tmp_path / run_payload["shared_snapshot_ref"]).unlink()
+
+    locate_result = runner.invoke(app, ["locate", run_payload["run_id"], "D1", "--out", str(tmp_path)])
+    read_result = runner.invoke(app, ["read", run_payload["run_id"], "D1", "--out", str(tmp_path)])
+    explain_result = runner.invoke(app, ["explain", run_payload["run_id"], "D1", "--out", str(tmp_path)])
+
+    assert locate_result.exit_code == 0
+    assert read_result.exit_code == 0
+    assert explain_result.exit_code == 0
+
+    locate_payload = json.loads(locate_result.stdout)
+    read_payload = json.loads(read_result.stdout)
+    explain_payload = json.loads(explain_result.stdout)
+
+    assert locate_payload["dimension_id"] == "D1"
+    assert locate_payload["artifact_id"] == "D1.quote_snapshot"
+    assert locate_payload["ref"] == f"runs/{run_payload['run_id']}/dimensions/D1_quote_snapshot.json"
+
+    assert read_payload["dimension_id"] == "D1"
+    assert read_payload["ref"] == locate_payload["ref"]
+    assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
+
+    assert explain_payload["dimension_id"] == "D1"
+    assert explain_payload["ref"] == locate_payload["ref"]
+    assert explain_payload["runtime_state"] == "not_attempted_yet"

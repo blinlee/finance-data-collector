@@ -68,7 +68,7 @@ def locate(
     artifact_id: str,
     out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
 ) -> None:
-    """Locate a concrete local artifact path/ref for the latest target run or an explicit run_id."""
+    """Locate a concrete local artifact path/ref via artifact-index-backed lookup for the latest target run or an explicit run_id."""
 
     _echo_json(locate_artifact(out, identifier, artifact_id))
 
@@ -79,7 +79,7 @@ def read(
     artifact_id: str,
     out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
 ) -> None:
-    """Read a compact artifact preview for the latest target run or an explicit run_id."""
+    """Read a compact artifact preview via artifact-index-backed lookup for the latest target run or an explicit run_id."""
 
     _echo_json(read_artifact(out, identifier, artifact_id))
 
@@ -90,6 +90,6 @@ def explain(
     artifact_id: str,
     out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
 ) -> None:
-    """Explain a compact artifact or runtime surface for the latest target run or an explicit run_id."""
+    """Explain a compact artifact or runtime surface via artifact-index-backed lookup for the latest target run or an explicit run_id."""
 
     _echo_json(explain_artifact(out, identifier, artifact_id))

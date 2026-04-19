@@ -18,6 +18,34 @@ BASE_ARTIFACT = {
     "as_of": "2026-04-19T09:40:00+08:00",
 }
 
+BASE_DIMENSION = {
+    "artifact_id": "D1.quote_snapshot",
+    "dimension_id": "D1",
+    "title": "Quote Snapshot",
+    "delivery_class": "must_implement",
+    "applicability_code": "A",
+    "runtime_state": "not_attempted_yet",
+    "coverage_status": "not_attempted_yet",
+    "format": "json",
+    "path": "dimensions/D1_quote_snapshot.json",
+    "source_providers": [],
+    "fixture_source_providers": ["akshare"],
+    "attempted_providers": [],
+    "provider_attempts": [
+        {
+            "provider": "representative_fixture",
+            "route_role": "demo_fixture",
+            "attempted": False,
+            "outcome": "demo_fixture",
+            "detail": "demo fixture retained",
+        }
+    ],
+    "missing_reasons": [],
+    "uncertainty_flags": [],
+    "message": "not_attempted_yet: mainline provider route has not been attempted yet",
+    "included_in_shared_snapshot": True,
+}
+
 
 def test_artifact_index_requires_coverage_status_per_artifact():
     artifact = dict(BASE_ARTIFACT)
@@ -97,3 +125,57 @@ def test_artifact_index_accepts_runtime_truth_coverage_states(surfaced_status: s
     )
 
     assert index.artifacts[0].coverage_status == surfaced_status
+
+
+def test_artifact_index_resolves_dimensions_by_dimension_id_or_artifact_id():
+    deferred_dimension = {
+        "artifact_id": "D13.commodity_special",
+        "dimension_id": "D13",
+        "title": "Commodity Special",
+        "delivery_class": "deferred_runtime",
+        "applicability_code": "D",
+        "runtime_state": "deferred_runtime",
+        "coverage_status": None,
+        "format": "json",
+        "path": None,
+        "planned_path": "dimensions/D13_commodity_special.json",
+        "source_providers": [],
+        "fixture_source_providers": [],
+        "attempted_providers": [],
+        "provider_attempts": [],
+        "missing_reasons": ["runtime builder intentionally deferred in P1"],
+        "uncertainty_flags": [],
+        "message": "deferred_runtime: the D13 commodity-special contract slot remains visible",
+        "included_in_shared_snapshot": False,
+    }
+
+    index = ArtifactIndex.model_validate(
+        {
+            "schema_version": "2026-04-19.shared-runtime-v1",
+            "run_id": "run_001",
+            "generated_at": "2026-04-19T09:41:00+08:00",
+            "request_ref": "request.json",
+            "shared_snapshot_ref": "shared_snapshot.json",
+            "artifacts": [BASE_ARTIFACT],
+            "dimensions": {"D1": BASE_DIMENSION, "D13": deferred_dimension},
+        }
+    )
+
+    assert index.resolve_dimension("D1").artifact_id == "D1.quote_snapshot"
+    assert index.resolve_dimension("D1.quote_snapshot").dimension_id == "D1"
+    assert index.resolve_dimension("D13").planned_path == "dimensions/D13_commodity_special.json"
+
+
+def test_artifact_index_rejects_mismatched_dimension_keys():
+    with pytest.raises(ValidationError):
+        ArtifactIndex.model_validate(
+            {
+                "schema_version": "2026-04-19.shared-runtime-v1",
+                "run_id": "run_001",
+                "generated_at": "2026-04-19T09:41:00+08:00",
+                "request_ref": "request.json",
+                "shared_snapshot_ref": "shared_snapshot.json",
+                "artifacts": [BASE_ARTIFACT],
+                "dimensions": {"D2": BASE_DIMENSION},
+            }
+        )

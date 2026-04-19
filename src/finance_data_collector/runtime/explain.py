@@ -168,6 +168,6 @@ def explain_runtime_state(
 
 def explain_identifier_resolution() -> str:
     return (
-        "target selectors resolve to the latest completed execution; pass an explicit run_id "
-        "to inspect historical artifacts"
+        "target selectors resolve to the latest completed execution through the artifact index; "
+        "pass an explicit run_id to inspect historical artifacts"
     )

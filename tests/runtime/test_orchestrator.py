@@ -477,3 +477,25 @@ def test_runtime_dimension_matrix_keeps_scaffold_dimensions_honest_about_non_exe
         and attempt["outcome"] == "demo_fixture"
         for attempt in dimension_status["provider_attempts"]
     )
+
+
+def test_locate_read_and_explain_dimension_use_artifact_index_without_shared_snapshot(tmp_path):
+    result = run_collection("CSI300", root=tmp_path)
+    (tmp_path / result["shared_snapshot_ref"]).unlink()
+
+    location = locate_artifact(tmp_path, result["run_id"], "D1")
+    preview = read_artifact(tmp_path, result["run_id"], "D1")
+    explanation = explain_artifact(tmp_path, result["run_id"], "D1")
+
+    assert location["dimension_id"] == "D1"
+    assert location["artifact_id"] == "D1.quote_snapshot"
+    assert location["ref"] == f"runs/{result['run_id']}/dimensions/D1_quote_snapshot.json"
+    assert location["exists"] is True
+
+    assert preview["dimension_id"] == "D1"
+    assert preview["ref"] == location["ref"]
+    assert preview["preview"]["coverage_status"] == "not_attempted_yet"
+
+    assert explanation["dimension_id"] == "D1"
+    assert explanation["ref"] == location["ref"]
+    assert explanation["runtime_state"] == "not_attempted_yet"

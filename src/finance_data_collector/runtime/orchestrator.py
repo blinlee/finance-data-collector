@@ -32,7 +32,7 @@ from finance_data_collector.enums import (
     Market,
     TargetHandleType,
 )
-from finance_data_collector.models.artifact_index import ArtifactIndex, ArtifactIndexEntry
+from finance_data_collector.models.artifact_index import ArtifactDimensionEntry, ArtifactIndex, ArtifactIndexEntry
 from finance_data_collector.models.common import ArtifactRef, ProviderAttempt, validate_runtime_identifier
 from finance_data_collector.models.identity import (
     CanonicalIdentity,
@@ -885,6 +885,78 @@ def _artifact_index_entry(record: DimensionRecord, *, include_packet: bool, pack
     )
 
 
+def _artifact_index_dimension_entry(record: DimensionRecord) -> ArtifactDimensionEntry:
+    return ArtifactDimensionEntry(
+        artifact_id=record.artifact_id,
+        dimension_id=record.dimension_id,
+        title=record.title,
+        delivery_class=record.delivery_class,
+        applicability_code=record.applicability_code,
+        runtime_state=record.runtime_state,
+        coverage_status=_surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state),
+        format=record.format,
+        path=record.run_relative_path if record.runtime_state != "deferred_runtime" else None,
+        planned_path=record.run_relative_path if record.runtime_state == "deferred_runtime" else None,
+        source_providers=record.source_providers,
+        fixture_source_providers=record.fixture_source_providers,
+        attempted_providers=record.attempted_providers,
+        provider_attempts=record.provider_attempts,
+        missing_reasons=record.missing_reasons,
+        uncertainty_flags=record.uncertainty_flags,
+        message=record.message,
+        included_in_shared_snapshot=record.included_in_shared_snapshot,
+    )
+
+
+def _run_relative_ref(run_id: str, artifact_path: str | None) -> str | None:
+    if artifact_path is None:
+        return None
+    return f"runs/{run_id}/{artifact_path}"
+
+
+def _surface_index_dimension_entry(layout: RuntimeLayout, entry: dict[str, Any]) -> dict[str, Any]:
+    dimension = ArtifactDimensionEntry.model_validate(entry)
+    surfaced = {
+        "dimension_id": dimension.dimension_id,
+        "artifact_id": dimension.artifact_id,
+        "title": dimension.title,
+        "delivery_class": dimension.delivery_class,
+        "applicability_code": dimension.applicability_code,
+        "runtime_state": dimension.runtime_state,
+        "coverage_status": (dimension.coverage_status.value if hasattr(dimension.coverage_status, "value") else dimension.coverage_status),
+        "format": dimension.format.value,
+        "source_providers": list(dimension.source_providers),
+        "fixture_source_providers": list(dimension.fixture_source_providers),
+        "attempted_providers": list(dimension.attempted_providers),
+        "provider_attempts": _provider_attempt_values(dimension.provider_attempts),
+        "missing_reasons": list(dimension.missing_reasons),
+        "uncertainty_flags": list(dimension.uncertainty_flags),
+        "message": dimension.message,
+        "included_in_shared_snapshot": dimension.included_in_shared_snapshot,
+    }
+
+    if dimension.path is not None:
+        surfaced.update(
+            {
+                "path": dimension.path,
+                "ref": _run_relative_ref(layout.run_id, dimension.path),
+                "exists": (layout.run_dir / dimension.path).exists(),
+            }
+        )
+    else:
+        surfaced.update({"path": None, "ref": None, "exists": False})
+
+    if dimension.planned_path is not None:
+        surfaced.update(
+            {
+                "planned_path": dimension.planned_path,
+                "planned_ref": _run_relative_ref(layout.run_id, dimension.planned_path),
+            }
+        )
+
+    return surfaced
+
+
 def _snapshot_ref(record: DimensionRecord) -> SnapshotArtifactRef:
     return SnapshotArtifactRef(
         dimension_id=record.dimension_id,
@@ -1074,6 +1146,7 @@ def _shared_snapshot_sections(
 def _build_artifact_index(
     layout: RuntimeLayout,
     artifacts: list[ArtifactIndexEntry],
+    dimensions: dict[str, ArtifactDimensionEntry],
     generated_at: datetime,
 ) -> ArtifactIndex:
     return ArtifactIndex(
@@ -1083,6 +1156,7 @@ def _build_artifact_index(
         request_ref=layout.request.ref,
         shared_snapshot_ref=layout.shared_snapshot.ref,
         artifacts=artifacts,
+        dimensions=dimensions,
     )
 
 
@@ -1665,6 +1739,7 @@ def run_collection(
     artifact_index = _build_artifact_index(
         layout,
         [_artifact_index_entry(record, include_packet=include_packet, packet_master_id=packet_master_id) for record in built_records],
+        {record.dimension_id: _artifact_index_dimension_entry(record) for record in records},
         generated_at,
     )
     persist_json(layout.artifact_index, artifact_index)
@@ -1770,7 +1845,21 @@ def _rule_packet_refs(layout: RuntimeLayout) -> list[str]:
 
 
 def _load_dimension_matrix(layout: RuntimeLayout) -> dict[str, dict[str, Any]]:
-    shared_snapshot = load_json(layout.shared_snapshot)
+    artifact_index = load_json(layout.artifact_index)
+    dimensions = artifact_index.get("dimensions", {})
+    if isinstance(dimensions, dict) and dimensions:
+        surfaced_dimensions: dict[str, dict[str, Any]] = {}
+        for dimension_id, entry in dimensions.items():
+            if not isinstance(entry, dict):
+                continue
+            surfaced_dimensions[dimension_id] = _surface_index_dimension_entry(layout, entry)
+        if surfaced_dimensions:
+            return surfaced_dimensions
+
+    shared_snapshot = load_json_if_exists(layout.shared_snapshot)
+    if not isinstance(shared_snapshot, dict):
+        return {}
+
     metadata = shared_snapshot.get("metadata", {})
     dimension_matrix = metadata.get("dimension_matrix", {})
     if not isinstance(dimension_matrix, dict):
@@ -2059,7 +2148,7 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             f"{resolution_note}"
         ),
         "artifact_index": (
-            "artifact_index is discovery metadata for locate/status flows rather than the default analysis payload; "
+            "artifact_index is the primary control-plane lookup surface for locate/status flows rather than the default analysis payload; "
             f"{resolution_note}"
         ),
         "shared_snapshot": (
@@ -2095,12 +2184,11 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
 def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dict[str, Any]:
     layout = _layout_for(identifier, root=root)
     artifact_index = load_json(layout.artifact_index)
-    shared_snapshot = load_json(layout.shared_snapshot)
+    shared_snapshot = load_json_if_exists(layout.shared_snapshot) or {}
     packet_refs = _rule_packet_refs(layout)
 
     coverage = shared_snapshot.get("coverage", {})
-    metadata = shared_snapshot.get("metadata", {})
-    dimension_matrix = metadata.get("dimension_matrix", {})
+    dimension_matrix = _load_dimension_matrix(layout)
     surfaced_dimension_coverage = {
         dimension_id: entry.get("coverage_status")
         for dimension_id, entry in dimension_matrix.items()
@@ -2110,9 +2198,9 @@ def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dic
         "action": "status",
         "ok": True,
         "run_id": layout.run_id,
-        "request_ref": artifact_index["request_ref"],
+        "request_ref": artifact_index.get("request_ref", layout.request.ref),
         "shared_registry_ref": layout.shared_registry.ref,
-        "shared_snapshot_ref": artifact_index["shared_snapshot_ref"],
+        "shared_snapshot_ref": artifact_index.get("shared_snapshot_ref", layout.shared_snapshot.ref),
         "artifact_count": len(artifact_index.get("artifacts", [])),
         "coverage_summary": {
             "datasets": coverage.get("datasets", {}),
