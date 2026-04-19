@@ -11,7 +11,7 @@ from finance_data_collector.settings import ARTIFACTS_ROOT
 
 def _layout_for(identifier: str, *, root: Path | str = ARTIFACTS_ROOT):
     run_id = resolve_run_id(identifier, root=root)
-    return build_runtime_layout(root, run_id=run_id)
+    return build_runtime_layout(root, run_id=run_id, create=False)
 
 
 def _rule_packet_location(layout, artifact_id: str) -> ArtifactLocation:
@@ -20,6 +20,13 @@ def _rule_packet_location(layout, artifact_id: str) -> ArtifactLocation:
         if not packet_files:
             msg = "no rule packet has been generated for this run"
             raise FileNotFoundError(msg)
+        if len(packet_files) > 1:
+            available_packet_ids = ", ".join(packet_path.stem for packet_path in packet_files)
+            msg = (
+                f"ambiguous rule_packet for run {layout.run_id}; "
+                f"available packet ids: {available_packet_ids}"
+            )
+            raise ValueError(msg)
         packet_path = packet_files[0]
         return ArtifactLocation(
             artifact_id=packet_path.stem,

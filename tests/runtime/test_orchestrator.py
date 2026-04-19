@@ -1,7 +1,9 @@
 import json
 
+import pytest
+
 from finance_data_collector.runtime.orchestrator import run_collection
-from finance_data_collector.runtime.readers import explain_artifact, locate_artifact, read_artifact
+from finance_data_collector.runtime.readers import explain_artifact, locate_artifact, read_artifact, status_for_run
 
 
 def test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload(tmp_path):
@@ -50,3 +52,74 @@ def test_runtime_readers_keep_locate_read_and_explain_separate_from_bulk_artifac
     explanation = explain_artifact(tmp_path, result["run_id"], "shared_snapshot")
     assert explanation["artifact_id"] == "shared_snapshot"
     assert "compact cross-dimension view" in explanation["message"]
+
+
+@pytest.mark.parametrize(
+    ("name", "invoke"),
+    [
+        ("status", lambda root: status_for_run("run_cn_equity_600519", root=root)),
+        ("locate", lambda root: locate_artifact(root, "600519", "request")),
+        ("read", lambda root: read_artifact(root, "600519", "request")),
+        ("explain", lambda root: explain_artifact(root, "600519", "request")),
+    ],
+)
+def test_runtime_readers_fail_for_missing_runs_without_creating_directories(tmp_path, name, invoke):
+    with pytest.raises(FileNotFoundError, match=r"run not found: run_cn_equity_600519"):
+        invoke(tmp_path)
+
+    assert not (tmp_path / "shared").exists(), name
+    assert not (tmp_path / "runs").exists(), name
+
+
+def test_runtime_readers_reject_ambiguous_generic_rule_packet_lookup(tmp_path):
+    result = run_collection(
+        "600519",
+        root=tmp_path,
+        include_packet=True,
+        packet_master_id="technical_analyst",
+    )
+    run_collection(
+        "600519",
+        root=tmp_path,
+        include_packet=True,
+        packet_master_id="fundamental_analyst",
+    )
+
+    expected_message = (
+        "ambiguous rule_packet for run "
+        f"{result['run_id']}; available packet ids: fundamental_analyst, technical_analyst"
+    )
+
+    with pytest.raises(ValueError, match=expected_message):
+        locate_artifact(tmp_path, result["run_id"], "rule_packet")
+    with pytest.raises(ValueError, match=expected_message):
+        read_artifact(tmp_path, result["run_id"], "rule_packet")
+    with pytest.raises(ValueError, match=expected_message):
+        explain_artifact(tmp_path, result["run_id"], "rule_packet")
+
+
+def test_runtime_readers_support_explicit_rule_packet_selection(tmp_path):
+    result = run_collection(
+        "600519",
+        root=tmp_path,
+        include_packet=True,
+        packet_master_id="technical_analyst",
+    )
+    run_collection(
+        "600519",
+        root=tmp_path,
+        include_packet=True,
+        packet_master_id="fundamental_analyst",
+    )
+
+    location = locate_artifact(tmp_path, result["run_id"], "rule_packet:technical_analyst")
+    assert location["artifact_id"] == "rule_packet:technical_analyst"
+    assert location["ref"] == f"runs/{result['run_id']}/rule_packets/technical_analyst.json"
+
+    preview = read_artifact(tmp_path, result["run_id"], "rule_packet:fundamental_analyst")
+    assert preview["artifact_id"] == "rule_packet:fundamental_analyst"
+    assert preview["preview"]["master_id"] == "fundamental_analyst"
+
+    explanation = explain_artifact(tmp_path, result["run_id"], "rule_packet:technical_analyst")
+    assert explanation["artifact_id"] == "rule_packet:technical_analyst"
+    assert "explicit allowlisted refs" in explanation["message"]

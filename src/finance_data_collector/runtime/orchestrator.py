@@ -7,6 +7,7 @@ from typing import Any
 
 from finance_data_collector.enums import AssetType, CoverageStatus, Market, TargetHandleType
 from finance_data_collector.models.artifact_index import ArtifactIndex
+from finance_data_collector.models.common import validate_runtime_identifier
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.models.request import Request, RequestedTargetHandle
 from finance_data_collector.models.rule_packet import RulePacket, RulePacketInputRefs
@@ -82,9 +83,19 @@ def resolve_target_payload(target: str) -> dict[str, Any]:
 
 def resolve_run_id(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> str:
     root_path = Path(root)
-    candidate = root_path / "runs" / identifier
-    if candidate.exists() and candidate.is_dir():
-        return identifier
+
+    try:
+        safe_identifier = validate_runtime_identifier(identifier, field_name="run_id")
+    except ValueError:
+        safe_identifier = None
+
+    if safe_identifier is not None:
+        candidate = root_path / "runs" / safe_identifier
+        if candidate.exists() and candidate.is_dir():
+            return safe_identifier
+        if safe_identifier.startswith("run_"):
+            return safe_identifier
+
     return derive_run_id(identifier)
 
 

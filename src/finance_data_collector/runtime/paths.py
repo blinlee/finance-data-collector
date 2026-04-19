@@ -70,7 +70,12 @@ def _ref(root: Path, path: Path) -> str:
     return safe_path.relative_to(root).as_posix()
 
 
-def build_runtime_layout(root: Path | str = ARTIFACTS_ROOT, *, run_id: str) -> RuntimeLayout:
+def build_runtime_layout(
+    root: Path | str = ARTIFACTS_ROOT,
+    *,
+    run_id: str,
+    create: bool = True,
+) -> RuntimeLayout:
     root_path = Path(root)
     safe_run_id = validate_runtime_identifier(run_id, field_name="run_id")
 
@@ -80,8 +85,12 @@ def build_runtime_layout(root: Path | str = ARTIFACTS_ROOT, *, run_id: str) -> R
     dimensions_dir = _ensure_within_root(root_path, run_dir / "dimensions")
     rule_packets_dir = _ensure_within_root(root_path, run_dir / "rule_packets")
 
-    for directory in (shared_dir, runs_dir, run_dir, dimensions_dir, rule_packets_dir):
-        directory.mkdir(parents=True, exist_ok=True)
+    if create:
+        for directory in (shared_dir, runs_dir, run_dir, dimensions_dir, rule_packets_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+    elif not run_dir.is_dir():
+        msg = f"run not found: {safe_run_id}"
+        raise FileNotFoundError(msg)
 
     registry_path = _ensure_within_root(root_path, shared_dir / "shared_canonical_identity_registry.json")
     request_path = _ensure_within_root(root_path, run_dir / "request.json")
