@@ -161,7 +161,7 @@ fallback 可以存在，但必须显式，且不能暗中改变主设计口径�
 
 本 spec 不会通过“假装某些维度不存在”来把系统缩成 partial 子集。
 
-相反，系统在设计上必须保留 D1~D17 的完整意识，并允许各维度在运行时诚实落入不同状态。
+相反，系统在设计上既要保留 D1~D17 的完整意识，也要冻结一张 **P1 delivery matrix**，避免实施计划滑向两种互相冲突的理解。
 
 按实现语义，可分为三组：
 
@@ -195,6 +195,40 @@ fallback 可以存在，但必须显式，且不能暗中改变主设计口径�
 
 - D13 商品专项仍是完整设计词表的一部分，但不是 P1 A/H 主线优先能力；
 - D15 天生是条件性维度，绝不能被伪装成普适维度。
+
+### 7.4 P1 delivery matrix
+
+为了让实施规划不再漂移，每个维度在 P1 必须且只能落入以下三类之一：
+
+- `must_implement`：P1 必须建设真实 runtime path 与 artifact contract。具体某次运行可以返回 `source_gap`、`runtime_failed` 等诚实状态，但维度本身不能被 defer。
+- `conditional_must_implement`：P1 必须建设 runtime path 与 artifact contract，但只对业务语义匹配的目标生效。对不匹配目标，应返回 `not_applicable`，不能静默省略。
+- `deferred_runtime`：该维度保留在完整设计词表中，但 P1 不要求 mandatory runtime builder。
+
+| 维度 | P1 基线 | 规划说明 |
+|---|---|---|
+| D1 | `must_implement` | 核心行情 / snapshot 基线 |
+| D2 | `must_implement` | 核心历史 / 时间窗基线 |
+| D3 | `must_implement` | 支持 equity 目标时的 issuer-style 基线 |
+| D4 | `must_implement` | 估值 / ratio 基线 |
+| D5 | `must_implement` | 行业 / 板块 / 概念上下文基线 |
+| D6 | `must_implement` | A/H 支持路线内的资金流基线 |
+| D7 | `conditional_must_implement` | 强 A 股语义；不匹配目标必须返回 `not_applicable` 或显式 gap |
+| D8 | `must_implement` | 市场热度 / 情绪代理基线 |
+| D9 | `must_implement` | digest-first 新闻 / 事件基线 |
+| D10 | `must_implement` | digest-first 研报 / 评级基线 |
+| D11 | `must_implement` | digest-first 情绪基线 |
+| D12 | `must_implement` | 事件 / 制度元数据基线 |
+| D13 | `deferred_runtime` | 保留 contract slot，但 P1 不要求 mandatory runtime builder |
+| D14 | `must_implement` | 目标市场 benchmark / breadth 基线 |
+| D15 | `conditional_must_implement` | 仅在存在可转债联动语义时生效 |
+| D16 | `must_implement` | 外部宏观 / 政策冲击上下文基线 |
+| D17 | `must_implement` | 全球 regime / factor board 基线 |
+
+这张矩阵是实施规划时的 scope 真相源：
+
+- P1 **不是**“每个维度都要对每个目标做到很丰富”；
+- P1 也**不是**“只搭个壳，把维度实现留空”；
+- P1 **是**“对每个维度冻结交付基线，并要求诚实状态表达”。
 
 ## 8. 分层架构
 
@@ -250,7 +284,7 @@ P1 substrate 必须落实以下概念：
 - `artifact_index`
 - `shared_snapshot`
 - `dimensions/*`
-- `masters/<master_id>/rule_packet` 或等价的大师消费 packet 对象
+- `rule_packet` 的 contract reservation：即稳定的下游 handoff 语义，以及当下游需要时可寻址的输出位置
 
 这些名字可以在实现时微调，但它们的**职责语义**必须存在。
 
@@ -298,7 +332,9 @@ P1 substrate 必须落实以下概念：
 
 职责：
 
-- 面向特定 consumer / master 的 handoff 单元；
+- 作为面向特定 consumer / master 的保留下游 handoff 单元；
+- 当下游 consumer 真正请求 packetized output 时，可按需生成；
+- **不是** P1 最早主链验收里“每次 run 都必须默认生成”的 artifact；
 - 继续服务下游；
 - 但不能反过来统治整个架构。
 
@@ -527,6 +563,14 @@ P1 至少应清楚表达以下状态：
 - 为什么没走主路线；
 - fallback 带来了什么局限。
 
+### 14.4 状态纪律必须服从 delivery matrix
+
+诚实状态模型必须和 Section 7.4 的 delivery matrix 联合解释：
+
+- 对 `must_implement` 维度，语义适配的支持目标上必须存在 runtime path 与 artifact contract，即便某次执行返回 `source_gap` 或 `runtime_failed`；
+- 对 `conditional_must_implement` 维度，目标不匹配时必须显式返回 `not_applicable`，不能直接消失；
+- 对 `deferred_runtime` 维度，P1 可以直接说明“runtime builder 有意 defer”，而不是假装它只是临时 missing。
+
 ## 15. 最小正式 Contract
 
 P1 要冻结的是边界，不是一次性冻结所有内部形状。
@@ -594,7 +638,15 @@ Greenfield 底座真的被建出来，而不是只停在文档里：
 - dimension artifact 生成；
 - 本地持久化模型。
 
-### 17.3 主链路完成
+### 17.3 Delivery matrix 完成
+
+实施计划与实施结果都必须服从 Section 7.4 的 delivery matrix：
+
+- 每个 `must_implement` 维度都已具备真实 runtime path 与 artifact contract；
+- 每个 `conditional_must_implement` 维度都已具备真实 runtime path，并且支持显式 `not_applicable`；
+- 每个 `deferred_runtime` 维度都被清楚标记为 defer，而不是模糊地“缺了”。
+
+### 17.4 主链路完成
 
 主链路真实可跑：
 
@@ -602,7 +654,22 @@ Greenfield 底座真的被建出来，而不是只停在文档里：
 
 且基于 from-scratch 基线。
 
-### 17.4 边界纪律完成
+P1 的主链路验收 **不要求** `rule_packet` 在每次 run 中默认生成。
+
+### 17.5 代表性目标验收矩阵
+
+为了让实施规划可执行而不是只停在概念层，P1 必须至少在以下代表性目标类上证明主链路：
+
+| 代表性目标类 | 最小证明义务 |
+|---|---|
+| A 股 equity | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；所有未 defer 的维度都要么有 artifact，要么给出诚实状态 |
+| H 股 equity | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；所有未 defer 的维度都要么有 artifact，要么给出诚实状态 |
+| index | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；issuer-style 维度允许合法返回 `not_applicable` |
+| ETF | `resolve -> run -> status -> locate -> read` 全链路成立；D1/D2/D14/D16/D17 产出非空 artifacts；issuer-style 或可转债联动维度允许合法返回 `not_applicable` |
+
+对以上全部行，D13 在 P1 runtime 中继续明确 defer。
+
+### 17.6 边界纪律完成
 
 实现中真正保持：
 
@@ -611,7 +678,7 @@ Greenfield 底座真的被建出来，而不是只停在文档里：
 - 本地 artifact 真相归属；
 - honesty-first 状态表达。
 
-### 17.5 可演进性完成
+### 17.7 可演进性完成
 
 实现为下一阶段保留扩展空间：
 

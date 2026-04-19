@@ -161,7 +161,7 @@ The full design vocabulary remains **D1~D17**.
 
 This spec does **not** reduce the project to a partial subset by pretending unsupported dimensions do not exist.
 
-Instead, the system design must preserve full D1~D17 awareness while allowing individual dimensions to land in one of several honest states at runtime.
+Instead, the system design must preserve full D1~D17 awareness while freezing a **P1 delivery baseline** for each dimension so implementation planning cannot drift into two incompatible interpretations.
 
 Dimension groups for implementation thinking:
 
@@ -195,6 +195,40 @@ These are primarily digest + evidence-ref dimensions:
 
 - D13 commodity-special remains part of the global design vocabulary, but it is **not** a P1 front-line A/H product priority.
 - D15 is conditional by definition and must never be misrepresented as universally applicable.
+
+### 7.4 P1 delivery matrix
+
+For planning purposes, every dimension in P1 must be classified as exactly one of the following:
+
+- `must_implement`: P1 must build a real runtime path and artifact contract for semantically applicable supported targets. A concrete run may still return an honest state such as `source_gap` or `runtime_failed`, but the dimension itself is not deferred.
+- `conditional_must_implement`: P1 must build the runtime path and artifact contract, but only targets with matching business semantics should invoke it. Non-matching targets should return `not_applicable`, not silent omission.
+- `deferred_runtime`: the dimension remains in the full design vocabulary, but P1 does not require a mandatory runtime builder for it.
+
+| Dimension | P1 baseline | Planning note |
+|---|---|---|
+| D1 | `must_implement` | core quote/snapshot baseline |
+| D2 | `must_implement` | core history/time-window baseline |
+| D3 | `must_implement` | issuer-style baseline for supported equity targets |
+| D4 | `must_implement` | valuation/ratio baseline where semantics exist |
+| D5 | `must_implement` | board/sector/concept context baseline |
+| D6 | `must_implement` | fund-flow baseline for supported A/H routes |
+| D7 | `conditional_must_implement` | strongly A-share-shaped; non-matching targets must return `not_applicable` or explicit gap |
+| D8 | `must_implement` | market heat / sentiment proxy baseline |
+| D9 | `must_implement` | digest-first news/event baseline |
+| D10 | `must_implement` | digest-first research/rating baseline |
+| D11 | `must_implement` | digest-first sentiment baseline |
+| D12 | `must_implement` | event/rule metadata baseline |
+| D13 | `deferred_runtime` | keep contract slot in the vocabulary, but no mandatory P1 runtime builder |
+| D14 | `must_implement` | target-market benchmark/breadth baseline |
+| D15 | `conditional_must_implement` | only meaningful where convertible linkage semantics exist |
+| D16 | `must_implement` | external macro / policy context baseline |
+| D17 | `must_implement` | global regime / factor board baseline |
+
+This matrix is the planning truth source for scope interpretation:
+
+- P1 is **not** “implement every dimension richly for every target.”
+- P1 is also **not** “build only a shell and leave dimensions unspecified.”
+- P1 **does** require a frozen per-dimension delivery baseline plus honest runtime state handling.
 
 ## 8. Layered Architecture
 
@@ -250,7 +284,7 @@ P1 substrate must create the following shared/runtime artifact concepts:
 - `artifact_index`
 - `shared_snapshot`
 - `dimensions/*`
-- `masters/<master_id>/rule_packet` or equivalent master-facing packet object
+- `rule_packet` contract reservation, including a stable downstream handoff shape and an addressable output location when such a packet is requested
 
 These names may evolve slightly if implementation ergonomics require it, but their **roles** must exist.
 
@@ -298,7 +332,9 @@ Role:
 
 Role:
 
-- optional per-consumer or per-master handoff unit,
+- reserved downstream handoff unit for a specific consumer or master,
+- may be generated on demand when a downstream consumer actually requests packetized output,
+- is **not** a mandatory always-generated artifact for the earliest P1 mainline acceptance path,
 - should remain compatible with downstream consumption needs,
 - should not dominate the entire architecture.
 
@@ -527,6 +563,14 @@ If a fallback route is used, the system must be able to explain:
 - why the primary route was not used,
 - what limitation the fallback introduces.
 
+### 14.4 State discipline must follow the delivery matrix
+
+The honesty-state model must be interpreted together with the P1 delivery matrix from Section 7.4:
+
+- for `must_implement` dimensions, the runtime path and artifact contract must exist for semantically applicable supported targets, even if a particular execution returns `source_gap` or `runtime_failed`;
+- for `conditional_must_implement` dimensions, the runtime must explicitly classify non-matching targets as `not_applicable` instead of silently omitting the dimension;
+- for `deferred_runtime` dimensions, P1 may explain that the runtime builder is intentionally deferred rather than pretending the dimension is merely missing.
+
 ## 15. Minimal Formal Contracts
 
 P1 should freeze boundaries, not every internal shape.
@@ -594,7 +638,15 @@ The greenfield substrate foundations are actually built, not just described:
 - dimension artifact generation,
 - local persistence model.
 
-### 17.3 Mainline flow success
+### 17.3 Delivery-matrix success
+
+Implementation planning and execution must follow the Section 7.4 delivery matrix:
+
+- every `must_implement` dimension has a real runtime path and artifact contract in P1,
+- every `conditional_must_implement` dimension has a real runtime path plus explicit `not_applicable` handling,
+- every `deferred_runtime` dimension is clearly deferred rather than ambiguously “missing”.
+
+### 17.4 Mainline flow success
 
 The mainline flow is real:
 
@@ -602,7 +654,22 @@ The mainline flow is real:
 
 from a from-scratch baseline.
 
-### 17.4 Scope-discipline success
+Mainline success in P1 does **not** require `rule_packet` to be generated by default for every run.
+
+### 17.5 Representative-target acceptance matrix
+
+To keep planning executable instead of abstract, P1 must prove the mainline on the following representative target classes:
+
+| Representative target class | Minimum proof obligation |
+|---|---|
+| A-share equity | `resolve -> run -> status -> locate -> read` works end-to-end; D1/D2/D14/D16/D17 produce non-empty artifacts; every non-deferred dimension returns either an artifact or an honest state |
+| Hong Kong equity | `resolve -> run -> status -> locate -> read` works end-to-end; D1/D2/D14/D16/D17 produce non-empty artifacts; every non-deferred dimension returns either an artifact or an honest state |
+| Index | `resolve -> run -> status -> locate -> read` works end-to-end; D1/D2/D14/D16/D17 produce non-empty artifacts; issuer-specific dimensions may validly return `not_applicable` |
+| ETF | `resolve -> run -> status -> locate -> read` works end-to-end; D1/D2/D14/D16/D17 produce non-empty artifacts; issuer-specific or convertible-linkage dimensions may validly return `not_applicable` |
+
+For all rows above, D13 remains explicitly deferred in P1 runtime.
+
+### 17.6 Scope-discipline success
 
 The implementation keeps:
 
@@ -611,7 +678,7 @@ The implementation keeps:
 - local artifact truth ownership,
 - honesty-first state reporting.
 
-### 17.5 Evolution success
+### 17.7 Evolution success
 
 The implementation remains extensible:
 
