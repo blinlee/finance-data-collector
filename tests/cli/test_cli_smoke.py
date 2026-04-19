@@ -56,7 +56,10 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert payload["action"] == "status"
-    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
+    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "not_attempted_yet"
+    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == []
+    assert payload["dimension_matrix"]["D1"]["source_providers"] == []
+    assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == ["akshare"]
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
     assert payload["dimension_matrix"]["D13"]["ref"] is None
     assert payload["dimension_matrix"]["D13"]["path"] is None
@@ -110,7 +113,10 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     payload = json.loads(result.stdout)
     assert payload["artifact_id"] == "D1.quote_snapshot"
     assert "preview" in payload
-    assert payload["preview"]["coverage_status"] == "available"
+    assert payload["preview"]["coverage_status"] == "not_attempted_yet"
+    assert payload["preview"]["attempted_providers"] == []
+    assert payload["preview"]["source_providers"] == []
+    assert payload["preview"]["fixture_source_providers"] == ["akshare"]
     assert payload["preview"]["data_keys"] == ["quote_snapshot", "trading_session"]
     assert "data" not in payload
 
