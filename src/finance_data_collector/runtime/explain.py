@@ -107,6 +107,10 @@ def explain_status(status: CoverageStatus, primary: str | None, fallback: str | 
     return status_payload(status=status, primary=primary, fallback=fallback).message
 
 
+def _enum_value(value: object) -> str:
+    return value.value if hasattr(value, "value") else str(value)
+
+
 def explain_runtime_state(
     *,
     runtime_state: str,
@@ -121,7 +125,7 @@ def explain_runtime_state(
             (
                 attempt
                 for attempt in provider_attempts
-                if (attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)) == "demo_fixture"
+                if _enum_value(attempt.outcome) == "demo_fixture"
             ),
             None,
         )
@@ -137,10 +141,7 @@ def explain_runtime_state(
             (
                 attempt
                 for attempt in provider_attempts
-                if (
-                    attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)
-                )
-                == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
+                if _enum_value(attempt.outcome) == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
             ),
             None,
         )
@@ -152,7 +153,7 @@ def explain_runtime_state(
 
     if runtime_state == CoverageStatus.SOURCE_GAP.value and attempted_providers:
         details = [
-            f"{attempt.provider} attempted as {attempt.route_role}"
+            f"{attempt.provider} attempted as {_enum_value(attempt.route_role)}"
             for attempt in provider_attempts
             if attempt.attempted
         ]

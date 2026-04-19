@@ -47,9 +47,10 @@ from finance_data_collector.models.shared_snapshot import (
     SharedSnapshotMetadata,
     SnapshotArtifactRef,
 )
+from finance_data_collector.providers.base import ProviderAttemptEvidence
 from finance_data_collector.providers.governance import (
     attempted_providers as attempted_provider_ids,
-    build_provider_attempts_from_routes,
+    build_provider_attempts_from_execution,
     derive_runtime_state,
 )
 from finance_data_collector.providers.registry import resolve_runtime_routes
@@ -203,12 +204,20 @@ class DimensionRecord:
     delivery_class: str
     applicability_code: str
     source_providers: list[str]
+    fixture_source_providers: list[str]
     attempted_providers: list[str]
     provider_attempts: list[ProviderAttempt]
     missing_reasons: list[str]
     uncertainty_flags: list[str]
     message: str
     included_in_shared_snapshot: bool = True
+
+
+@dataclass(frozen=True)
+class DimensionExecutionTruth:
+    source_providers: list[str]
+    fixture_source_providers: list[str]
+    provider_attempts: list[ProviderAttempt]
 
 
 @dataclass(frozen=True)
@@ -584,17 +593,42 @@ def _shared_snapshot_section_coverage_status(
     return surfaced_dimension_coverage.get(dimension_id, payload.get("coverage_status"))
 
 
-def _dimension_provider_attempts(
+def _source_provider_ids(sources: list[Any]) -> list[str]:
+    return [source.provider_id for source in sources]
+
+
+def _dimension_execution_truth(
     *,
     dimension_id: str,
     target_class: str,
     coverage_status: CoverageStatus | None,
-) -> list[ProviderAttempt]:
+    raw_source_providers: list[str],
+) -> DimensionExecutionTruth:
     if coverage_status is None:
-        return []
-    return build_provider_attempts_from_routes(
-        _runtime_routes(dimension_id=dimension_id, target_class=target_class),
+        return DimensionExecutionTruth(
+            source_providers=list(raw_source_providers),
+            fixture_source_providers=[],
+            provider_attempts=[],
+        )
+
+    routes = _runtime_routes(dimension_id=dimension_id, target_class=target_class)
+    evidence = {ProviderAttemptEvidence(route.attempt_evidence) for route in routes}
+    fixture_source_providers: list[str] = []
+    source_providers = list(raw_source_providers)
+
+    if evidence and evidence == {ProviderAttemptEvidence.DEMO_FIXTURE}:
+        fixture_source_providers = source_providers
+        source_providers = []
+
+    provider_attempts = build_provider_attempts_from_execution(
+        routes,
         coverage_status=coverage_status,
+        mainline_executed=True,
+    )
+    return DimensionExecutionTruth(
+        source_providers=source_providers,
+        fixture_source_providers=fixture_source_providers,
+        provider_attempts=provider_attempts,
     )
 
 
@@ -614,14 +648,14 @@ def _structured_dimension_record(
     )
     persist_json(location, artifact)
     fallback = artifact.fallback
-    source_providers = [source.provider_id for source in artifact.sources]
-    provider_attempts = _dimension_provider_attempts(
+    truth = _dimension_execution_truth(
         dimension_id=artifact.metadata.dimension_id,
         target_class=target_class,
         coverage_status=artifact.coverage_status,
+        raw_source_providers=_source_provider_ids(artifact.sources),
     )
-    runtime_state = derive_runtime_state(artifact.coverage_status, provider_attempts)
-    attempted_providers = attempted_provider_ids(provider_attempts)
+    runtime_state = derive_runtime_state(artifact.coverage_status, truth.provider_attempts)
+    attempted_providers = attempted_provider_ids(truth.provider_attempts)
     return DimensionRecord(
         dimension_id=artifact.metadata.dimension_id,
         artifact_id=artifact.metadata.artifact_id,
@@ -634,17 +668,18 @@ def _structured_dimension_record(
         runtime_state=runtime_state,
         delivery_class=_DELIVERY_MATRIX[artifact.metadata.dimension_id],
         applicability_code=applicability_code,
-        source_providers=source_providers,
+        source_providers=truth.source_providers,
+        fixture_source_providers=truth.fixture_source_providers,
         attempted_providers=attempted_providers,
-        provider_attempts=provider_attempts,
+        provider_attempts=truth.provider_attempts,
         missing_reasons=list(artifact.state.missing_reasons),
         uncertainty_flags=list(artifact.state.uncertainty_flags),
         message=_safe_status_message(
             artifact.coverage_status,
             runtime_state=runtime_state,
             attempted_providers=attempted_providers,
-            provider_attempts=provider_attempts,
-            primary_provider=source_providers[0] if source_providers else None,
+            provider_attempts=truth.provider_attempts,
+            primary_provider=truth.source_providers[0] if truth.source_providers else None,
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
         ),
     )
@@ -658,15 +693,15 @@ def _digest_dimension_record(
     applicability_code: str,
 ) -> DimensionRecord:
     root_ref = _root_ref(layout, sidecar.metadata.ref)
-    source_providers = [source.provider_id for source in sidecar.sources]
     fallback = sidecar.fallback
-    provider_attempts = _dimension_provider_attempts(
+    truth = _dimension_execution_truth(
         dimension_id=sidecar.metadata.dimension_id,
         target_class=target_class,
         coverage_status=sidecar.coverage_status,
+        raw_source_providers=_source_provider_ids(sidecar.sources),
     )
-    runtime_state = derive_runtime_state(sidecar.coverage_status, provider_attempts)
-    attempted_providers = attempted_provider_ids(provider_attempts)
+    runtime_state = derive_runtime_state(sidecar.coverage_status, truth.provider_attempts)
+    attempted_providers = attempted_provider_ids(truth.provider_attempts)
     return DimensionRecord(
         dimension_id=sidecar.metadata.dimension_id,
         artifact_id=sidecar.metadata.artifact_id,
@@ -679,17 +714,18 @@ def _digest_dimension_record(
         runtime_state=runtime_state,
         delivery_class=_DELIVERY_MATRIX[sidecar.metadata.dimension_id],
         applicability_code=applicability_code,
-        source_providers=source_providers,
+        source_providers=truth.source_providers,
+        fixture_source_providers=truth.fixture_source_providers,
         attempted_providers=attempted_providers,
-        provider_attempts=provider_attempts,
+        provider_attempts=truth.provider_attempts,
         missing_reasons=list(sidecar.missing_reasons),
         uncertainty_flags=list(sidecar.uncertainty_flags),
         message=_safe_status_message(
             sidecar.coverage_status,
             runtime_state=runtime_state,
             attempted_providers=attempted_providers,
-            provider_attempts=provider_attempts,
-            primary_provider=source_providers[0] if source_providers else None,
+            provider_attempts=truth.provider_attempts,
+            primary_provider=truth.source_providers[0] if truth.source_providers else None,
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
         ),
     )
@@ -711,6 +747,7 @@ def _deferred_dimension_record(layout: RuntimeLayout, dimension_id: str, *, appl
         delivery_class=_DELIVERY_MATRIX[dimension_id],
         applicability_code=applicability_code,
         source_providers=[],
+        fixture_source_providers=[],
         attempted_providers=[],
         provider_attempts=[],
         missing_reasons=["runtime builder intentionally deferred in P1"],
@@ -769,6 +806,7 @@ def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
         "format": record.format.value,
         "exists": record.absolute_path.exists(),
         "source_providers": record.source_providers,
+        "fixture_source_providers": record.fixture_source_providers,
         "attempted_providers": record.attempted_providers,
         "provider_attempts": _provider_attempt_values(record.provider_attempts),
         "missing_reasons": record.missing_reasons,
@@ -997,6 +1035,11 @@ def _build_shared_snapshot(
         ),
         data_sources={
             "dimensions": {record.dimension_id: record.source_providers for record in records},
+            "fixture_dimensions": {
+                record.dimension_id: record.fixture_source_providers
+                for record in records
+                if record.fixture_source_providers
+            },
             "delivery_matrix": _DELIVERY_MATRIX,
         },
         coverage=SharedSnapshotCoverage(
@@ -1787,6 +1830,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
             "missing_reasons": payload["state"]["missing_reasons"],
             "uncertainty_flags": payload["state"]["uncertainty_flags"],
             "source_providers": entry["source_providers"],
+            "fixture_source_providers": entry.get("fixture_source_providers", []),
             "attempted_providers": entry.get("attempted_providers", []),
             "provider_attempts": entry.get("provider_attempts", []),
             "data_keys": sorted(payload.get("data", {}).keys()),
@@ -1797,6 +1841,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
         "missing_reasons": payload.get("missing_reasons", []),
         "uncertainty_flags": payload.get("uncertainty_flags", []),
         "source_providers": entry["source_providers"],
+        "fixture_source_providers": entry.get("fixture_source_providers", []),
         "attempted_providers": entry.get("attempted_providers", []),
         "provider_attempts": entry.get("provider_attempts", []),
         "digest_ref": payload["metadata"].get("digest_ref"),

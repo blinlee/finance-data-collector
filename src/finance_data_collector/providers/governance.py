@@ -3,12 +3,11 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from finance_data_collector.enums import CoverageStatus
-from finance_data_collector.models.common import ProviderAttempt
+from finance_data_collector.models.common import ProviderAttempt, ProviderAttemptOutcome
 from finance_data_collector.providers.base import (
     ActivationPolicy,
     FallbackContext,
     ProviderAttemptEvidence,
-    ProviderAttemptOutcome,
     ProviderMeta,
     ProviderRole,
     ProviderRuntimeRoute,
@@ -67,8 +66,13 @@ def _attempt_from_coverage_route(
     route: ProviderRuntimeRoute,
     *,
     coverage_status: CoverageStatus | None,
+    mainline_executed: bool,
 ) -> ProviderAttempt:
-    if coverage_status is CoverageStatus.AVAILABLE:
+    if not mainline_executed:
+        outcome = ProviderAttemptOutcome.NOT_ATTEMPTED
+        attempted = False
+        detail = route.detail or "provider route is defined but was not executed in this build path"
+    elif coverage_status is CoverageStatus.AVAILABLE:
         outcome = ProviderAttemptOutcome.AVAILABLE
         attempted = True
         detail = route.detail or "provider route returned usable coverage"
@@ -98,17 +102,24 @@ def _attempt_from_coverage_route(
     )
 
 
-def build_provider_attempts_from_routes(
+def _build_provider_attempts(
     routes: Iterable[ProviderRuntimeRoute],
     *,
     coverage_status: CoverageStatus | str | None,
+    mainline_executed: bool,
 ) -> list[ProviderAttempt]:
     normalized_status = _normalize_coverage_status(coverage_status)
     attempts: list[ProviderAttempt] = []
     for route in routes:
         evidence = ProviderAttemptEvidence(route.attempt_evidence)
         if evidence is ProviderAttemptEvidence.COVERAGE_STATUS:
-            attempts.append(_attempt_from_coverage_route(route, coverage_status=normalized_status))
+            attempts.append(
+                _attempt_from_coverage_route(
+                    route,
+                    coverage_status=normalized_status,
+                    mainline_executed=mainline_executed,
+                )
+            )
             continue
         if evidence is ProviderAttemptEvidence.GATED_BEFORE_ENABLEMENT:
             attempts.append(
@@ -142,6 +153,31 @@ def build_provider_attempts_from_routes(
             )
         )
     return attempts
+
+
+def build_provider_attempts_from_routes(
+    routes: Iterable[ProviderRuntimeRoute],
+    *,
+    coverage_status: CoverageStatus | str | None,
+) -> list[ProviderAttempt]:
+    return _build_provider_attempts(
+        routes,
+        coverage_status=coverage_status,
+        mainline_executed=True,
+    )
+
+
+def build_provider_attempts_from_execution(
+    routes: Iterable[ProviderRuntimeRoute],
+    *,
+    coverage_status: CoverageStatus | str | None,
+    mainline_executed: bool,
+) -> list[ProviderAttempt]:
+    return _build_provider_attempts(
+        routes,
+        coverage_status=coverage_status,
+        mainline_executed=mainline_executed,
+    )
 
 
 def attempted_providers(attempts: Iterable[ProviderAttempt]) -> list[str]:

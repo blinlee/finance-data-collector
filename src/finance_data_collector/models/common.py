@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from enum import Enum
 from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
@@ -91,11 +92,28 @@ class TimeRange(ContractModel):
         return self
 
 
+class ProviderAttemptRouteRole(str, Enum):
+    MAINLINE_PUBLIC = "mainline_public"
+    GATED_FALLBACK = "gated_fallback"
+    DEMO_FIXTURE = "demo_fixture"
+    NOT_APPLICABLE = "not_applicable"
+
+
+class ProviderAttemptOutcome(str, Enum):
+    AVAILABLE = "available"
+    INSUFFICIENT = "insufficient"
+    RUNTIME_FAILED = "runtime_failed"
+    NOT_ATTEMPTED = "not_attempted"
+    GATED_BEFORE_ENABLEMENT = "gated_before_enablement"
+    NOT_APPLICABLE = "not_applicable"
+    DEMO_FIXTURE = "demo_fixture"
+
+
 class ProviderAttempt(ContractModel):
     provider: str
-    route_role: str
+    route_role: ProviderAttemptRouteRole
     attempted: bool
-    outcome: str
+    outcome: ProviderAttemptOutcome
     detail: str | None = None
 
     @field_validator("provider")

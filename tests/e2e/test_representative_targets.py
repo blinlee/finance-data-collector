@@ -26,12 +26,18 @@ def _assert_dimension_states(
     *,
     available: list[str] = (),
     source_gap: list[str] = (),
+    not_attempted: list[str] = (),
+    gated_before_enablement: list[str] = (),
     not_applicable: list[str] = (),
 ) -> None:
     for dimension_id in available:
         assert dimension_matrix[dimension_id]["runtime_state"] == "available"
     for dimension_id in source_gap:
         assert dimension_matrix[dimension_id]["runtime_state"] == "source_gap"
+    for dimension_id in not_attempted:
+        assert dimension_matrix[dimension_id]["runtime_state"] == "not_attempted_yet"
+    for dimension_id in gated_before_enablement:
+        assert dimension_matrix[dimension_id]["runtime_state"] == "gated_before_enablement"
     for dimension_id in not_applicable:
         assert dimension_matrix[dimension_id]["runtime_state"] == "not_applicable"
 
@@ -60,7 +66,8 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     dimension_matrix = status_payload["dimension_matrix"]
     _assert_dimension_states(
         dimension_matrix,
-        available=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
+        available=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D12", "D14"],
+        not_attempted=["D9", "D10", "D11", "D16", "D17"],
         not_applicable=["D15"],
     )
     assert dimension_matrix["D15"]["applicability_code"] == "C"
@@ -90,28 +97,43 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
 
 
 @pytest.mark.parametrize(
-    ("target", "expected_available", "expected_source_gap", "expected_not_applicable", "explain_dimension", "expected_explain_state"),
+    (
+        "target",
+        "expected_available",
+        "expected_source_gap",
+        "expected_not_attempted",
+        "expected_gated_before_enablement",
+        "expected_not_applicable",
+        "explain_dimension",
+        "expected_explain_state",
+    ),
     [
         (
             "00700.HK",
-            ["D1", "D2", "D3", "D4", "D5", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
-            ["D6", "D10"],
+            ["D1", "D2", "D3", "D4", "D5", "D8", "D12", "D14"],
+            ["D10"],
+            ["D9", "D11", "D16", "D17"],
+            ["D6"],
             ["D7", "D15"],
             "D6",
-            "source_gap",
+            "gated_before_enablement",
         ),
         (
             "CSI300",
-            ["D1", "D2", "D5", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
+            ["D1", "D2", "D5", "D8", "D12", "D14"],
             ["D4"],
+            ["D9", "D11", "D16", "D17"],
+            [],
             ["D3", "D6", "D7", "D10", "D15"],
             "D3",
             "not_applicable",
         ),
         (
             "510300",
-            ["D1", "D2", "D3", "D5", "D6", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
-            ["D4", "D7", "D10"],
+            ["D1", "D2", "D3", "D5", "D6", "D8", "D12", "D14"],
+            ["D4", "D7"],
+            ["D9", "D10", "D11", "D16", "D17"],
+            [],
             ["D15"],
             "D7",
             "source_gap",
@@ -124,6 +146,8 @@ def test_hk_equity_index_etf_acceptance_matrix(
     target: str,
     expected_available: list[str],
     expected_source_gap: list[str],
+    expected_not_attempted: list[str],
+    expected_gated_before_enablement: list[str],
     expected_not_applicable: list[str],
     explain_dimension: str,
     expected_explain_state: str,
@@ -149,6 +173,8 @@ def test_hk_equity_index_etf_acceptance_matrix(
         dimension_matrix,
         available=expected_available,
         source_gap=expected_source_gap,
+        not_attempted=expected_not_attempted,
+        gated_before_enablement=expected_gated_before_enablement,
         not_applicable=expected_not_applicable,
     )
     assert dimension_matrix["D13"]["applicability_code"] == "D"

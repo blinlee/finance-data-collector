@@ -3,6 +3,7 @@ import pytest
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.governance import (
     build_fallback_context,
+    build_provider_attempts_from_execution,
     build_provider_attempts_from_routes,
     can_auto_activate,
     provider_governance_details,
@@ -113,6 +114,32 @@ def test_governance_materializes_attempts_from_route_plan_without_artifact_sourc
     attempts = build_provider_attempts_from_routes(
         resolve_runtime_routes("D10", "hk_equity"),
         coverage_status="source_gap",
+    )
+
+    assert len(attempts) == 1
+    assert attempts[0].provider == "akshare"
+    assert attempts[0].attempted is True
+    assert attempts[0].outcome == "insufficient"
+
+
+def test_execution_truth_does_not_claim_attempted_provider_when_mainline_never_ran():
+    attempts = build_provider_attempts_from_execution(
+        resolve_runtime_routes("D10", "hk_equity"),
+        coverage_status="source_gap",
+        mainline_executed=False,
+    )
+
+    assert len(attempts) == 1
+    assert attempts[0].provider == "akshare"
+    assert attempts[0].attempted is False
+    assert attempts[0].outcome == "not_attempted"
+
+
+def test_execution_truth_marks_attempted_provider_when_mainline_did_run():
+    attempts = build_provider_attempts_from_execution(
+        resolve_runtime_routes("D10", "hk_equity"),
+        coverage_status="source_gap",
+        mainline_executed=True,
     )
 
     assert len(attempts) == 1

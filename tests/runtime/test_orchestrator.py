@@ -223,10 +223,20 @@ def test_runtime_dimension_matrix_marks_demo_fixture_routes_as_not_attempted_yet
 
     status = status_for_run(result["run_id"], root=tmp_path)
 
+    expected_fixture_sources = {
+        "D9": ["akshare"],
+        "D10": ["akshare"],
+        "D11": ["akshare"],
+        "D16": ["fred"],
+        "D17": ["yfinance", "akshare", "finance_data_reader", "fred", "jin10_etf_flows", "local_derived"],
+    }
+
     for dimension_id in ["D9", "D10", "D11", "D16", "D17"]:
         dimension_status = status["dimension_matrix"][dimension_id]
         assert dimension_status["coverage_status"] == "not_attempted_yet"
         assert dimension_status["runtime_state"] == "not_attempted_yet"
+        assert dimension_status["source_providers"] == []
+        assert dimension_status["fixture_source_providers"] == expected_fixture_sources[dimension_id]
         assert dimension_status["attempted_providers"] == []
         assert any(attempt["outcome"] == "demo_fixture" for attempt in dimension_status["provider_attempts"])
 
@@ -264,9 +274,13 @@ def test_shared_snapshot_preview_keeps_not_attempted_routes_internally_consisten
         dimension_preview = read_artifact(tmp_path, result["run_id"], dimension_id)
 
         assert dimension_preview["preview"]["coverage_status"] == "not_attempted_yet"
+        assert dimension_preview["preview"]["source_providers"] == []
+        assert dimension_preview["preview"]["fixture_source_providers"]
         assert snapshot_preview["preview"]["coverage"]["dimensions"][dimension_id] == "not_attempted_yet"
         assert persisted_snapshot["coverage"]["dimensions"][dimension_id] == "not_attempted_yet"
         assert persisted_snapshot[section_name][entry_name]["coverage_status"] == "not_attempted_yet"
+        assert persisted_snapshot["data_sources"]["dimensions"][dimension_id] == []
+        assert persisted_snapshot["data_sources"]["fixture_dimensions"][dimension_id]
         assert snapshot_preview["preview"]["coverage"]["dimensions"][dimension_id] == matrix_entry["coverage_status"]
         assert matrix_entry["runtime_state"] == "not_attempted_yet"
 
