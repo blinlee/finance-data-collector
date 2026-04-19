@@ -21,6 +21,18 @@ def test_runtime_layout_creates_deterministic_shared_and_run_paths(tmp_path):
     assert second_layout.run_dir == layout.run_dir
 
 
+@pytest.mark.parametrize(
+    "bad_run_id",
+    ["", ".", "..", "../../escape", "/tmp/escape", "nested/run", "bad*run"],
+)
+def test_runtime_layout_rejects_path_like_run_ids_before_creating_directories(tmp_path, bad_run_id):
+    with pytest.raises(ValueError):
+        build_runtime_layout(tmp_path, run_id=bad_run_id)
+
+    assert not (tmp_path / "shared").exists()
+    assert not (tmp_path / "runs").exists()
+
+
 def test_runtime_layout_returns_explicit_locations_for_dimension_and_packet_artifacts(tmp_path):
     layout = build_runtime_layout(tmp_path, run_id="run_demo_002")
 
@@ -33,11 +45,38 @@ def test_runtime_layout_returns_explicit_locations_for_dimension_and_packet_arti
 
 
 @pytest.mark.parametrize(
+    "artifact_id,format_name",
+    [
+        ("../../escape", "json"),
+        ("nested/artifact", "json"),
+        ("D1.quote_snapshot", "../../json"),
+    ],
+)
+def test_runtime_layout_rejects_path_like_dimension_identifiers(tmp_path, artifact_id, format_name):
+    layout = build_runtime_layout(tmp_path, run_id="run_demo_002")
+
+    with pytest.raises(ValueError):
+        layout.dimension_location(artifact_id, format_name)
+
+
+@pytest.mark.parametrize("master_id", ["../master", "nested/master", "bad*master"])
+def test_runtime_layout_rejects_path_like_rule_packet_identifiers(tmp_path, master_id):
+    layout = build_runtime_layout(tmp_path, run_id="run_demo_002")
+
+    with pytest.raises(ValueError):
+        layout.rule_packet_location(master_id)
+
+
+@pytest.mark.parametrize(
     "bad_ref",
     [
+        "",
+        ".",
+        "./foo",
         "/etc/passwd",
         "../secret.txt",
         "runs/*/request.json",
+        "runs/run_demo_003",
         "runs/run_demo_003/",
     ],
 )

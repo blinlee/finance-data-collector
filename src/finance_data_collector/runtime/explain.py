@@ -14,6 +14,7 @@ class StatusExplanation(ContractModel):
     fallback_role: ProviderRole | None = None
     fallback_activation_policy: ActivationPolicy | None = None
     fallback_limitation: str | None = None
+    fallback_allowed: bool | None = None
     message: str
 
 
@@ -54,15 +55,15 @@ def status_payload(
                 "source_gap: "
                 f"primary route {primary or 'unknown'} lacked usable coverage; "
                 f"fallback {fallback_context.fallback_provider} "
-                f"({fallback_context.fallback_activation_policy.value}) applies with limitation: "
-                f"{fallback_context.limitation}"
+                f"({fallback_context.fallback_role.value}, {fallback_context.fallback_activation_policy.value}) "
+                f"applies with limitation: {fallback_context.limitation}"
             )
         else:
             message = (
                 "source_gap: "
-                f"fallback candidate {fallback_context.fallback_provider} remains "
-                f"{fallback_context.fallback_activation_policy.value}; "
-                f"limitation: {fallback_context.limitation}"
+                f"fallback candidate {fallback_context.fallback_provider} "
+                f"({fallback_context.fallback_role.value}, {fallback_context.fallback_activation_policy.value}) "
+                f"is not an approved mainline fallback; limitation: {fallback_context.limitation}"
             )
     elif status is CoverageStatus.RUNTIME_FAILED:
         message = (
@@ -70,11 +71,18 @@ def status_payload(
             f"primary route {primary or 'unknown'} failed during execution"
         )
         if fallback_context is not None:
-            message += (
-                f"; fallback {fallback_context.fallback_provider} "
-                f"({fallback_context.fallback_activation_policy.value}) limitation: "
-                f"{fallback_context.limitation}"
-            )
+            if fallback_context.fallback_allowed:
+                message += (
+                    f"; fallback {fallback_context.fallback_provider} "
+                    f"({fallback_context.fallback_role.value}, {fallback_context.fallback_activation_policy.value}) "
+                    f"limitation: {fallback_context.limitation}"
+                )
+            else:
+                message += (
+                    f"; fallback candidate {fallback_context.fallback_provider} "
+                    f"({fallback_context.fallback_role.value}, {fallback_context.fallback_activation_policy.value}) "
+                    f"is not an approved mainline fallback; limitation: {fallback_context.limitation}"
+                )
     else:
         message = (
             "requirement_gap: the requirement has not been frozen enough "
@@ -90,6 +98,7 @@ def status_payload(
             fallback_context.fallback_activation_policy if fallback_context else None
         ),
         fallback_limitation=fallback_context.limitation if fallback_context else None,
+        fallback_allowed=fallback_context.fallback_allowed if fallback_context else None,
         message=message,
     )
 

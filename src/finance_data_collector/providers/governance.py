@@ -1,12 +1,23 @@
 from __future__ import annotations
 
-from finance_data_collector.providers.base import ActivationPolicy, FallbackContext, ProviderMeta
+from finance_data_collector.providers.base import (
+    ActivationPolicy,
+    FallbackContext,
+    ProviderMeta,
+    ProviderRole,
+)
 from finance_data_collector.providers.registry import provider_meta
+
+
+_ALLOWED_FALLBACK_ROLES = frozenset({ProviderRole.PRIMARY, ProviderRole.BACKUP})
+_ALLOWED_FALLBACK_POLICIES = frozenset(
+    {ActivationPolicy.DEFAULT_ENABLED, ActivationPolicy.DEFAULT_PARTIAL}
+)
 
 
 def can_auto_activate(meta_or_provider: ProviderMeta | str) -> bool:
     meta = meta_or_provider if isinstance(meta_or_provider, ProviderMeta) else provider_meta(meta_or_provider)
-    return meta.activation_policy is not ActivationPolicy.GATED_BEFORE_ENABLEMENT
+    return meta.role in _ALLOWED_FALLBACK_ROLES and meta.activation_policy in _ALLOWED_FALLBACK_POLICIES
 
 
 def activation_limitation(meta_or_provider: ProviderMeta | str) -> str:

@@ -58,3 +58,14 @@ def test_surface_ambiguity_instead_of_guessing_silently():
 
     families = {candidate.target_family for candidate in exc_info.value.candidates}
     assert families == {"equity", "index"}
+
+
+def test_surface_common_cn_ambiguity_for_000001_instead_of_guessing_equity_only():
+    with pytest.raises(TargetNormalizationAmbiguity) as exc_info:
+        normalize_target("000001")
+
+    symbols = {candidate.symbol for candidate in exc_info.value.candidates}
+    families = {candidate.target_family for candidate in exc_info.value.candidates}
+
+    assert families == {"equity", "index"}
+    assert symbols == {"SH000001", "SZ000001"}

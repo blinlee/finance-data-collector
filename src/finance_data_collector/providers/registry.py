@@ -94,7 +94,7 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
 
 def provider_meta(provider_id: str) -> ProviderMeta:
     try:
-        return PROVIDER_REGISTRY[provider_id]
+        return PROVIDER_REGISTRY[provider_id].model_copy(deep=True)
     except KeyError as exc:
         msg = f"unknown provider metadata for {provider_id!r}"
         raise KeyError(msg) from exc

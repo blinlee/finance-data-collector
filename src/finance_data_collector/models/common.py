@@ -10,20 +10,72 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+_WILDCARD_CHARS = frozenset("*?[]")
+
+
+def _normalize_non_blank(value: str, *, field_name: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        msg = f"{field_name} must not be blank"
+        raise ValueError(msg)
+    return normalized
+
+
+def _contains_wildcards(value: str) -> bool:
+    return any(char in value for char in _WILDCARD_CHARS)
+
+
+def validate_runtime_identifier(value: str, *, field_name: str) -> str:
+    normalized = _normalize_non_blank(value, field_name=field_name)
+    if normalized in {".", ".."}:
+        msg = f"{field_name} must be an explicit identifier, not '.' or '..'"
+        raise ValueError(msg)
+    if normalized.startswith(("/", "\\")):
+        msg = f"{field_name} must stay within the runtime workspace"
+        raise ValueError(msg)
+    if "/" in normalized or "\\" in normalized:
+        msg = f"{field_name} must be a single explicit identifier, not a path"
+        raise ValueError(msg)
+    if _contains_wildcards(normalized):
+        msg = f"{field_name} must not use wildcards"
+        raise ValueError(msg)
+    if normalized.startswith("."):
+        msg = f"{field_name} must not be dot-prefixed"
+        raise ValueError(msg)
+    return normalized
+
+
 def validate_relative_artifact_path(value: str) -> str:
-    if value.startswith("/"):
+    normalized = _normalize_non_blank(value, field_name="artifact refs")
+    if normalized.startswith(("/", "\\")):
         msg = "artifact refs must stay relative to the run workspace"
         raise ValueError(msg)
-    if value.endswith("/"):
+    if normalized.endswith("/"):
         msg = "artifact refs must point to an explicit file, not a directory"
         raise ValueError(msg)
-    if "*" in value:
+    if "\\" in normalized:
+        msg = "artifact refs must use forward-slash relative paths only"
+        raise ValueError(msg)
+    if _contains_wildcards(normalized):
         msg = "artifact refs must not use wildcards"
         raise ValueError(msg)
-    if ".." in PurePosixPath(value).parts:
+    if normalized == "." or normalized.startswith("./") or "/./" in normalized or normalized.endswith("/."):
+        msg = "artifact refs must point to an explicit file, not a directory-ish ref"
+        raise ValueError(msg)
+
+    path = PurePosixPath(normalized)
+    if not path.parts:
+        msg = "artifact refs must point to an explicit file, not a directory"
+        raise ValueError(msg)
+    if ".." in path.parts:
         msg = "artifact refs must not escape the run workspace"
         raise ValueError(msg)
-    return value
+
+    filename = path.name
+    if filename in {"", ".", ".."} or filename.startswith(".") or "." not in filename:
+        msg = "artifact refs must point to an explicit file, not a directory-ish ref"
+        raise ValueError(msg)
+    return normalized
 
 
 class TimeRange(ContractModel):

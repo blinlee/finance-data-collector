@@ -1,3 +1,5 @@
+import pytest
+
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole
 from finance_data_collector.providers.governance import (
     build_fallback_context,
@@ -35,3 +37,44 @@ def test_fallback_context_preserves_route_and_limitation_semantics():
     assert context.fallback_activation_policy is ActivationPolicy.DEFAULT_PARTIAL
     assert context.limitation == "fallback route is not fully hardened"
     assert context.reason == "primary provider returned no usable payload"
+    assert context.fallback_allowed is True
+
+
+@pytest.mark.parametrize(
+    "provider_id,expected_role,expected_policy",
+    [
+        (
+            "finance_data_reader",
+            ProviderRole.RESEARCH_ONLY,
+            ActivationPolicy.DEFAULT_PARTIAL,
+        ),
+        (
+            "tradingeconomics_public_page",
+            ProviderRole.ENHANCEMENT,
+            ActivationPolicy.DEFAULT_DEGRADED,
+        ),
+        (
+            "jin10_etf_flows",
+            ProviderRole.GATED,
+            ActivationPolicy.GATED_BEFORE_ENABLEMENT,
+        ),
+    ],
+)
+def test_non_mainline_routes_cannot_auto_activate_as_formal_fallback(
+    provider_id,
+    expected_role,
+    expected_policy,
+):
+    meta = provider_meta(provider_id)
+    context = build_fallback_context(
+        primary_provider="akshare",
+        fallback_provider=provider_id,
+        reason="primary provider returned no usable payload",
+    )
+
+    assert meta.role is expected_role
+    assert meta.activation_policy is expected_policy
+    assert can_auto_activate(meta) is False
+    assert context.fallback_role is expected_role
+    assert context.fallback_activation_policy is expected_policy
+    assert context.fallback_allowed is False

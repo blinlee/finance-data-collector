@@ -17,6 +17,7 @@ class CatalogCandidate(ContractModel):
 
 
 CN_INDEXES: dict[str, tuple[str, str]] = {
+    "000001": ("SH", "SSE Composite"),
     "000300": ("SH", "CSI 300"),
     "000905": ("SH", "CSI 500"),
     "399001": ("SZ", "Shenzhen Component"),
