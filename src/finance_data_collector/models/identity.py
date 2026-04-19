@@ -152,29 +152,34 @@ class SharedCanonicalIdentityRegistryEntry(ContractModel):
         return self.canonical_identity.identity_slice
 
     def merged_with(self, incoming: "SharedCanonicalIdentityRegistryEntry") -> "SharedCanonicalIdentityRegistryEntry":
-        merged_provider_symbols = dict(self.provider_symbols)
-        merged_provider_symbols.update(incoming.provider_symbols)
+        winner, loser = (self, incoming)
+        if incoming.updated_at > self.updated_at:
+            winner, loser = incoming, self
+
+        merged_provider_symbols = dict(winner.provider_symbols)
+        for provider, symbol in loser.provider_symbols.items():
+            merged_provider_symbols.setdefault(provider, symbol)
 
         merged_fallback_sources: list[str] = []
-        for provider in [*self.fallback_sources, *incoming.fallback_sources]:
-            if provider and provider != incoming.primary_source and provider not in merged_fallback_sources:
+        for provider in [*winner.fallback_sources, *loser.fallback_sources]:
+            if provider and provider != winner.primary_source and provider not in merged_fallback_sources:
                 merged_fallback_sources.append(provider)
 
         return SharedCanonicalIdentityRegistryEntry(
-            canonical_identity=incoming.canonical_identity,
+            canonical_identity=winner.canonical_identity,
             provider_symbols=merged_provider_symbols,
-            primary_source=incoming.primary_source,
+            primary_source=winner.primary_source,
             updated_at=max(self.updated_at, incoming.updated_at),
             fallback_sources=merged_fallback_sources,
             snapshot_capability=(
-                incoming.snapshot_capability
-                if incoming.snapshot_capability is not None
-                else self.snapshot_capability
+                winner.snapshot_capability
+                if winner.snapshot_capability is not None
+                else loser.snapshot_capability
             ),
             history_capability=(
-                incoming.history_capability
-                if incoming.history_capability is not None
-                else self.history_capability
+                winner.history_capability
+                if winner.history_capability is not None
+                else loser.history_capability
             ),
         )
 

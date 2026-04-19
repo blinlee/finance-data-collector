@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -112,3 +114,35 @@ def test_shared_canonical_identity_registry_accepts_legacy_records_alias():
     assert len(registry.entries) == 1
     assert len(registry.records) == 1
     assert registry.entries[0].canonical_identity.canonical_id == "equity.cn.600519"
+
+
+def test_identity_registry_entry_merge_keeps_newer_authoritative_metadata_when_older_entry_arrives_later():
+    newer = SharedCanonicalIdentityRegistryEntry.model_validate(BASE_ENTRY)
+    older = SharedCanonicalIdentityRegistryEntry.model_validate(
+        {
+            "canonical_identity": {
+                **BASE_ENTRY["canonical_identity"],
+                "symbol": "600519.SH",
+                "display_name": "Kweichow Moutai Co., Ltd.",
+            },
+            "provider_symbols": {"legacyfeed": "600519.SH"},
+            "primary_source": "legacyfeed",
+            "updated_at": "2026-04-19T09:00:00+08:00",
+            "fallback_sources": ["legacyfeed", "oldbackup"],
+            "snapshot_capability": False,
+            "history_capability": False,
+        }
+    )
+
+    merged = newer.merged_with(older)
+
+    assert merged.canonical_identity == newer.canonical_identity
+    assert merged.primary_source == "akshare"
+    assert merged.updated_at == datetime.fromisoformat("2026-04-19T09:30:00+08:00")
+    assert merged.provider_symbols == {
+        "akshare": "600519",
+        "legacyfeed": "600519.SH",
+    }
+    assert merged.fallback_sources == ["efinance", "legacyfeed", "oldbackup"]
+    assert merged.snapshot_capability is True
+    assert merged.history_capability is True

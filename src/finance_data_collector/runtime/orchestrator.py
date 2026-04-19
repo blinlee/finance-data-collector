@@ -1577,22 +1577,22 @@ def _shared_snapshot_preview(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _shared_registry_preview(payload: dict[str, Any]) -> dict[str, Any]:
-    entries = payload.get("entries", [])
+    registry = SharedCanonicalIdentityRegistry.model_validate(payload)
     return {
-        "generated_at": payload.get("generated_at"),
-        "entry_count": len(entries),
+        "generated_at": registry.generated_at.isoformat(),
+        "entry_count": len(registry.entries),
         "entries": [
             {
-                "canonical_id": entry["canonical_identity"]["canonical_id"],
-                "normalized_code": entry["canonical_identity"]["normalized_code"],
-                "symbol": entry["canonical_identity"]["symbol"],
-                "primary_source": entry["primary_source"],
-                "provider_symbols": entry.get("provider_symbols", {}),
-                "fallback_sources": entry.get("fallback_sources", []),
-                "snapshot_capability": entry.get("snapshot_capability"),
-                "history_capability": entry.get("history_capability"),
+                "canonical_id": entry.canonical_identity.canonical_id,
+                "normalized_code": entry.canonical_identity.normalized_code,
+                "symbol": entry.canonical_identity.symbol,
+                "primary_source": entry.primary_source,
+                "provider_symbols": dict(entry.provider_symbols),
+                "fallback_sources": list(entry.fallback_sources),
+                "snapshot_capability": entry.snapshot_capability,
+                "history_capability": entry.history_capability,
             }
-            for entry in entries
+            for entry in registry.entries
         ],
     }
 

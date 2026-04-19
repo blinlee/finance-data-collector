@@ -119,6 +119,93 @@ def test_run_collection_migrates_and_merges_legacy_flat_registry_entries(tmp_pat
     assert codes == {"600519", "00700"}
 
 
+def test_shared_registry_preview_normalizes_legacy_records_alias_before_rewrite(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    registry_path = Path(tmp_path, "shared", "shared_canonical_identity_registry.json")
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "2026-04-19.shared-runtime-v1",
+                "generated_at": "2026-04-19T09:31:00+08:00",
+                "records": [
+                    {
+                        "canonical_id": "equity.cn.600519",
+                        "normalized_code": "600519",
+                        "symbol": "SH600519",
+                        "display_name": "贵州茅台",
+                        "asset_type": "equity",
+                        "market": "cn_a",
+                        "exchange": "SSE",
+                        "currency": "CNY",
+                        "timezone": "Asia/Shanghai",
+                        "provider_symbols": {"akshare": "600519"},
+                        "primary_source": "akshare",
+                        "updated_at": "2026-04-19T09:30:00+08:00",
+                        "fallback_sources": ["efinance"],
+                        "snapshot_capability": True,
+                        "history_capability": True,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    preview = read_artifact(tmp_path, result["run_id"], "shared_canonical_identity_registry")
+    alias_preview = read_artifact(tmp_path, result["run_id"], "shared_registry")
+
+    assert preview["preview"]["entry_count"] == 1
+    assert preview["preview"]["entries"][0]["canonical_id"] == "equity.cn.600519"
+    assert alias_preview["preview"] == preview["preview"]
+
+
+def test_shared_registry_preview_normalizes_flat_entries_inside_modern_entries_before_rewrite(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    registry_path = Path(tmp_path, "shared", "shared_canonical_identity_registry.json")
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "2026-04-19.shared-runtime-v1",
+                "generated_at": "2026-04-19T09:31:00+08:00",
+                "entries": [
+                    {
+                        "canonical_id": "equity.cn.600519",
+                        "normalized_code": "600519",
+                        "symbol": "SH600519",
+                        "display_name": "贵州茅台",
+                        "asset_type": "equity",
+                        "market": "cn_a",
+                        "exchange": "SSE",
+                        "currency": "CNY",
+                        "timezone": "Asia/Shanghai",
+                        "provider_symbols": {"akshare": "600519"},
+                        "primary_source": "akshare",
+                        "updated_at": "2026-04-19T09:30:00+08:00",
+                        "fallback_sources": ["efinance"],
+                        "snapshot_capability": True,
+                        "history_capability": True,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    preview = read_artifact(tmp_path, result["run_id"], "shared_canonical_identity_registry")
+
+    assert preview["preview"]["entry_count"] == 1
+    entry_preview = preview["preview"]["entries"][0]
+    assert entry_preview["canonical_id"] == "equity.cn.600519"
+    assert entry_preview["normalized_code"] == "600519"
+    assert entry_preview["symbol"] == "SH600519"
+
+
 def test_persist_shared_registry_serializes_concurrent_updates_without_losing_entries(tmp_path, monkeypatch):
     layout = build_runtime_layout(tmp_path, run_id="run_concurrent_registry")
     generated_at = datetime(2026, 4, 19, 10, 0, tzinfo=timezone.utc)
