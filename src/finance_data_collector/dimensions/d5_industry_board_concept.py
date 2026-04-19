@@ -8,7 +8,7 @@ from finance_data_collector.dimensions.base import (
     StructuredDimensionArtifact,
     build_structured_artifact,
     list_of_mappings_or_empty,
-    list_of_scalars_or_empty,
+    list_of_non_empty_strings_or_empty,
     mapping_or_empty,
 )
 from finance_data_collector.enums import CoverageStatus
@@ -44,7 +44,7 @@ def _project_d5_context(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "industry": mapping_or_empty(payload.get("industry")),
         "board": mapping_or_empty(payload.get("board")),
-        "concepts": list_of_scalars_or_empty(payload.get("concepts")),
+        "concepts": list_of_non_empty_strings_or_empty(payload.get("concepts")),
         "peers": list_of_mappings_or_empty(payload.get("peers")),
     }
 

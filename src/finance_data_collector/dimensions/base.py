@@ -168,21 +168,31 @@ def mapping_or_empty(value: Any) -> dict[str, Any]:
 def list_of_mappings_or_empty(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
         return []
-    return [dict(item) for item in value if isinstance(item, Mapping)]
+
+    normalized: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            continue
+        normalized_item = dict(item)
+        if not normalized_item:
+            continue
+        normalized.append(normalized_item)
+    return normalized
 
 
-def list_of_scalars_or_empty(value: Any) -> list[Any]:
+def list_of_non_empty_strings_or_empty(value: Any) -> list[str]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
         return []
 
-    scalars: list[Any] = []
+    normalized: list[str] = []
     for item in value:
-        if isinstance(item, Mapping):
+        if not isinstance(item, str):
             continue
-        if isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
+        stripped = item.strip()
+        if not stripped:
             continue
-        scalars.append(item)
-    return scalars
+        normalized.append(stripped)
+    return normalized
 
 
 def build_state(
@@ -241,6 +251,6 @@ def build_structured_artifact(
         coverage_status=coverage_status,
         state=state,
         sources=retain_sources(source_providers or (), notes=source_notes),
-        data=dict(data or {}),
-        derived_metrics=dict(derived_metrics or {}),
+        data=mapping_or_empty(data),
+        derived_metrics=mapping_or_empty(derived_metrics),
     )

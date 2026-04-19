@@ -268,3 +268,51 @@ def test_d1_d4_malformed_public_payloads_degrade_to_honest_source_gap(
     assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
     assert artifact.state.missing_reasons
     assert artifact.data == expected_data
+
+
+@pytest.mark.parametrize(
+    ("builder", "payload"),
+    [
+        (
+            build_d2,
+            {"recent_bars": [{}], "derived_metrics": "bad-shape"},
+        ),
+        (
+            build_d4,
+            {"ratios": {"pe_ttm": 28.5}, "derived_metrics": "bad-shape"},
+        ),
+    ],
+)
+def test_d2_d4_malformed_derived_metrics_are_normalized_without_crashing(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    builder,
+    payload: dict[str, object],
+):
+    artifact = builder(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        **payload,
+    )
+
+    assert artifact.derived_metrics == {}
+
+
+def test_d2_semantically_empty_bar_entries_do_not_report_available(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d2(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        recent_bars=[{}],
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public price window route did not return usable data"]
+    assert artifact.data == {
+        "recent_window": {"bars": []},
+        "history_window": {"bars": []},
+    }

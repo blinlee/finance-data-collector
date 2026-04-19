@@ -162,6 +162,8 @@ def test_d5_noncanonical_payload_does_not_report_available(
         {"industry": "Liquor"},
         {"concepts": "AI"},
         {"peers": {"symbol": "SZ000858"}},
+        {"concepts": [1, True, None]},
+        {"peers": [{}]},
     ],
 )
 def test_d5_malformed_payload_types_do_not_report_available(
@@ -184,6 +186,24 @@ def test_d5_malformed_payload_types_do_not_report_available(
         "concepts": [],
         "peers": [],
     }
+
+
+@pytest.mark.parametrize("builder_kwargs", [{"derived_metrics": "bad-shape"}, {"derived_metrics": [1, 2, 3]}])
+def test_d5_malformed_derived_metrics_are_normalized_without_crashing(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    builder_kwargs: dict[str, object],
+):
+    artifact = build_d5(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        context={"industry": {"level_2": "Liquor"}},
+        **builder_kwargs,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.derived_metrics == {}
 
 
 def test_d6_index_target_is_not_applicable(fake_index_target: TargetContext, as_of: datetime):
@@ -258,3 +278,19 @@ def test_d6_malformed_payload_types_degrade_to_honest_source_gap(
         "period_flows": {},
         "participant_breakdown": {},
     }
+
+
+def test_d6_malformed_derived_metrics_are_normalized_without_crashing(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d6(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        flow_snapshot={"main_force_net_inflow": 98000000},
+        derived_metrics="bad-shape",
+    )
+
+    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.derived_metrics == {}
