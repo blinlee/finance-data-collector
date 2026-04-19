@@ -7,6 +7,7 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
+    mapping_or_empty,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
@@ -37,7 +38,7 @@ def build_d1(
     as_of: datetime | None = None,
     snapshot: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
-    quote_snapshot = dict(snapshot or {})
+    quote_snapshot = mapping_or_empty(snapshot)
     coverage_status = CoverageStatus.AVAILABLE if quote_snapshot else CoverageStatus.SOURCE_GAP
     missing_reasons = []
     if coverage_status is CoverageStatus.SOURCE_GAP:

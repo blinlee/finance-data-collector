@@ -7,6 +7,7 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
+    mapping_or_empty,
 )
 from finance_data_collector.enums import AssetType, CoverageStatus
 from finance_data_collector.models.identity import TargetContext
@@ -65,7 +66,7 @@ def build_d4(
             missing_reasons=["valuation ratios are not defined for this target class in P1"],
         )
 
-    ratio_payload = dict(ratios or {})
+    ratio_payload = mapping_or_empty(ratios)
     coverage_status = CoverageStatus.AVAILABLE if ratio_payload else CoverageStatus.SOURCE_GAP
     missing_reasons = []
     if coverage_status is CoverageStatus.SOURCE_GAP:

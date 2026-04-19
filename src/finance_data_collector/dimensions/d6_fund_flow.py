@@ -7,6 +7,7 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
+    mapping_or_empty,
 )
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
@@ -69,9 +70,9 @@ def build_d6(
             missing_reasons=["fund flow semantics do not apply to index targets in P1"],
         )
 
-    flow_payload = dict(flow_snapshot or {})
-    period_payload = dict(period_flows or {})
-    participant_payload = dict(participant_breakdown or {})
+    flow_payload = mapping_or_empty(flow_snapshot)
+    period_payload = mapping_or_empty(period_flows)
+    participant_payload = mapping_or_empty(participant_breakdown)
     has_flow_data = bool(flow_payload or period_payload or participant_payload)
 
     coverage_status = CoverageStatus.AVAILABLE if has_flow_data else CoverageStatus.SOURCE_GAP

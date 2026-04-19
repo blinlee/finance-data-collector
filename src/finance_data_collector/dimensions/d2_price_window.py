@@ -7,6 +7,7 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
+    list_of_mappings_or_empty,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
@@ -48,8 +49,8 @@ def build_d2(
     history_bars: Sequence[Mapping[str, Any]] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
-    recent_window_bars = [dict(bar) for bar in recent_bars or []]
-    history_window_bars = [dict(bar) for bar in history_bars or []]
+    recent_window_bars = list_of_mappings_or_empty(recent_bars)
+    history_window_bars = list_of_mappings_or_empty(history_bars)
     coverage_status = (
         CoverageStatus.AVAILABLE if recent_window_bars or history_window_bars else CoverageStatus.SOURCE_GAP
     )

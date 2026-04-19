@@ -159,6 +159,32 @@ def retain_sources(
     return retained
 
 
+def mapping_or_empty(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    return dict(value)
+
+
+def list_of_mappings_or_empty(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return []
+    return [dict(item) for item in value if isinstance(item, Mapping)]
+
+
+def list_of_scalars_or_empty(value: Any) -> list[Any]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return []
+
+    scalars: list[Any] = []
+    for item in value:
+        if isinstance(item, Mapping):
+            continue
+        if isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
+            continue
+        scalars.append(item)
+    return scalars
+
+
 def build_state(
     coverage_status: CoverageStatus,
     *,

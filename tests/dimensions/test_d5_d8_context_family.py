@@ -156,6 +156,36 @@ def test_d5_noncanonical_payload_does_not_report_available(
     }
 
 
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"industry": "Liquor"},
+        {"concepts": "AI"},
+        {"peers": {"symbol": "SZ000858"}},
+    ],
+)
+def test_d5_malformed_payload_types_do_not_report_available(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    context: dict[str, object],
+):
+    artifact = build_d5(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        context=context,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public industry/context route did not return usable data"]
+    assert artifact.data == {
+        "industry": {},
+        "board": {},
+        "concepts": [],
+        "peers": [],
+    }
+
+
 def test_d6_index_target_is_not_applicable(fake_index_target: TargetContext, as_of: datetime):
     artifact = build_d6(fake_index_target, run_id="run_demo_001", as_of=as_of)
 
@@ -206,3 +236,25 @@ def test_d6_a_share_equity_payload_returns_available_artifact(
     assert artifact.data["flow_snapshot"]["main_force_net_inflow"] == 98000000
     assert artifact.data["period_flows"]["20d"] == 654000000
     assert artifact.data["participant_breakdown"] == {}
+
+
+def test_d6_malformed_payload_types_degrade_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d6(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        flow_snapshot="bad-shape",
+        period_flows=["bad-shape"],
+        participant_breakdown="bad-shape",
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public fund flow route did not return usable data"]
+    assert artifact.data == {
+        "flow_snapshot": {},
+        "period_flows": {},
+        "participant_breakdown": {},
+    }

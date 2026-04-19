@@ -224,3 +224,47 @@ def test_d4_index_without_public_ratio_route_is_source_gap_not_not_applicable(
     assert artifact.state.missing_reasons == ["public valuation ratio route did not return usable data"]
     assert artifact.data["valuation_basis"] == "index_aggregate_or_proxy"
     assert artifact.data["ratios"] == {}
+
+
+@pytest.mark.parametrize(
+    ("builder", "payload", "expected_data"),
+    [
+        (
+            build_d1,
+            {"snapshot": "bad-shape"},
+            {"quote_snapshot": {}, "trading_session": {}},
+        ),
+        (
+            build_d2,
+            {"recent_bars": "bad-shape", "history_bars": {"date": "2026-04-18"}},
+            {"recent_window": {"bars": []}, "history_window": {"bars": []}},
+        ),
+        (
+            build_d3,
+            {"basics": "bad-shape"},
+            {"profile_type": "issuer", "issuer_basics": {}, "product_basics": {}},
+        ),
+        (
+            build_d4,
+            {"ratios": "bad-shape"},
+            {"valuation_basis": "issuer_direct", "ratios": {}},
+        ),
+    ],
+)
+def test_d1_d4_malformed_public_payloads_degrade_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    builder,
+    payload: dict[str, object],
+    expected_data: dict[str, object],
+):
+    artifact = builder(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        **payload,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons
+    assert artifact.data == expected_data
