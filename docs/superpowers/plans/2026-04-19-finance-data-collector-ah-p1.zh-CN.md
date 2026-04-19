@@ -157,11 +157,27 @@ Expected: FAIL，报 `ModuleNotFoundError: No module named 'finance_data_collect
 - [ ] **Step 3：补包骨架与工具配置**
 
 ```toml
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "finance-data-collector"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["typer>=0.12", "pydantic>=2.7", "httpx>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.4"]
+
+[project.scripts]
+fdc = "finance_data_collector.cli:app"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
 ```
 
 ```python
@@ -169,19 +185,24 @@ __all__ = ["__version__"]
 __version__ = "0.1.0"
 ```
 
-- [ ] **Step 4：补最小 settings 模块**
+- [ ] **Step 4：用 editable mode 安装项目，确保 `src/` 导入与 `fdc` 在本地测试中可用**
+
+Run: `python -m pip install -e .[dev]`
+Expected: editable install 成功，repo checkout 下的 `finance_data_collector` 可被导入，`fdc` 入口也可解析
+
+- [ ] **Step 5：补最小 settings 模块**
 
 ```python
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS_ROOT = PROJECT_ROOT / "artifacts"
 ```
 
-- [ ] **Step 5：再跑测试，确认通过**
+- [ ] **Step 6：再跑测试，确认通过**
 
 Run: `pytest tests/test_enums_and_common_models.py -q`
 Expected: PASS
 
-- [ ] **Step 6：提交**
+- [ ] **Step 7：提交**
 
 ```bash
 git add pyproject.toml README.md src/finance_data_collector/__init__.py src/finance_data_collector/settings.py tests/test_enums_and_common_models.py

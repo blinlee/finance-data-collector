@@ -159,6 +159,10 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'finance_data_collecto
 
 ```toml
 # pyproject.toml
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "finance-data-collector"
 version = "0.1.0"
@@ -170,6 +174,12 @@ dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.4"]
 
 [project.scripts]
 fdc = "finance_data_collector.cli:app"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
 ```
 
 ```python
@@ -178,7 +188,12 @@ __all__ = ["__version__"]
 __version__ = "0.1.0"
 ```
 
-- [ ] **Step 4: Add minimal settings module**
+- [ ] **Step 4: Install the project in editable mode so `src/` imports and `fdc` resolve during local test runs**
+
+Run: `python -m pip install -e .[dev]`
+Expected: editable install succeeds and exposes `finance_data_collector` imports plus the `fdc` entrypoint from the repo checkout
+
+- [ ] **Step 5: Add minimal settings module**
 
 ```python
 from pathlib import Path
@@ -187,12 +202,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS_ROOT = PROJECT_ROOT / "artifacts"
 ```
 
-- [ ] **Step 5: Run tests to verify baseline passes**
+- [ ] **Step 6: Run tests to verify baseline passes**
 
 Run: `pytest tests/test_enums_and_common_models.py -q`
 Expected: PASS
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add pyproject.toml README.md src/finance_data_collector/__init__.py src/finance_data_collector/settings.py tests/test_enums_and_common_models.py
