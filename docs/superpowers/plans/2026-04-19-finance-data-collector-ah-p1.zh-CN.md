@@ -40,6 +40,19 @@
 
 如果本计划对某个细节没有展开，implementer 必须遵守被引用的 contract/annex，而不是自行脑补。
 
+## 实施排序铁律
+
+P1 实施默认采用 **primary-first**，而不是把所有候选路线按同等优先级并行铺开。
+
+解释如下：
+
+- 当前实施波次应先把每个 in-scope dimension/capability 的 `primary` 路线做成可运行、可测试的主线，
+- `backup` 是 fallback 资产，除非任务明确要求，否则不应被视作同波次等强度交付物，
+- `enhancement` / `research_only` 可以保留为证据层或辅助输入，但不属于首轮必交表面，
+- `gated` 路线可以保留 hook 或 runtime-visible honesty state，但不得在首轮被提升为 default-enabled happy path。
+
+这条铁律就是为了防止范围扩散，尤其是 D11 / D16 / D17 这类 source-heavy 维度。
+
 ## 计划中的文件结构
 
 ### 核心包

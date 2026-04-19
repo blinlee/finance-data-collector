@@ -40,6 +40,19 @@ If implementation detail appears in more than one place, precedence is:
 
 If a task below is silent on some detail, implementers must follow the cited contract/annex rather than inventing behavior.
 
+## Implementation sequencing rule
+
+P1 implementation is **primary-first**, not parity-across-all-routes.
+
+Interpretation:
+
+- the current implementation wave should first make the `primary` route runnable and testable for each dimension/capability that is in scope,
+- `backup` routes are fallback assets and should not be treated as equal-priority same-wave deliverables unless a task explicitly says so,
+- `enhancement` / `research_only` routes may be preserved as evidence/support inputs, but are not part of the required first-pass delivery surface,
+- `gated` routes may retain hooks or runtime-visible honesty states, but must not be promoted into default-enabled happy-path behavior during the first pass.
+
+This rule exists to prevent scope spread, especially in D11 / D16 / D17 and other source-heavy dimensions.
+
 ## Planned File Structure
 
 ### Core package

@@ -95,7 +95,20 @@ For each provider path used in runtime planning, implementation should preserve 
 | WTI / NatGas history stability | `default_partial` or `default_degraded` | do not flatten instability into generic support |
 | Commodity page-scrape-only routes | `default_degraded` | explain reduced role |
 
-## 7. Fallback discipline
+## 7. Primary-first implementation sequencing
+
+P1 implementation must follow a primary-first sequencing rule.
+
+Interpretation:
+
+- for each dimension/capability, the current wave should first implement and validate the `primary` route that defines the phase-1 mainline,
+- `backup` routes are fallback assets, not same-wave parity deliverables by default,
+- `enhancement` and `research_only` routes may be preserved as evidence/support inputs, but are not part of the required first-pass delivery surface unless a task explicitly promotes them,
+- `gated` routes may retain code hooks or governance-visible placeholders, but must not be treated as default-enabled implementation targets.
+
+This rule is especially important for source-heavy dimensions: the existence of a provider matrix does **not** mean the current implementation wave should build every listed route to equal maturity.
+
+## 8. Fallback discipline
 
 A fallback is allowed only when the runtime can explain:
 
@@ -106,7 +119,7 @@ A fallback is allowed only when the runtime can explain:
 
 Fallback must never silently redefine the product's main design intent.
 
-## 8. Review obligations
+## 9. Review obligations
 
 Plan review and code review should reject implementations that:
 
@@ -115,7 +128,7 @@ Plan review and code review should reject implementations that:
 - collapse `default_partial` into full support claims,
 - replace explicit provider-role language with vague prose.
 
-## 9. Test obligations
+## 10. Test obligations
 
 Implementation must include tests or verification checks that prove at least:
 
