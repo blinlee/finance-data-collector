@@ -4,7 +4,7 @@ from pathlib import Path
 
 from finance_data_collector.enums import Market
 from finance_data_collector.models.identity import SharedCanonicalIdentityRegistry
-from finance_data_collector.runtime.orchestrator import run_collection
+from finance_data_collector.runtime.orchestrator import locate_artifact, read_artifact, run_collection
 
 
 def test_run_materializes_shared_identity_registry(tmp_path):
@@ -46,3 +46,20 @@ def test_shared_registry_updates_existing_entry_without_duplicating_target(tmp_p
 
     assert len(entries) == 1
     assert entries[0].provider_symbols[entries[0].primary_source] == "600519"
+
+
+def test_shared_registry_is_readable_via_runtime_control_plane_artifacts(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+
+    location = locate_artifact(tmp_path, result["run_id"], "shared_canonical_identity_registry")
+    preview = read_artifact(tmp_path, result["run_id"], "shared_canonical_identity_registry")
+    alias_location = locate_artifact(tmp_path, result["run_id"], "shared_registry")
+
+    assert location["artifact_id"] == "shared_canonical_identity_registry"
+    assert location["ref"] == "shared/shared_canonical_identity_registry.json"
+    assert location["exists"] is True
+
+    assert alias_location == location
+    assert preview["artifact_id"] == "shared_canonical_identity_registry"
+    assert preview["preview"]["entry_count"] >= 1
+    assert preview["preview"]["entries"][0]["canonical_id"] == "equity.cn.600519"

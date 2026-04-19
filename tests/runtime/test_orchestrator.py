@@ -97,6 +97,21 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
     assert "intentionally deferred" in deferred_explanation["message"]
 
 
+def test_shared_snapshot_and_registry_previews_surface_identity_registry_ref(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+
+    snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
+    registry_explanation = explain_artifact(tmp_path, result["run_id"], "shared_canonical_identity_registry")
+
+    assert snapshot_preview["preview"]["identity_registry_ref"] == result["shared_registry_ref"]
+    assert registry_explanation["artifact_id"] == "shared_canonical_identity_registry"
+    assert registry_explanation["ref"] == result["shared_registry_ref"]
+    assert "shared canonical identity registry" in registry_explanation["message"]
+
+    persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
+    assert persisted_snapshot["metadata"]["identity_registry_ref"] == result["shared_registry_ref"]
+
+
 @pytest.mark.parametrize(
     ("name", "invoke"),
     [

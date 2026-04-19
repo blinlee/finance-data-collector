@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from finance_data_collector.enums import ArtifactFormat, CoverageStatus
 from finance_data_collector.models.common import ArtifactRef, ContractModel
@@ -24,10 +24,18 @@ class SnapshotArtifactRef(ArtifactRef):
 
 
 class SharedSnapshotMetadata(ContractModel):
-    model_config = ConfigDict(extra="allow", str_strip_whitespace=True)
-
     target_context: TargetContext
+    identity_registry_ref: str
     dimension_artifacts: list[SnapshotArtifactRef] = Field(default_factory=list)
+    dimension_matrix: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("identity_registry_ref")
+    @classmethod
+    def validate_identity_registry_ref(cls, value: str) -> str:
+        if not value:
+            msg = "identity_registry_ref must not be blank"
+            raise ValueError(msg)
+        return value
 
 
 class SharedSnapshotCoverage(ContractModel):

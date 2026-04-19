@@ -178,6 +178,8 @@ _DEFERRED_DIMENSIONS = {
 _DIGEST_DIMENSIONS = {"D9", "D10", "D11", "D16"}
 _TARGET_SCOPE_PREFIX = "scope_"
 _LEGACY_RUN_PREFIX = "run_"
+_SHARED_REGISTRY_ARTIFACT_ID = "shared_canonical_identity_registry"
+_SHARED_REGISTRY_ARTIFACT_ALIASES = {_SHARED_REGISTRY_ARTIFACT_ID, "shared_registry"}
 
 
 @dataclass(frozen=True)
@@ -1454,6 +1456,8 @@ def _resolve_artifact(identifier: str, artifact_id: str, *, root: Path | str = A
         return ResolvedArtifact(location=layout.artifact_index, dimension_id=None, matrix_entry=None)
     if artifact_id == "shared_snapshot":
         return ResolvedArtifact(location=layout.shared_snapshot, dimension_id=None, matrix_entry=None)
+    if artifact_id in _SHARED_REGISTRY_ARTIFACT_ALIASES:
+        return ResolvedArtifact(location=layout.shared_registry, dimension_id=None, matrix_entry=None)
     if artifact_id.startswith("rule_packet"):
         return ResolvedArtifact(location=_rule_packet_location(layout, artifact_id), dimension_id=None, matrix_entry=None)
 
@@ -1542,9 +1546,27 @@ def _shared_snapshot_preview(payload: dict[str, Any]) -> dict[str, Any]:
     metadata = payload["metadata"]
     return {
         "target_context": metadata["target_context"],
+        "identity_registry_ref": metadata.get("identity_registry_ref"),
         "coverage": payload["coverage"],
         "dimension_refs": metadata.get("dimension_artifacts", []),
         "dimension_matrix": metadata.get("dimension_matrix", {}),
+    }
+
+
+def _shared_registry_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    entries = payload.get("entries", [])
+    return {
+        "generated_at": payload.get("generated_at"),
+        "entry_count": len(entries),
+        "entries": [
+            {
+                "canonical_id": entry["canonical_identity"]["canonical_id"],
+                "normalized_code": entry["canonical_identity"]["normalized_code"],
+                "symbol": entry["canonical_identity"]["symbol"],
+                "primary_source": entry["primary_source"],
+            }
+            for entry in entries
+        ],
     }
 
 
@@ -1623,14 +1645,17 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
         "request": _request_preview,
         "artifact_index": _artifact_index_preview,
         "shared_snapshot": _shared_snapshot_preview,
+        _SHARED_REGISTRY_ARTIFACT_ID: _shared_registry_preview,
+        "shared_registry": _shared_registry_preview,
     }
     preview_builder = preview_builders.get(artifact_id, _rule_packet_preview)
+    response_artifact_id = location.artifact_id if artifact_id in _SHARED_REGISTRY_ARTIFACT_ALIASES else artifact_id
 
     return {
         "action": "read",
         "ok": True,
         "run_id": run_id,
-        "artifact_id": artifact_id,
+        "artifact_id": response_artifact_id,
         "ref": location.ref,
         "preview": preview_builder(payload),
     }
@@ -1673,7 +1698,16 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "shared_snapshot is a compact cross-dimension view; use locate/read for deeper drill-down instead of turning CLI stdout into the data plane; "
             f"{resolution_note}"
         ),
+        _SHARED_REGISTRY_ARTIFACT_ID: (
+            "shared canonical identity registry is the shared cross-run identity map for registry-backed readers and downstream snapshots; "
+            f"{resolution_note}"
+        ),
+        "shared_registry": (
+            "shared canonical identity registry is the shared cross-run identity map for registry-backed readers and downstream snapshots; "
+            f"{resolution_note}"
+        ),
     }
+    response_artifact_id = location.artifact_id if artifact_id in _SHARED_REGISTRY_ARTIFACT_ALIASES else artifact_id
     message = messages.get(
         artifact_id,
         "rule_packet is an optional downstream handoff artifact with explicit allowlisted refs; "
@@ -1684,7 +1718,7 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
         "action": "explain",
         "ok": True,
         "run_id": run_id,
-        "artifact_id": artifact_id,
+        "artifact_id": response_artifact_id,
         "ref": location.ref,
         "message": message,
     }

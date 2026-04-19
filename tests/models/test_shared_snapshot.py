@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from finance_data_collector.enums import CoverageStatus
-from finance_data_collector.models.shared_snapshot import SharedSnapshot
+from finance_data_collector.models.shared_snapshot import SharedSnapshot, SharedSnapshotMetadata
 
 
 TARGET_CONTEXT = {
@@ -24,6 +24,7 @@ BASE_SNAPSHOT = {
     "news_or_sentiment": {},
     "metadata": {
         "target_context": TARGET_CONTEXT,
+        "identity_registry_ref": "shared/shared_canonical_identity_registry.json",
         "dimension_artifacts": [
             {
                 "dimension_id": "D1",
@@ -67,5 +68,10 @@ def test_shared_snapshot_retains_target_context_and_dimension_refs():
     snapshot = SharedSnapshot.model_validate(BASE_SNAPSHOT)
 
     assert snapshot.metadata.target_context.canonical_id == "equity.cn.600519"
+    assert snapshot.metadata.identity_registry_ref == "shared/shared_canonical_identity_registry.json"
     assert snapshot.metadata.dimension_artifacts[0].artifact_id == "D1.quote_snapshot"
     assert snapshot.coverage.dimensions["D1"] is CoverageStatus.AVAILABLE
+
+
+def test_shared_snapshot_metadata_declares_identity_registry_ref_contract_field():
+    assert "identity_registry_ref" in SharedSnapshotMetadata.model_fields

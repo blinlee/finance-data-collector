@@ -68,3 +68,17 @@ def test_shared_canonical_identity_registry_accepts_minimum_contract_shape():
     assert entry.provider_symbols == {"akshare": "600519"}
     assert entry.snapshot_capability is True
     assert entry.history_capability is True
+
+
+def test_shared_canonical_identity_registry_accepts_legacy_records_alias():
+    registry = SharedCanonicalIdentityRegistry.model_validate(
+        {
+            "schema_version": "2026-04-19.shared-runtime-v1",
+            "generated_at": "2026-04-19T09:31:00+08:00",
+            "records": [BASE_ENTRY],
+        }
+    )
+
+    assert len(registry.entries) == 1
+    assert len(registry.records) == 1
+    assert registry.entries[0].canonical_identity.canonical_id == "equity.cn.600519"
