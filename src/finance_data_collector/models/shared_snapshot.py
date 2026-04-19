@@ -40,7 +40,7 @@ class SharedSnapshotMetadata(ContractModel):
 
 class SharedSnapshotCoverage(ContractModel):
     datasets: dict[str, CoverageStatus] = Field(default_factory=dict)
-    dimensions: dict[str, CoverageStatus | Literal["not_attempted_yet"]] = Field(default_factory=dict)
+    dimensions: dict[str, CoverageStatus | Literal["not_attempted_yet", "gated_before_enablement"]] = Field(default_factory=dict)
 
 
 class SharedSnapshot(ContractModel):

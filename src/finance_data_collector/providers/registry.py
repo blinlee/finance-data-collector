@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from finance_data_collector.providers.ah_public import build_ah_public_route, build_demo_fixture_route
 from finance_data_collector.providers.base import (
     ActivationPolicy,
     ProviderMeta,
+    ProviderRuntimeRoute,
     ProviderRole,
     ProvenanceClass,
 )
+from finance_data_collector.providers.jin10 import build_jin10_gated_route
 
 
 PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
@@ -112,9 +115,138 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
 }
 
 
+_DEFAULT_PUBLIC_DIMENSIONS = frozenset({
+    "D1",
+    "D2",
+    "D3",
+    "D4",
+    "D5",
+    "D6",
+    "D7",
+    "D8",
+    "D10",
+    "D12",
+    "D14",
+    "D15",
+})
+
+_DEMO_FIXTURE_ROUTE_DETAILS: dict[tuple[str, str], str] = {
+    ("D9", "a_share_equity"): (
+        "representative news/event digest items are retained only as fallback demo fixtures "
+        "until the mainline digest route is actually attempted"
+    ),
+    ("D9", "hk_equity"): (
+        "representative news/event digest items are retained only as fallback demo fixtures "
+        "until the mainline digest route is actually attempted"
+    ),
+    ("D9", "index"): (
+        "representative news/event digest items are retained only as fallback demo fixtures "
+        "until the mainline digest route is actually attempted"
+    ),
+    ("D9", "etf"): (
+        "representative news/event digest items are retained only as fallback demo fixtures "
+        "until the mainline digest route is actually attempted"
+    ),
+    ("D10", "a_share_equity"): (
+        "representative research digest items are retained only as fallback demo fixtures "
+        "until the mainline research route is actually attempted"
+    ),
+    ("D10", "etf"): (
+        "representative research digest items are retained only as fallback demo fixtures "
+        "until the mainline research route is actually attempted"
+    ),
+    ("D11", "a_share_equity"): (
+        "representative sentiment samples are retained only as fallback demo fixtures "
+        "until the sentiment route is actually attempted"
+    ),
+    ("D11", "hk_equity"): (
+        "representative sentiment samples are retained only as fallback demo fixtures "
+        "until the sentiment route is actually attempted"
+    ),
+    ("D11", "index"): (
+        "representative sentiment samples are retained only as fallback demo fixtures "
+        "until the sentiment route is actually attempted"
+    ),
+    ("D11", "etf"): (
+        "representative sentiment samples are retained only as fallback demo fixtures "
+        "until the sentiment route is actually attempted"
+    ),
+    ("D16", "a_share_equity"): (
+        "representative macro/policy context is retained only as fallback demo fixtures "
+        "until the external-context route is actually attempted"
+    ),
+    ("D16", "hk_equity"): (
+        "representative macro/policy context is retained only as fallback demo fixtures "
+        "until the external-context route is actually attempted"
+    ),
+    ("D16", "index"): (
+        "representative macro/policy context is retained only as fallback demo fixtures "
+        "until the external-context route is actually attempted"
+    ),
+    ("D16", "etf"): (
+        "representative macro/policy context is retained only as fallback demo fixtures "
+        "until the external-context route is actually attempted"
+    ),
+    ("D17", "a_share_equity"): (
+        "representative global-regime inputs are retained only as fallback demo fixtures "
+        "until the global-regime route is actually attempted"
+    ),
+    ("D17", "hk_equity"): (
+        "representative global-regime inputs are retained only as fallback demo fixtures "
+        "until the global-regime route is actually attempted"
+    ),
+    ("D17", "index"): (
+        "representative global-regime inputs are retained only as fallback demo fixtures "
+        "until the global-regime route is actually attempted"
+    ),
+    ("D17", "etf"): (
+        "representative global-regime inputs are retained only as fallback demo fixtures "
+        "until the global-regime route is actually attempted"
+    ),
+}
+
+_ROUTE_OVERRIDES: dict[tuple[str, str], list[ProviderRuntimeRoute]] = {
+    ("D6", "hk_equity"): [
+        build_jin10_gated_route(
+            dimension_id="D6",
+            target_class="hk_equity",
+            detail=(
+                "hk-equity fund-flow route remains governance-gated before formal enablement; "
+                "mainline runtime records the gate instead of claiming an attempted public insufficiency"
+            ),
+        )
+    ],
+}
+
+for (dimension_id, target_class), detail in _DEMO_FIXTURE_ROUTE_DETAILS.items():
+    _ROUTE_OVERRIDES[(dimension_id, target_class)] = [
+        build_demo_fixture_route(
+            dimension_id=dimension_id,
+            target_class=target_class,
+            detail=detail,
+        )
+    ]
+
+
 def provider_meta(provider_id: str) -> ProviderMeta:
     try:
         return PROVIDER_REGISTRY[provider_id].model_copy(deep=True)
     except KeyError as exc:
         msg = f"unknown provider metadata for {provider_id!r}"
         raise KeyError(msg) from exc
+
+
+def resolve_runtime_routes(dimension_id: str, target_class: str) -> list[ProviderRuntimeRoute]:
+    routes = _ROUTE_OVERRIDES.get((dimension_id, target_class))
+    if routes is not None:
+        return [route.model_copy(deep=True) for route in routes]
+
+    if dimension_id in _DEFAULT_PUBLIC_DIMENSIONS:
+        return [
+            build_ah_public_route(
+                dimension_id=dimension_id,
+                target_class=target_class,
+            )
+        ]
+
+    return []

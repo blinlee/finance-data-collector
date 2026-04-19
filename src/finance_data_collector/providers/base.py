@@ -39,6 +39,13 @@ class ProviderAttemptOutcome(str, Enum):
     DEMO_FIXTURE = "demo_fixture"
 
 
+class ProviderAttemptEvidence(str, Enum):
+    COVERAGE_STATUS = "coverage_status"
+    GATED_BEFORE_ENABLEMENT = "gated_before_enablement"
+    DEMO_FIXTURE = "demo_fixture"
+    NOT_APPLICABLE = "not_applicable"
+
+
 class ProvenanceClass(str, Enum):
     OFFICIAL = "official"
     PUBLIC_API = "public_api"
@@ -62,6 +69,23 @@ class ProviderMeta(ContractModel):
     def validate_non_blank(cls, value: str) -> str:
         if not value:
             msg = "provider metadata fields must not be blank"
+            raise ValueError(msg)
+        return value
+
+
+class ProviderRuntimeRoute(ContractModel):
+    dimension_id: str
+    target_class: str
+    provider: str
+    route_role: str
+    attempt_evidence: str
+    detail: str | None = None
+
+    @field_validator("dimension_id", "target_class", "provider", "route_role", "attempt_evidence")
+    @classmethod
+    def validate_non_blank(cls, value: str) -> str:
+        if not value:
+            msg = "runtime route fields must not be blank"
             raise ValueError(msg)
         return value
 

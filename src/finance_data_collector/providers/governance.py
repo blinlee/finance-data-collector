@@ -7,9 +7,11 @@ from finance_data_collector.models.common import ProviderAttempt
 from finance_data_collector.providers.base import (
     ActivationPolicy,
     FallbackContext,
+    ProviderAttemptEvidence,
     ProviderAttemptOutcome,
     ProviderMeta,
     ProviderRole,
+    ProviderRuntimeRoute,
 )
 from finance_data_collector.providers.registry import provider_meta
 
@@ -53,6 +55,93 @@ def build_fallback_context(
         risk_tags=list(meta.risk_tags),
         fallback_allowed=can_auto_activate(meta),
     )
+
+
+def _normalize_coverage_status(coverage_status: CoverageStatus | str | None) -> CoverageStatus | None:
+    if coverage_status is None or isinstance(coverage_status, CoverageStatus):
+        return coverage_status
+    return CoverageStatus(coverage_status)
+
+
+def _attempt_from_coverage_route(
+    route: ProviderRuntimeRoute,
+    *,
+    coverage_status: CoverageStatus | None,
+) -> ProviderAttempt:
+    if coverage_status is CoverageStatus.AVAILABLE:
+        outcome = ProviderAttemptOutcome.AVAILABLE
+        attempted = True
+        detail = route.detail or "provider route returned usable coverage"
+    elif coverage_status is CoverageStatus.SOURCE_GAP:
+        outcome = ProviderAttemptOutcome.INSUFFICIENT
+        attempted = True
+        detail = route.detail or "provider route was attempted but did not return usable coverage"
+    elif coverage_status is CoverageStatus.RUNTIME_FAILED:
+        outcome = ProviderAttemptOutcome.RUNTIME_FAILED
+        attempted = True
+        detail = route.detail or "provider route failed during runtime execution"
+    elif coverage_status is CoverageStatus.NOT_APPLICABLE:
+        outcome = ProviderAttemptOutcome.NOT_APPLICABLE
+        attempted = False
+        detail = route.detail or "dimension is not applicable for this target class in the mainline runtime"
+    else:
+        outcome = ProviderAttemptOutcome.NOT_ATTEMPTED
+        attempted = False
+        detail = route.detail or "provider route has not been attempted yet"
+
+    return ProviderAttempt(
+        provider=route.provider,
+        route_role=route.route_role,
+        attempted=attempted,
+        outcome=outcome,
+        detail=detail,
+    )
+
+
+def build_provider_attempts_from_routes(
+    routes: Iterable[ProviderRuntimeRoute],
+    *,
+    coverage_status: CoverageStatus | str | None,
+) -> list[ProviderAttempt]:
+    normalized_status = _normalize_coverage_status(coverage_status)
+    attempts: list[ProviderAttempt] = []
+    for route in routes:
+        evidence = ProviderAttemptEvidence(route.attempt_evidence)
+        if evidence is ProviderAttemptEvidence.COVERAGE_STATUS:
+            attempts.append(_attempt_from_coverage_route(route, coverage_status=normalized_status))
+            continue
+        if evidence is ProviderAttemptEvidence.GATED_BEFORE_ENABLEMENT:
+            attempts.append(
+                ProviderAttempt(
+                    provider=route.provider,
+                    route_role=route.route_role,
+                    attempted=False,
+                    outcome=ProviderAttemptOutcome.GATED_BEFORE_ENABLEMENT,
+                    detail=route.detail,
+                )
+            )
+            continue
+        if evidence is ProviderAttemptEvidence.DEMO_FIXTURE:
+            attempts.append(
+                ProviderAttempt(
+                    provider=route.provider,
+                    route_role=route.route_role,
+                    attempted=False,
+                    outcome=ProviderAttemptOutcome.DEMO_FIXTURE,
+                    detail=route.detail,
+                )
+            )
+            continue
+        attempts.append(
+            ProviderAttempt(
+                provider=route.provider,
+                route_role=route.route_role,
+                attempted=False,
+                outcome=ProviderAttemptOutcome.NOT_APPLICABLE,
+                detail=route.detail or "dimension is not applicable for this target class in the mainline runtime",
+            )
+        )
+    return attempts
 
 
 def attempted_providers(attempts: Iterable[ProviderAttempt]) -> list[str]:

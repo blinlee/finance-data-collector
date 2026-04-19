@@ -75,3 +75,15 @@ def test_shared_snapshot_retains_target_context_and_dimension_refs():
 
 def test_shared_snapshot_metadata_declares_identity_registry_ref_contract_field():
     assert "identity_registry_ref" in SharedSnapshotMetadata.model_fields
+
+
+def test_shared_snapshot_coverage_accepts_gated_before_enablement_dimension_truth():
+    payload = dict(BASE_SNAPSHOT)
+    payload["coverage"] = {
+        "datasets": {"quote": "available"},
+        "dimensions": {"D1": "available", "D6": "gated_before_enablement"},
+    }
+
+    snapshot = SharedSnapshot.model_validate(payload)
+
+    assert snapshot.coverage.dimensions["D6"] == "gated_before_enablement"

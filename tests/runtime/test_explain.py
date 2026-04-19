@@ -102,3 +102,24 @@ def test_explain_runtime_state_for_demo_fixture_does_not_claim_source_gap():
     assert "not_attempted_yet" in message
     assert "demo fixture" in message
     assert "source_gap" not in message
+
+
+def test_explain_runtime_state_for_gated_route_prefers_governance_truth_over_source_gap():
+    message = explain_runtime_state(
+        runtime_state="gated_before_enablement",
+        coverage_status=CoverageStatus.SOURCE_GAP,
+        attempted_providers=[],
+        provider_attempts=[
+            ProviderAttempt(
+                provider="jin10_etf_flows",
+                route_role="gated_fallback",
+                attempted=False,
+                outcome="gated_before_enablement",
+                detail="jin10 route remains governance-gated before formal enablement",
+            )
+        ],
+    )
+
+    assert "gated_before_enablement" in message
+    assert "jin10" in message
+    assert "source_gap" not in message

@@ -3,10 +3,11 @@ import pytest
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.governance import (
     build_fallback_context,
+    build_provider_attempts_from_routes,
     can_auto_activate,
     provider_governance_details,
 )
-from finance_data_collector.providers.registry import provider_meta
+from finance_data_collector.providers.registry import provider_meta, resolve_runtime_routes
 
 
 def test_gated_provider_cannot_be_treated_as_default_enabled():
@@ -96,3 +97,25 @@ def test_non_mainline_routes_cannot_auto_activate_as_formal_fallback(
     assert context.fallback_role is expected_role
     assert context.fallback_activation_policy is expected_policy
     assert context.fallback_allowed is False
+
+
+def test_registry_exposes_runtime_route_plan_surface_for_task3_dimensions():
+    routes = resolve_runtime_routes("D6", "hk_equity")
+
+    assert len(routes) == 1
+    assert routes[0].dimension_id == "D6"
+    assert routes[0].target_class == "hk_equity"
+    assert routes[0].provider == "jin10_etf_flows"
+    assert routes[0].attempt_evidence == "gated_before_enablement"
+
+
+def test_governance_materializes_attempts_from_route_plan_without_artifact_sources():
+    attempts = build_provider_attempts_from_routes(
+        resolve_runtime_routes("D10", "hk_equity"),
+        coverage_status="source_gap",
+    )
+
+    assert len(attempts) == 1
+    assert attempts[0].provider == "akshare"
+    assert attempts[0].attempted is True
+    assert attempts[0].outcome == "insufficient"

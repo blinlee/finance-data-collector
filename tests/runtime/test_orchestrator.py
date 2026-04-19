@@ -58,20 +58,20 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
 
     preview = read_artifact(tmp_path, result["run_id"], "D6")
     assert preview["artifact_id"] == "D6.fund_flow"
-    assert preview["preview"]["coverage_status"] == "source_gap"
+    assert preview["preview"]["coverage_status"] == "gated_before_enablement"
     assert preview["preview"]["data_keys"] == ["flow_snapshot", "participant_breakdown", "period_flows"]
-    assert preview["preview"]["attempted_providers"] == ["akshare"]
+    assert preview["preview"]["attempted_providers"] == []
     assert any(
-        attempt["provider"] == "akshare" and attempt["attempted"] is True
+        attempt["provider"] == "jin10_etf_flows" and attempt["attempted"] is False
         for attempt in preview["preview"]["provider_attempts"]
     )
     assert "data" not in preview
 
     explanation = explain_artifact(tmp_path, result["run_id"], "D6")
     assert explanation["artifact_id"] == "D6.fund_flow"
-    assert explanation["runtime_state"] == "source_gap"
-    assert explanation["attempted_providers"] == ["akshare"]
-    assert "source_gap" in explanation["message"]
+    assert explanation["runtime_state"] == "gated_before_enablement"
+    assert explanation["attempted_providers"] == []
+    assert "gated_before_enablement" in explanation["message"]
 
     deferred_location = locate_artifact(tmp_path, result["run_id"], "D13")
     assert deferred_location["artifact_id"] == "D13.commodity_special"
@@ -297,3 +297,37 @@ def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
     explanation = explain_artifact(tmp_path, first["run_id"], "rule_packet:technical_analyst")
     assert explanation["artifact_id"] == "rule_packet:technical_analyst"
     assert "explicit allowlisted refs" in explanation["message"]
+
+
+def test_runtime_dimension_matrix_surfaces_gated_before_enablement_without_source_gap_leakage(tmp_path):
+    result = run_collection("00700.HK", root=tmp_path)
+
+    status = status_for_run(result["run_id"], root=tmp_path)
+    d6_status = status["dimension_matrix"]["D6"]
+    preview = read_artifact(tmp_path, result["run_id"], "D6")
+    snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
+
+    assert d6_status["runtime_state"] == "gated_before_enablement"
+    assert d6_status["coverage_status"] == "gated_before_enablement"
+    assert d6_status["attempted_providers"] == []
+    assert any(attempt["outcome"] == "gated_before_enablement" for attempt in d6_status["provider_attempts"])
+    assert preview["preview"]["coverage_status"] == "gated_before_enablement"
+    assert status["coverage_summary"]["dimensions"]["D6"] == "gated_before_enablement"
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D6"] == "gated_before_enablement"
+
+
+def test_runtime_dimension_matrix_keeps_attempted_source_gap_for_non_demo_routes(tmp_path):
+    result = run_collection("00700.HK", root=tmp_path)
+
+    status = status_for_run(result["run_id"], root=tmp_path)
+    d10_status = status["dimension_matrix"]["D10"]
+
+    assert d10_status["runtime_state"] == "source_gap"
+    assert d10_status["coverage_status"] == "source_gap"
+    assert d10_status["attempted_providers"] == ["akshare"]
+    assert any(
+        attempt["provider"] == "akshare"
+        and attempt["attempted"] is True
+        and attempt["outcome"] == "insufficient"
+        for attempt in d10_status["provider_attempts"]
+    )

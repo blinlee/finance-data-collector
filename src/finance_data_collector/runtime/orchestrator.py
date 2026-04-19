@@ -47,10 +47,12 @@ from finance_data_collector.models.shared_snapshot import (
     SharedSnapshotMetadata,
     SnapshotArtifactRef,
 )
-from finance_data_collector.providers.ah_public import build_ah_public_attempt, build_demo_fixture_attempt
-from finance_data_collector.providers.base import ProviderAttemptOutcome
-from finance_data_collector.providers.governance import attempted_providers as attempted_provider_ids, derive_runtime_state
-from finance_data_collector.providers.jin10 import build_jin10_gated_attempt
+from finance_data_collector.providers.governance import (
+    attempted_providers as attempted_provider_ids,
+    build_provider_attempts_from_routes,
+    derive_runtime_state,
+)
+from finance_data_collector.providers.registry import resolve_runtime_routes
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
 from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_runtime_state, explain_status
@@ -185,28 +187,6 @@ _TARGET_SCOPE_PREFIX = "scope_"
 _LEGACY_RUN_PREFIX = "run_"
 _SHARED_REGISTRY_ARTIFACT_ID = "shared_canonical_identity_registry"
 _SHARED_REGISTRY_ARTIFACT_ALIASES = {_SHARED_REGISTRY_ARTIFACT_ID, "shared_registry"}
-_REPRESENTATIVE_FIXTURE_DETAILS: dict[tuple[str, str | None], str] = {
-    ("D9", None): (
-        "representative news/event digest items are retained only as fallback demo fixtures "
-        "until the mainline digest route is actually attempted"
-    ),
-    ("D10", "a_share_equity"): (
-        "representative research digest items are retained only as fallback demo fixtures "
-        "until the mainline research route is actually attempted"
-    ),
-    ("D11", None): (
-        "representative sentiment samples are retained only as fallback demo fixtures "
-        "until the sentiment route is actually attempted"
-    ),
-    ("D16", None): (
-        "representative macro/policy context is retained only as fallback demo fixtures "
-        "until the external-context route is actually attempted"
-    ),
-    ("D17", None): (
-        "representative global-regime inputs are retained only as fallback demo fixtures "
-        "until the global-regime route is actually attempted"
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -572,18 +552,15 @@ def _provider_attempt_values(attempts: list[ProviderAttempt]) -> list[dict[str, 
     return [attempt.model_dump(mode="json") for attempt in attempts]
 
 
-def _representative_fixture_detail(*, dimension_id: str, target_class: str) -> str | None:
-    return _REPRESENTATIVE_FIXTURE_DETAILS.get(
-        (dimension_id, target_class),
-        _REPRESENTATIVE_FIXTURE_DETAILS.get((dimension_id, None)),
-    )
+def _runtime_routes(*, dimension_id: str, target_class: str):
+    return resolve_runtime_routes(dimension_id, target_class)
 
 
 def _surfaced_coverage_status(coverage_status: CoverageStatus | None, *, runtime_state: str) -> str | None:
     if coverage_status is None:
         return None
-    if coverage_status is CoverageStatus.SOURCE_GAP and runtime_state == "not_attempted_yet":
-        return "not_attempted_yet"
+    if coverage_status is CoverageStatus.SOURCE_GAP and runtime_state in {"not_attempted_yet", "gated_before_enablement"}:
+        return runtime_state
     return coverage_status.value
 
 
@@ -612,65 +589,13 @@ def _dimension_provider_attempts(
     dimension_id: str,
     target_class: str,
     coverage_status: CoverageStatus | None,
-    source_providers: list[str],
 ) -> list[ProviderAttempt]:
     if coverage_status is None:
         return []
-
-    representative_fixture_detail = _representative_fixture_detail(
-        dimension_id=dimension_id,
-        target_class=target_class,
+    return build_provider_attempts_from_routes(
+        _runtime_routes(dimension_id=dimension_id, target_class=target_class),
+        coverage_status=coverage_status,
     )
-    if representative_fixture_detail is not None:
-        return [build_demo_fixture_attempt(detail=representative_fixture_detail)]
-
-    if dimension_id == "D10" and target_class == "hk_equity":
-        return [
-            build_ah_public_attempt(
-                attempted=True,
-                outcome=ProviderAttemptOutcome.INSUFFICIENT,
-                detail="A/H public research route was attempted for HK equity but returned no usable reports",
-            )
-        ]
-
-    if dimension_id == "D6" and target_class == "hk_equity":
-        return [
-            build_ah_public_attempt(
-                attempted=True,
-                outcome=ProviderAttemptOutcome.INSUFFICIENT,
-                detail="public fund-flow route was attempted for HK equity but returned no usable payload",
-            ),
-            build_jin10_gated_attempt(
-                detail="Jin10 ETF flow route remains governance-gated before enablement and is therefore withheld from the mainline runtime",
-            ),
-        ]
-
-    if coverage_status is CoverageStatus.NOT_APPLICABLE:
-        provider = source_providers[0] if source_providers else "representative_fixture"
-        return [
-            ProviderAttempt(
-                provider=provider,
-                route_role="not_applicable",
-                attempted=False,
-                outcome=ProviderAttemptOutcome.NOT_APPLICABLE,
-                detail="dimension is not applicable for this target class in the mainline runtime",
-            )
-        ]
-
-    if source_providers:
-        provider = source_providers[0]
-        if coverage_status is CoverageStatus.AVAILABLE:
-            outcome = ProviderAttemptOutcome.AVAILABLE
-            detail = "provider route returned usable coverage"
-        elif coverage_status is CoverageStatus.RUNTIME_FAILED:
-            outcome = ProviderAttemptOutcome.RUNTIME_FAILED
-            detail = "provider route failed during runtime execution"
-        else:
-            outcome = ProviderAttemptOutcome.INSUFFICIENT
-            detail = "provider route was attempted but did not return usable coverage"
-        return [build_ah_public_attempt(provider=provider, attempted=True, outcome=outcome, detail=detail)]
-
-    return []
 
 
 def _structured_dimension_record(
@@ -694,7 +619,6 @@ def _structured_dimension_record(
         dimension_id=artifact.metadata.dimension_id,
         target_class=target_class,
         coverage_status=artifact.coverage_status,
-        source_providers=source_providers,
     )
     runtime_state = derive_runtime_state(artifact.coverage_status, provider_attempts)
     attempted_providers = attempted_provider_ids(provider_attempts)
@@ -740,7 +664,6 @@ def _digest_dimension_record(
         dimension_id=sidecar.metadata.dimension_id,
         target_class=target_class,
         coverage_status=sidecar.coverage_status,
-        source_providers=source_providers,
     )
     runtime_state = derive_runtime_state(sidecar.coverage_status, provider_attempts)
     attempted_providers = attempted_provider_ids(provider_attempts)
