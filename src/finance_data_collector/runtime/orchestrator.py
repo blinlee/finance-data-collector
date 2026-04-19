@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -573,6 +574,66 @@ def _surfaced_coverage_status(coverage_status: CoverageStatus | None, *, runtime
     return coverage_status.value
 
 
+def _surfaced_dimension_state_lists(
+    *,
+    runtime_state: str,
+    provider_attempts: list[ProviderAttempt],
+    missing_reasons: list[str],
+    uncertainty_flags: list[str],
+) -> tuple[list[str], list[str]]:
+    if runtime_state in {"not_attempted_yet", "gated_before_enablement"} and not any(
+        attempt.attempted for attempt in provider_attempts
+    ):
+        return [], []
+    return list(missing_reasons), list(uncertainty_flags)
+
+
+def _surfaced_dimension_payload(payload: dict[str, Any], record: DimensionRecord) -> dict[str, Any]:
+    surfaced = _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state)
+    normalized = deepcopy(payload)
+    if surfaced is not None:
+        normalized["coverage_status"] = surfaced
+    normalized["runtime_state"] = record.runtime_state
+    normalized["source_providers"] = list(record.source_providers)
+    normalized["fixture_source_providers"] = list(record.fixture_source_providers)
+    normalized["attempted_providers"] = list(record.attempted_providers)
+    normalized["provider_attempts"] = _provider_attempt_values(record.provider_attempts)
+    normalized["message"] = record.message
+
+    if "sources" in normalized:
+        retained_providers = set(record.source_providers)
+        normalized["sources"] = [
+            source
+            for source in normalized.get("sources", [])
+            if isinstance(source, dict) and source.get("provider_id") in retained_providers
+        ]
+
+    if "state" in normalized and isinstance(normalized["state"], dict):
+        if surfaced is not None:
+            normalized["state"]["coverage_status"] = surfaced
+        normalized["state"]["missing_reasons"] = list(record.missing_reasons)
+        normalized["state"]["uncertainty_flags"] = list(record.uncertainty_flags)
+    else:
+        normalized["missing_reasons"] = list(record.missing_reasons)
+        normalized["uncertainty_flags"] = list(record.uncertainty_flags)
+
+    return normalized
+
+
+def _persist_dimension_payload(record: DimensionRecord, payload: dict[str, Any]) -> dict[str, Any]:
+    normalized_payload = _surfaced_dimension_payload(payload, record)
+    persist_json(
+        ArtifactLocation(
+            artifact_id=record.artifact_id,
+            ref=record.root_ref,
+            path=record.absolute_path,
+            format="json",
+        ),
+        normalized_payload,
+    )
+    return normalized_payload
+
+
 def _shared_snapshot_dimension_coverage(records: list[DimensionRecord]) -> dict[str, str]:
     coverage: dict[str, str] = {}
     for record in records:
@@ -645,13 +706,7 @@ def _structured_dimension_record(
     applicability_code: str,
 ) -> DimensionRecord:
     root_ref = _root_ref(layout, artifact.metadata.ref)
-    location = ArtifactLocation(
-        artifact_id=artifact.metadata.artifact_id,
-        ref=root_ref,
-        path=layout.run_dir / artifact.metadata.path,
-        format="json",
-    )
-    persist_json(location, artifact)
+    absolute_path = layout.run_dir / artifact.metadata.path
     fallback = artifact.fallback
     truth = _dimension_execution_truth(
         dimension_id=artifact.metadata.dimension_id,
@@ -661,6 +716,12 @@ def _structured_dimension_record(
     )
     runtime_state = derive_runtime_state(artifact.coverage_status, truth.provider_attempts)
     attempted_providers = attempted_provider_ids(truth.provider_attempts)
+    missing_reasons, uncertainty_flags = _surfaced_dimension_state_lists(
+        runtime_state=runtime_state,
+        provider_attempts=truth.provider_attempts,
+        missing_reasons=list(artifact.state.missing_reasons),
+        uncertainty_flags=list(artifact.state.uncertainty_flags),
+    )
     return DimensionRecord(
         dimension_id=artifact.metadata.dimension_id,
         artifact_id=artifact.metadata.artifact_id,
@@ -668,7 +729,7 @@ def _structured_dimension_record(
         format=ArtifactFormat.JSON,
         run_relative_path=artifact.metadata.path,
         root_ref=root_ref,
-        absolute_path=location.path,
+        absolute_path=absolute_path,
         coverage_status=artifact.coverage_status,
         runtime_state=runtime_state,
         delivery_class=_DELIVERY_MATRIX[artifact.metadata.dimension_id],
@@ -677,8 +738,8 @@ def _structured_dimension_record(
         fixture_source_providers=truth.fixture_source_providers,
         attempted_providers=attempted_providers,
         provider_attempts=truth.provider_attempts,
-        missing_reasons=list(artifact.state.missing_reasons),
-        uncertainty_flags=list(artifact.state.uncertainty_flags),
+        missing_reasons=missing_reasons,
+        uncertainty_flags=uncertainty_flags,
         message=_safe_status_message(
             artifact.coverage_status,
             runtime_state=runtime_state,
@@ -707,6 +768,12 @@ def _digest_dimension_record(
     )
     runtime_state = derive_runtime_state(sidecar.coverage_status, truth.provider_attempts)
     attempted_providers = attempted_provider_ids(truth.provider_attempts)
+    missing_reasons, uncertainty_flags = _surfaced_dimension_state_lists(
+        runtime_state=runtime_state,
+        provider_attempts=truth.provider_attempts,
+        missing_reasons=list(sidecar.missing_reasons),
+        uncertainty_flags=list(sidecar.uncertainty_flags),
+    )
     return DimensionRecord(
         dimension_id=sidecar.metadata.dimension_id,
         artifact_id=sidecar.metadata.artifact_id,
@@ -723,8 +790,8 @@ def _digest_dimension_record(
         fixture_source_providers=truth.fixture_source_providers,
         attempted_providers=attempted_providers,
         provider_attempts=truth.provider_attempts,
-        missing_reasons=list(sidecar.missing_reasons),
-        uncertainty_flags=list(sidecar.uncertainty_flags),
+        missing_reasons=missing_reasons,
+        uncertainty_flags=uncertainty_flags,
         message=_safe_status_message(
             sidecar.coverage_status,
             runtime_state=runtime_state,
@@ -767,6 +834,7 @@ def _deferred_dimension_record(layout: RuntimeLayout, dimension_id: str, *, appl
 
 def _artifact_index_entry(record: DimensionRecord, *, include_packet: bool, packet_master_id: str) -> ArtifactIndexEntry:
     role = ExecutionRole.LLM_READY_CONTEXT if record.dimension_id in _DIGEST_DIMENSIONS else ExecutionRole.SHARED_VIEW_SOURCE
+    surfaced_coverage = _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state)
     return ArtifactIndexEntry(
         artifact_id=record.artifact_id,
         dimension_id=record.dimension_id,
@@ -774,7 +842,7 @@ def _artifact_index_entry(record: DimensionRecord, *, include_packet: bool, pack
         format=record.format,
         path=record.run_relative_path,
         execution_role=role,
-        coverage_status=record.coverage_status or CoverageStatus.REQUIREMENT_GAP,
+        coverage_status=surfaced_coverage or CoverageStatus.REQUIREMENT_GAP,
         included_in_shared_snapshot=record.included_in_shared_snapshot,
         included_in_rule_packets=[packet_master_id] if include_packet else [],
         sources=record.source_providers,
@@ -1345,7 +1413,7 @@ def _build_dimension_records(
             applicability_code=applicability[artifact.metadata.dimension_id],
         )
         records.append(record)
-        payloads[record.dimension_id] = artifact.model_dump(mode="json")
+        payloads[record.dimension_id] = _persist_dimension_payload(record, artifact.model_dump(mode="json"))
 
     def add_digest(sidecar) -> None:
         record = _digest_dimension_record(
@@ -1355,7 +1423,7 @@ def _build_dimension_records(
             applicability_code=applicability[sidecar.metadata.dimension_id],
         )
         records.append(record)
-        payloads[record.dimension_id] = sidecar.model_dump(mode="json")
+        payloads[record.dimension_id] = _persist_dimension_payload(record, sidecar.model_dump(mode="json"))
 
     add_structured(
         build_d1(
@@ -1832,8 +1900,8 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
         return {
             "title": entry["title"],
             "coverage_status": entry["coverage_status"],
-            "missing_reasons": payload["state"]["missing_reasons"],
-            "uncertainty_flags": payload["state"]["uncertainty_flags"],
+            "missing_reasons": entry.get("missing_reasons", []),
+            "uncertainty_flags": entry.get("uncertainty_flags", []),
             "source_providers": entry["source_providers"],
             "fixture_source_providers": entry.get("fixture_source_providers", []),
             "attempted_providers": entry.get("attempted_providers", []),
@@ -1843,8 +1911,8 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
     return {
         "title": entry["title"],
         "coverage_status": entry["coverage_status"],
-        "missing_reasons": payload.get("missing_reasons", []),
-        "uncertainty_flags": payload.get("uncertainty_flags", []),
+        "missing_reasons": entry.get("missing_reasons", []),
+        "uncertainty_flags": entry.get("uncertainty_flags", []),
         "source_providers": entry["source_providers"],
         "fixture_source_providers": entry.get("fixture_source_providers", []),
         "attempted_providers": entry.get("attempted_providers", []),

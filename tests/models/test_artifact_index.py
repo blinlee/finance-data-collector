@@ -78,3 +78,22 @@ def test_artifact_index_preserves_coverage_source_and_inclusion_semantics():
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
     assert artifact.included_in_shared_snapshot is True
     assert artifact.sources == ["akshare"]
+
+
+@pytest.mark.parametrize("surfaced_status", ["not_attempted_yet", "gated_before_enablement"])
+def test_artifact_index_accepts_runtime_truth_coverage_states(surfaced_status: str):
+    artifact = dict(BASE_ARTIFACT)
+    artifact["coverage_status"] = surfaced_status
+
+    index = ArtifactIndex.model_validate(
+        {
+            "schema_version": "2026-04-19.shared-runtime-v1",
+            "run_id": "run_001",
+            "generated_at": "2026-04-19T09:41:00+08:00",
+            "request_ref": "request.json",
+            "shared_snapshot_ref": "shared_snapshot.json",
+            "artifacts": [artifact],
+        }
+    )
+
+    assert index.artifacts[0].coverage_status == surfaced_status

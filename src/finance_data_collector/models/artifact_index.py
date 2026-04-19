@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import Field, field_validator
 
 from finance_data_collector.enums import ArtifactFormat, CoverageStatus, ExecutionRole
 from finance_data_collector.models.common import ContractModel, validate_relative_artifact_path
+
+
+ArtifactCoverageStatus = CoverageStatus | Literal["not_attempted_yet", "gated_before_enablement"]
 
 
 class ArtifactIndexEntry(ContractModel):
@@ -15,7 +19,7 @@ class ArtifactIndexEntry(ContractModel):
     format: ArtifactFormat
     path: str
     execution_role: ExecutionRole
-    coverage_status: CoverageStatus
+    coverage_status: ArtifactCoverageStatus
     included_in_shared_snapshot: bool
     included_in_rule_packets: list[str] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)

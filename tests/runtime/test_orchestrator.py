@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -354,6 +355,75 @@ def test_runtime_dimension_matrix_surfaces_gated_before_enablement_without_sourc
     assert snapshot_preview["preview"]["coverage"]["dimensions"]["D6"] == "gated_before_enablement"
     assert snapshot_preview["preview"]["dimension_matrix"]["D6"]["source_providers"] == []
     assert persisted_snapshot["data_sources"]["dimensions"]["D6"] == []
+
+
+def test_artifact_index_surfaces_runtime_truth_for_non_executed_routes(tmp_path):
+    expectations = [
+        ("00700.HK", "D6.fund_flow", "gated_before_enablement"),
+        ("CSI300", "D4.valuation_ratios", "not_attempted_yet"),
+        ("510300", "D7.market_structure", "not_attempted_yet"),
+    ]
+
+    for target, artifact_id, expected_status in expectations:
+        result = run_collection(target, root=tmp_path)
+        artifact_index_preview = read_artifact(tmp_path, result["run_id"], "artifact_index")
+        persisted_index = json.loads((tmp_path / result["artifact_index_ref"]).read_text(encoding="utf-8"))
+
+        preview_entry = next(artifact for artifact in artifact_index_preview["preview"]["artifacts"] if artifact["artifact_id"] == artifact_id)
+        persisted_entry = next(artifact for artifact in persisted_index["artifacts"] if artifact["artifact_id"] == artifact_id)
+
+        assert preview_entry["coverage_status"] == expected_status
+        assert persisted_entry["coverage_status"] == expected_status
+
+
+@pytest.mark.parametrize(
+    ("target", "dimension_id", "expected_status", "snapshot_checks"),
+    [
+        (
+            "00700.HK",
+            "D6",
+            "gated_before_enablement",
+            [("financial_data", "fund_flow", "missing_reasons")],
+        ),
+        (
+            "CSI300",
+            "D4",
+            "not_attempted_yet",
+            [],
+        ),
+        (
+            "510300",
+            "D7",
+            "not_attempted_yet",
+            [("financial_data", "market_structure", "missing_reasons")],
+        ),
+    ],
+)
+def test_non_executed_dimension_payloads_and_previews_drop_raw_source_gap_metadata(
+    tmp_path,
+    target: str,
+    dimension_id: str,
+    expected_status: str,
+    snapshot_checks: list[tuple[str, str, str]],
+):
+    result = run_collection(target, root=tmp_path)
+
+    preview = read_artifact(tmp_path, result["run_id"], dimension_id)
+    locate_payload = locate_artifact(tmp_path, result["run_id"], dimension_id)
+    persisted_dimension = json.loads(Path(locate_payload["path"]).read_text(encoding="utf-8"))
+    persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
+
+    assert preview["preview"]["coverage_status"] == expected_status
+    assert preview["preview"]["missing_reasons"] == []
+    assert preview["preview"]["uncertainty_flags"] == []
+    assert persisted_dimension["coverage_status"] == expected_status
+    assert persisted_dimension["state"]["coverage_status"] == expected_status
+    assert persisted_dimension["state"]["missing_reasons"] == []
+    assert persisted_dimension["state"]["uncertainty_flags"] == []
+    assert persisted_dimension["sources"] == []
+
+    for section_name, entry_name, field_name in snapshot_checks:
+        assert persisted_snapshot[section_name][entry_name][field_name] == []
 
 
 @pytest.mark.parametrize(
