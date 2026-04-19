@@ -559,7 +559,7 @@ def _runtime_routes(*, dimension_id: str, target_class: str):
 def _surfaced_coverage_status(coverage_status: CoverageStatus | None, *, runtime_state: str) -> str | None:
     if coverage_status is None:
         return None
-    if coverage_status is CoverageStatus.SOURCE_GAP and runtime_state in {"not_attempted_yet", "gated_before_enablement"}:
+    if runtime_state in {"not_attempted_yet", "gated_before_enablement"}:
         return runtime_state
     return coverage_status.value
 

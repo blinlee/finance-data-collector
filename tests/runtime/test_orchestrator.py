@@ -219,15 +219,16 @@ def test_runtime_helpers_resolve_generic_rule_packet_to_latest_execution_for_tar
 
 
 def test_runtime_dimension_matrix_marks_demo_fixture_routes_as_not_attempted_yet(tmp_path):
-    result = run_collection("510300", root=tmp_path)
+    result = run_collection("600519", root=tmp_path)
 
     status = status_for_run(result["run_id"], root=tmp_path)
-    d11_status = status["dimension_matrix"]["D11"]
 
-    assert d11_status["coverage_status"] == "available"
-    assert d11_status["runtime_state"] == "not_attempted_yet"
-    assert d11_status["attempted_providers"] == []
-    assert any(attempt["outcome"] == "demo_fixture" for attempt in d11_status["provider_attempts"])
+    for dimension_id in ["D9", "D10", "D11", "D16", "D17"]:
+        dimension_status = status["dimension_matrix"][dimension_id]
+        assert dimension_status["coverage_status"] == "not_attempted_yet"
+        assert dimension_status["runtime_state"] == "not_attempted_yet"
+        assert dimension_status["attempted_providers"] == []
+        assert any(attempt["outcome"] == "demo_fixture" for attempt in dimension_status["provider_attempts"])
 
 
 def test_runtime_surfaces_not_attempted_coverage_without_source_gap_leakage(tmp_path):
@@ -245,17 +246,29 @@ def test_runtime_surfaces_not_attempted_coverage_without_source_gap_leakage(tmp_
 
 
 def test_shared_snapshot_preview_keeps_not_attempted_routes_internally_consistent(tmp_path):
-    result = run_collection("510300", root=tmp_path)
+    result = run_collection("600519", root=tmp_path)
 
     snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
     persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
-    d10_matrix_entry = snapshot_preview["preview"]["dimension_matrix"]["D10"]
 
-    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D10"] == "not_attempted_yet"
-    assert persisted_snapshot["coverage"]["dimensions"]["D10"] == "not_attempted_yet"
-    assert persisted_snapshot["news_or_sentiment"]["research_digest"]["coverage_status"] == "not_attempted_yet"
-    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D10"] == d10_matrix_entry["coverage_status"]
-    assert d10_matrix_entry["runtime_state"] == "not_attempted_yet"
+    section_paths = {
+        "D9": ("news_or_sentiment", "news_digest"),
+        "D10": ("news_or_sentiment", "research_digest"),
+        "D11": ("news_or_sentiment", "sentiment_digest"),
+        "D16": ("news_or_sentiment", "external_context"),
+        "D17": ("market_data", "global_regime"),
+    }
+
+    for dimension_id, (section_name, entry_name) in section_paths.items():
+        matrix_entry = snapshot_preview["preview"]["dimension_matrix"][dimension_id]
+        dimension_preview = read_artifact(tmp_path, result["run_id"], dimension_id)
+
+        assert dimension_preview["preview"]["coverage_status"] == "not_attempted_yet"
+        assert snapshot_preview["preview"]["coverage"]["dimensions"][dimension_id] == "not_attempted_yet"
+        assert persisted_snapshot["coverage"]["dimensions"][dimension_id] == "not_attempted_yet"
+        assert persisted_snapshot[section_name][entry_name]["coverage_status"] == "not_attempted_yet"
+        assert snapshot_preview["preview"]["coverage"]["dimensions"][dimension_id] == matrix_entry["coverage_status"]
+        assert matrix_entry["runtime_state"] == "not_attempted_yet"
 
 
 def test_shared_snapshot_preview_preserves_source_gap_for_attempted_routes(tmp_path):
