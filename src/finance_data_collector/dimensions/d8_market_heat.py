@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Mapping
+
+from finance_data_collector.dimensions.base import (
+    PublicDimensionAdapterStub,
+    StructuredDimensionArtifact,
+    build_structured_artifact,
+    mapping_or_empty,
+)
+from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.identity import TargetContext
+
+
+D8_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
+    dimension_id="D8",
+    route_name="market_heat",
+    provider_id="akshare",
+    note="Task-6 public-first adapter stub for market-heat coverage.",
+)
+
+
+def build_d8_from_public(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    heat_snapshot: Mapping[str, Any] | None = None,
+    breadth_snapshot: Mapping[str, Any] | None = None,
+    sentiment_proxies: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_d8(
+        target_context,
+        run_id=run_id,
+        as_of=as_of,
+        heat_snapshot=heat_snapshot,
+        breadth_snapshot=breadth_snapshot,
+        sentiment_proxies=sentiment_proxies,
+        derived_metrics=derived_metrics,
+    )
+
+
+def build_d8(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    heat_snapshot: Mapping[str, Any] | None = None,
+    breadth_snapshot: Mapping[str, Any] | None = None,
+    sentiment_proxies: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    projected = {
+        "heat_snapshot": mapping_or_empty(heat_snapshot),
+        "breadth_snapshot": mapping_or_empty(breadth_snapshot),
+        "sentiment_proxies": mapping_or_empty(sentiment_proxies),
+    }
+    coverage_status = CoverageStatus.AVAILABLE if any(projected.values()) else CoverageStatus.SOURCE_GAP
+    missing_reasons = []
+    if coverage_status is CoverageStatus.SOURCE_GAP:
+        missing_reasons = ["public market heat route did not return usable data"]
+
+    return build_structured_artifact(
+        dimension_id="D8",
+        slug="market_heat",
+        title="Market Heat",
+        target_context=target_context,
+        run_id=run_id,
+        as_of=as_of,
+        coverage_status=coverage_status,
+        source_providers=D8_PUBLIC_ADAPTER.source_providers,
+        data=projected,
+        derived_metrics=derived_metrics,
+        missing_reasons=missing_reasons,
+    )

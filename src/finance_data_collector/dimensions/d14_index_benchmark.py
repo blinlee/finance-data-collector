@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Mapping
+
+from finance_data_collector.dimensions.base import (
+    PublicDimensionAdapterStub,
+    StructuredDimensionArtifact,
+    build_structured_artifact,
+    mapping_or_empty,
+)
+from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.identity import TargetContext
+
+
+D14_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
+    dimension_id="D14",
+    route_name="index_benchmark",
+    provider_id="akshare",
+    note="Task-6 public-first adapter stub for internal benchmark/breadth coverage.",
+)
+
+
+def build_d14_from_public(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    benchmark_snapshot: Mapping[str, Any] | None = None,
+    breadth_snapshot: Mapping[str, Any] | None = None,
+    relative_strength: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_d14(
+        target_context,
+        run_id=run_id,
+        as_of=as_of,
+        benchmark_snapshot=benchmark_snapshot,
+        breadth_snapshot=breadth_snapshot,
+        relative_strength=relative_strength,
+        derived_metrics=derived_metrics,
+    )
+
+
+def build_d14(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    benchmark_snapshot: Mapping[str, Any] | None = None,
+    breadth_snapshot: Mapping[str, Any] | None = None,
+    relative_strength: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    projected = {
+        "target_market": target_context.market.value,
+        "benchmark_snapshot": mapping_or_empty(benchmark_snapshot),
+        "breadth_snapshot": mapping_or_empty(breadth_snapshot),
+        "relative_strength": mapping_or_empty(relative_strength),
+    }
+    has_payload = bool(
+        projected["benchmark_snapshot"] or projected["breadth_snapshot"] or projected["relative_strength"]
+    )
+    coverage_status = CoverageStatus.AVAILABLE if has_payload else CoverageStatus.SOURCE_GAP
+    missing_reasons = []
+    if coverage_status is CoverageStatus.SOURCE_GAP:
+        missing_reasons = ["public internal benchmark route did not return usable data"]
+
+    return build_structured_artifact(
+        dimension_id="D14",
+        slug="index_benchmark",
+        title="Index Benchmark",
+        target_context=target_context,
+        run_id=run_id,
+        as_of=as_of,
+        coverage_status=coverage_status,
+        source_providers=D14_PUBLIC_ADAPTER.source_providers,
+        data=projected,
+        derived_metrics=derived_metrics,
+        missing_reasons=missing_reasons,
+    )

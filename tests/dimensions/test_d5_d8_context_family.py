@@ -8,6 +8,8 @@ from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.dimensions.d5_industry_board_concept import D5_PUBLIC_ADAPTER, build_d5, build_d5_from_public
 from finance_data_collector.dimensions.d6_fund_flow import D6_PUBLIC_ADAPTER, build_d6, build_d6_from_public
+from finance_data_collector.dimensions.d7_market_structure import D7_PUBLIC_ADAPTER, build_d7, build_d7_from_public
+from finance_data_collector.dimensions.d8_market_heat import D8_PUBLIC_ADAPTER, build_d8, build_d8_from_public
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 
 
@@ -294,3 +296,113 @@ def test_d6_malformed_derived_metrics_are_normalized_without_crashing(
 
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
     assert artifact.derived_metrics == {}
+
+
+@pytest.mark.parametrize(
+    ("adapter", "builder", "target_factory", "payload"),
+    [
+        (
+            D7_PUBLIC_ADAPTER,
+            build_d7_from_public,
+            "fake_a_share_equity",
+            {"order_book": {"bid_1": 1667.9}, "auction_snapshot": {"phase": "continuous"}},
+        ),
+        (
+            D8_PUBLIC_ADAPTER,
+            build_d8_from_public,
+            "fake_index_target",
+            {"heat_snapshot": {"turnover_ratio": 0.03}, "breadth_snapshot": {"advancers": 2800}},
+        ),
+    ],
+)
+def test_d7_d8_public_adapter_stubs_are_explicit(
+    request: pytest.FixtureRequest,
+    as_of: datetime,
+    adapter,
+    builder,
+    target_factory: str,
+    payload: dict[str, object],
+):
+    target = request.getfixturevalue(target_factory)
+    artifact = builder(target, run_id="run_demo_001", as_of=as_of, **payload)
+
+    assert adapter.provider_id == "akshare"
+    assert adapter.dimension_id == artifact.metadata.dimension_id
+    assert artifact.sources[0].provider_id == adapter.provider_id
+    assert artifact.sources[0].role is ProviderRole.PRIMARY
+    assert artifact.sources[0].activation_policy is ActivationPolicy.DEFAULT_ENABLED
+    assert artifact.sources[0].provenance is ProvenanceClass.PUBLIC_API
+
+
+def test_d7_a_share_equity_preserves_market_structure_blocks(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d7(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        order_book={"bid_1": 1667.9, "ask_1": 1668.0},
+        auction_snapshot={"phase": "continuous", "matched_volume": 1200},
+        microstructure_signals={"spread_bps": 0.6},
+    )
+
+    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.data["order_book"]["bid_1"] == 1667.9
+    assert artifact.data["auction_snapshot"]["phase"] == "continuous"
+    assert artifact.data["microstructure_signals"]["spread_bps"] == 0.6
+
+
+def test_d7_hk_equity_is_not_applicable(fake_hk_equity: TargetContext, as_of: datetime):
+    artifact = build_d7(fake_hk_equity, run_id="run_demo_001", as_of=as_of)
+
+    assert artifact.coverage_status is CoverageStatus.NOT_APPLICABLE
+    assert artifact.state.missing_reasons == ["market-structure baseline is not a P1 artifact for this target class"]
+    assert artifact.data == {
+        "order_book": {},
+        "auction_snapshot": {},
+        "microstructure_signals": {},
+    }
+
+
+def test_d8_retains_heat_blocks_and_derived_metrics(
+    fake_index_target: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d8(
+        fake_index_target,
+        run_id="run_demo_001",
+        as_of=as_of,
+        heat_snapshot={"turnover_ratio": 0.03, "limit_up_count": 82},
+        breadth_snapshot={"advancers": 2800, "decliners": 1700},
+        sentiment_proxies={"margin_balance_change": 1200000000},
+        derived_metrics={"advance_decline_ratio": 1.65},
+    )
+
+    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.data["heat_snapshot"]["limit_up_count"] == 82
+    assert artifact.data["breadth_snapshot"]["decliners"] == 1700
+    assert artifact.data["sentiment_proxies"]["margin_balance_change"] == 1200000000
+    assert artifact.derived_metrics == {"advance_decline_ratio": 1.65}
+
+
+def test_d8_malformed_payload_degrades_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d8(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        heat_snapshot="bad-shape",
+        breadth_snapshot=[1, 2, 3],
+        sentiment_proxies="bad-shape",
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public market heat route did not return usable data"]
+    assert artifact.data == {
+        "heat_snapshot": {},
+        "breadth_snapshot": {},
+        "sentiment_proxies": {},
+    }
