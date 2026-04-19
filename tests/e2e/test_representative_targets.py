@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+from typer.testing import CliRunner
+
+from finance_data_collector.cli import app
+
+
+@pytest.fixture()
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+def _invoke_json(runner: CliRunner, args: list[str]) -> dict[str, object]:
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.stdout
+    return json.loads(result.stdout)
+
+
+def _assert_dimension_states(
+    dimension_matrix: dict[str, dict[str, object]],
+    *,
+    available: list[str] = (),
+    source_gap: list[str] = (),
+    not_applicable: list[str] = (),
+) -> None:
+    for dimension_id in available:
+        assert dimension_matrix[dimension_id]["runtime_state"] == "available"
+    for dimension_id in source_gap:
+        assert dimension_matrix[dimension_id]["runtime_state"] == "source_gap"
+    for dimension_id in not_applicable:
+        assert dimension_matrix[dimension_id]["runtime_state"] == "not_applicable"
+
+
+
+def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
+    resolve_payload = _invoke_json(runner, ["resolve", "600519"])
+    run_payload = _invoke_json(runner, ["run", "600519", "--out", str(tmp_path)])
+    status_payload = _invoke_json(runner, ["status", "600519", "--out", str(tmp_path)])
+    locate_payload = _invoke_json(runner, ["locate", "600519", "D1", "--out", str(tmp_path)])
+    read_payload = _invoke_json(runner, ["read", "600519", "D1", "--out", str(tmp_path)])
+    explain_payload = _invoke_json(runner, ["explain", "600519", "D13", "--out", str(tmp_path)])
+
+    assert resolve_payload["run_id"] == run_payload["run_id"]
+    assert run_payload["artifact_count"] == 16
+    assert status_payload["run_id"] == run_payload["run_id"]
+    assert locate_payload["artifact_id"] == "D1.quote_snapshot"
+    assert locate_payload["exists"] is True
+    assert read_payload["preview"]["coverage_status"] == "available"
+
+    dimension_matrix = status_payload["dimension_matrix"]
+    _assert_dimension_states(
+        dimension_matrix,
+        available=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
+        not_applicable=["D15"],
+    )
+    assert dimension_matrix["D15"]["applicability_code"] == "C"
+    assert dimension_matrix["D13"]["applicability_code"] == "D"
+    assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
+    assert explain_payload["runtime_state"] == "deferred_runtime"
+    assert "intentionally deferred" in explain_payload["message"]
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_available", "expected_source_gap", "expected_not_applicable", "explain_dimension", "expected_explain_state"),
+    [
+        (
+            "00700.HK",
+            ["D1", "D2", "D3", "D4", "D5", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
+            ["D6", "D10"],
+            ["D7", "D15"],
+            "D6",
+            "source_gap",
+        ),
+        (
+            "CSI300",
+            ["D1", "D2", "D5", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
+            ["D4"],
+            ["D3", "D6", "D7", "D10", "D15"],
+            "D3",
+            "not_applicable",
+        ),
+        (
+            "510300",
+            ["D1", "D2", "D3", "D5", "D6", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
+            ["D4", "D7", "D10"],
+            ["D15"],
+            "D7",
+            "source_gap",
+        ),
+    ],
+)
+def test_hk_equity_index_etf_acceptance_matrix(
+    tmp_path,
+    runner: CliRunner,
+    target: str,
+    expected_available: list[str],
+    expected_source_gap: list[str],
+    expected_not_applicable: list[str],
+    explain_dimension: str,
+    expected_explain_state: str,
+):
+    resolve_payload = _invoke_json(runner, ["resolve", target])
+    run_payload = _invoke_json(runner, ["run", target, "--out", str(tmp_path)])
+    status_payload = _invoke_json(runner, ["status", target, "--out", str(tmp_path)])
+    locate_payload = _invoke_json(runner, ["locate", target, "D1", "--out", str(tmp_path)])
+    read_payload = _invoke_json(runner, ["read", target, "D1", "--out", str(tmp_path)])
+    explain_payload = _invoke_json(runner, ["explain", target, explain_dimension, "--out", str(tmp_path)])
+
+    assert resolve_payload["run_id"] == run_payload["run_id"]
+    assert status_payload["run_id"] == run_payload["run_id"]
+    assert locate_payload["artifact_id"] == "D1.quote_snapshot"
+    assert locate_payload["exists"] is True
+    assert read_payload["preview"]["coverage_status"] == "available"
+
+    dimension_matrix = status_payload["dimension_matrix"]
+    _assert_dimension_states(
+        dimension_matrix,
+        available=expected_available,
+        source_gap=expected_source_gap,
+        not_applicable=expected_not_applicable,
+    )
+    assert dimension_matrix["D13"]["applicability_code"] == "D"
+    assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
+    assert explain_payload["runtime_state"] == expected_explain_state

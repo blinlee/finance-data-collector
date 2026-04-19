@@ -6,8 +6,14 @@ from typing import Any
 
 import typer
 
-from finance_data_collector.runtime.orchestrator import resolve_target_payload, run_collection
-from finance_data_collector.runtime.readers import explain_artifact, locate_artifact, read_artifact, status_for_run
+from finance_data_collector.runtime.orchestrator import (
+    explain_artifact,
+    locate_artifact,
+    read_artifact,
+    resolve_target_payload,
+    run_collection,
+    status_for_run,
+)
 
 app = typer.Typer(no_args_is_help=True, help="Finance Data Collector CLI.")
 

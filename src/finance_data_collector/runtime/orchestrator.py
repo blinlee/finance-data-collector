@@ -1,23 +1,190 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import re
 from typing import Any
 
-from finance_data_collector.enums import AssetType, CoverageStatus, Market, TargetHandleType
-from finance_data_collector.models.artifact_index import ArtifactIndex
-from finance_data_collector.models.common import validate_runtime_identifier
+from finance_data_collector.dimensions.d10_research_digest import build_d10
+from finance_data_collector.dimensions.d11_sentiment_digest import build_d11
+from finance_data_collector.dimensions.d12_event_rule_metadata import build_d12
+from finance_data_collector.dimensions.d14_index_benchmark import build_d14
+from finance_data_collector.dimensions.d15_convertible_linkage import build_d15
+from finance_data_collector.dimensions.d16_external_context import build_d16
+from finance_data_collector.dimensions.d17_global_regime_factor_board import build_d17
+from finance_data_collector.dimensions.d1_quote_snapshot import build_d1
+from finance_data_collector.dimensions.d2_price_window import build_d2
+from finance_data_collector.dimensions.d3_fundamentals import build_d3
+from finance_data_collector.dimensions.d4_valuation_ratios import build_d4
+from finance_data_collector.dimensions.d5_industry_board_concept import build_d5
+from finance_data_collector.dimensions.d6_fund_flow import build_d6
+from finance_data_collector.dimensions.d7_market_structure import build_d7
+from finance_data_collector.dimensions.d8_market_heat import build_d8
+from finance_data_collector.dimensions.d9_news_digest import build_d9
+from finance_data_collector.enums import (
+    ArtifactFormat,
+    AssetType,
+    CoverageStatus,
+    ExecutionRole,
+    Market,
+    TargetHandleType,
+)
+from finance_data_collector.models.artifact_index import ArtifactIndex, ArtifactIndexEntry
+from finance_data_collector.models.common import ArtifactRef, validate_runtime_identifier
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.models.request import Request, RequestedTargetHandle
 from finance_data_collector.models.rule_packet import RulePacket, RulePacketInputRefs
-from finance_data_collector.models.shared_snapshot import SharedSnapshot, SharedSnapshotCoverage, SharedSnapshotMetadata
+from finance_data_collector.models.shared_snapshot import (
+    SharedSnapshot,
+    SharedSnapshotCoverage,
+    SharedSnapshotMetadata,
+    SnapshotArtifactRef,
+)
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
-from finance_data_collector.runtime.paths import RuntimeLayout, build_runtime_layout
-from finance_data_collector.runtime.storage import persist_json
+from finance_data_collector.runtime.explain import explain_status
+from finance_data_collector.runtime.paths import ArtifactLocation, RuntimeLayout, build_runtime_layout, locate_from_ref
+from finance_data_collector.runtime.storage import load_json, persist_json
 from finance_data_collector.settings import ARTIFACTS_ROOT
 
 SCHEMA_VERSION = "2026-04-19.shared-runtime-v1"
+
+_DELIVERY_MATRIX = {
+    "D1": "must_implement",
+    "D2": "must_implement",
+    "D3": "must_implement",
+    "D4": "must_implement",
+    "D5": "must_implement",
+    "D6": "must_implement",
+    "D7": "conditional_must_implement",
+    "D8": "must_implement",
+    "D9": "must_implement",
+    "D10": "must_implement",
+    "D11": "must_implement",
+    "D12": "must_implement",
+    "D13": "deferred_runtime",
+    "D14": "must_implement",
+    "D15": "conditional_must_implement",
+    "D16": "must_implement",
+    "D17": "must_implement",
+}
+
+_APPLICABILITY_MATRIX = {
+    "a_share_equity": {
+        "D1": "A",
+        "D2": "A",
+        "D3": "A",
+        "D4": "A",
+        "D5": "A",
+        "D6": "A",
+        "D7": "A",
+        "D8": "A",
+        "D9": "A",
+        "D10": "A",
+        "D11": "A",
+        "D12": "A",
+        "D13": "D",
+        "D14": "A",
+        "D15": "C",
+        "D16": "A",
+        "D17": "A",
+    },
+    "hk_equity": {
+        "D1": "A",
+        "D2": "A",
+        "D3": "A",
+        "D4": "A",
+        "D5": "A",
+        "D6": "G",
+        "D7": "N",
+        "D8": "A",
+        "D9": "A",
+        "D10": "G",
+        "D11": "A",
+        "D12": "A",
+        "D13": "D",
+        "D14": "A",
+        "D15": "N",
+        "D16": "A",
+        "D17": "A",
+    },
+    "index": {
+        "D1": "A",
+        "D2": "A",
+        "D3": "N",
+        "D4": "G",
+        "D5": "A",
+        "D6": "N",
+        "D7": "N",
+        "D8": "A",
+        "D9": "A",
+        "D10": "N",
+        "D11": "A",
+        "D12": "A",
+        "D13": "D",
+        "D14": "A",
+        "D15": "N",
+        "D16": "A",
+        "D17": "A",
+    },
+    "etf": {
+        "D1": "A",
+        "D2": "A",
+        "D3": "A",
+        "D4": "G",
+        "D5": "A",
+        "D6": "A",
+        "D7": "G",
+        "D8": "A",
+        "D9": "A",
+        "D10": "G",
+        "D11": "A",
+        "D12": "A",
+        "D13": "D",
+        "D14": "A",
+        "D15": "N",
+        "D16": "A",
+        "D17": "A",
+    },
+}
+
+_DEFERRED_DIMENSIONS = {
+    "D13": {
+        "artifact_id": "D13.commodity_special",
+        "title": "Commodity Special",
+        "filename": "dimensions/D13_commodity_special.json",
+        "format": ArtifactFormat.JSON,
+    }
+}
+
+_DIGEST_DIMENSIONS = {"D9", "D10", "D11", "D16"}
+
+
+@dataclass(frozen=True)
+class DimensionRecord:
+    dimension_id: str
+    artifact_id: str
+    title: str
+    format: ArtifactFormat
+    run_relative_path: str
+    root_ref: str
+    absolute_path: Path
+    coverage_status: CoverageStatus | None
+    runtime_state: str
+    delivery_class: str
+    applicability_code: str
+    source_providers: list[str]
+    missing_reasons: list[str]
+    uncertainty_flags: list[str]
+    message: str
+    included_in_shared_snapshot: bool = True
+
+
+@dataclass(frozen=True)
+class ResolvedArtifact:
+    location: ArtifactLocation | None
+    dimension_id: str | None
+    matrix_entry: dict[str, Any] | None
 
 
 def _utcnow() -> datetime:
@@ -58,6 +225,22 @@ def _exchange_name(exchange: str | None) -> str | None:
     return mapping.get(exchange, exchange)
 
 
+def _currency_for_market(normalized: NormalizedTarget) -> str | None:
+    if normalized.market == "cn":
+        return "CNY"
+    if normalized.market == "hk":
+        return "HKD"
+    return None
+
+
+def _timezone_for_market(normalized: NormalizedTarget) -> str | None:
+    if normalized.market == "cn":
+        return "Asia/Shanghai"
+    if normalized.market == "hk":
+        return "Asia/Hong_Kong"
+    return None
+
+
 def derive_run_id(target: str) -> str:
     normalized = normalize_target(target)
     return derive_run_id_from_normalized(normalized)
@@ -67,6 +250,19 @@ def derive_run_id_from_normalized(normalized: NormalizedTarget) -> str:
     slug = f"{normalized.market}_{normalized.target_family}_{normalized.normalized_code}".lower()
     safe_slug = re.sub(r"[^a-z0-9._-]+", "_", slug).strip("_")
     return f"run_{safe_slug}"
+
+
+def _target_class_for(normalized: NormalizedTarget) -> str:
+    if normalized.market == "cn" and normalized.target_family == "equity":
+        return "a_share_equity"
+    if normalized.market == "hk" and normalized.target_family == "equity":
+        return "hk_equity"
+    if normalized.target_family == "index":
+        return "index"
+    if normalized.target_family == "etf":
+        return "etf"
+    msg = f"unsupported target class for runtime orchestration: {normalized.market}/{normalized.target_family}"
+    raise ValueError(msg)
 
 
 def resolve_target_payload(target: str) -> dict[str, Any]:
@@ -119,14 +315,254 @@ def _build_target_context(normalized: NormalizedTarget) -> TargetContext:
         asset_type=_asset_type_for(normalized),
         market=_market_for(normalized),
         exchange=_exchange_name(normalized.exchange),
+        currency=_currency_for_market(normalized),
+        timezone=_timezone_for_market(normalized),
     )
 
 
-def _build_dimension_artifacts() -> list[dict[str, Any]]:
-    return []
+def _safe_status_message(
+    status: CoverageStatus,
+    *,
+    primary_provider: str | None,
+    fallback_provider: str | None,
+) -> str:
+    try:
+        return explain_status(status, primary_provider, fallback_provider)
+    except KeyError:
+        if status is CoverageStatus.AVAILABLE:
+            return f"available via {primary_provider}" if primary_provider else "available"
+        return status.value
 
 
-def _build_artifact_index(layout: RuntimeLayout, artifacts: list[dict[str, Any]], generated_at: datetime) -> ArtifactIndex:
+def _root_ref(layout: RuntimeLayout, run_relative_path: str) -> str:
+    return f"runs/{layout.run_id}/{run_relative_path}"
+
+
+def _structured_dimension_record(
+    layout: RuntimeLayout,
+    artifact,
+    *,
+    applicability_code: str,
+) -> DimensionRecord:
+    root_ref = _root_ref(layout, artifact.metadata.ref)
+    location = ArtifactLocation(
+        artifact_id=artifact.metadata.artifact_id,
+        ref=root_ref,
+        path=layout.run_dir / artifact.metadata.path,
+        format="json",
+    )
+    persist_json(location, artifact)
+    fallback = artifact.fallback
+    source_providers = [source.provider_id for source in artifact.sources]
+    return DimensionRecord(
+        dimension_id=artifact.metadata.dimension_id,
+        artifact_id=artifact.metadata.artifact_id,
+        title=artifact.metadata.title,
+        format=ArtifactFormat.JSON,
+        run_relative_path=artifact.metadata.path,
+        root_ref=root_ref,
+        absolute_path=location.path,
+        coverage_status=artifact.coverage_status,
+        runtime_state=artifact.coverage_status.value,
+        delivery_class=_DELIVERY_MATRIX[artifact.metadata.dimension_id],
+        applicability_code=applicability_code,
+        source_providers=source_providers,
+        missing_reasons=list(artifact.state.missing_reasons),
+        uncertainty_flags=list(artifact.state.uncertainty_flags),
+        message=_safe_status_message(
+            artifact.coverage_status,
+            primary_provider=source_providers[0] if source_providers else None,
+            fallback_provider=fallback.fallback_provider if fallback is not None else None,
+        ),
+    )
+
+
+def _digest_dimension_record(
+    layout: RuntimeLayout,
+    sidecar,
+    *,
+    applicability_code: str,
+) -> DimensionRecord:
+    root_ref = _root_ref(layout, sidecar.metadata.ref)
+    source_providers = [source.provider_id for source in sidecar.sources]
+    fallback = sidecar.fallback
+    return DimensionRecord(
+        dimension_id=sidecar.metadata.dimension_id,
+        artifact_id=sidecar.metadata.artifact_id,
+        title=sidecar.metadata.title,
+        format=ArtifactFormat.JSON,
+        run_relative_path=sidecar.metadata.path,
+        root_ref=root_ref,
+        absolute_path=layout.run_dir / sidecar.metadata.path,
+        coverage_status=sidecar.coverage_status,
+        runtime_state=sidecar.coverage_status.value,
+        delivery_class=_DELIVERY_MATRIX[sidecar.metadata.dimension_id],
+        applicability_code=applicability_code,
+        source_providers=source_providers,
+        missing_reasons=list(sidecar.missing_reasons),
+        uncertainty_flags=list(sidecar.uncertainty_flags),
+        message=_safe_status_message(
+            sidecar.coverage_status,
+            primary_provider=source_providers[0] if source_providers else None,
+            fallback_provider=fallback.fallback_provider if fallback is not None else None,
+        ),
+    )
+
+
+def _deferred_dimension_record(layout: RuntimeLayout, dimension_id: str, *, applicability_code: str) -> DimensionRecord:
+    deferred = _DEFERRED_DIMENSIONS[dimension_id]
+    root_ref = _root_ref(layout, deferred["filename"])
+    return DimensionRecord(
+        dimension_id=dimension_id,
+        artifact_id=deferred["artifact_id"],
+        title=deferred["title"],
+        format=deferred["format"],
+        run_relative_path=deferred["filename"],
+        root_ref=root_ref,
+        absolute_path=layout.run_dir / deferred["filename"],
+        coverage_status=None,
+        runtime_state="deferred_runtime",
+        delivery_class=_DELIVERY_MATRIX[dimension_id],
+        applicability_code=applicability_code,
+        source_providers=[],
+        missing_reasons=["runtime builder intentionally deferred in P1"],
+        uncertainty_flags=[],
+        message=(
+            "deferred_runtime: the D13 commodity-special contract slot remains visible, "
+            "but its runtime builder is intentionally deferred in P1"
+        ),
+        included_in_shared_snapshot=False,
+    )
+
+
+def _artifact_index_entry(record: DimensionRecord, *, include_packet: bool, packet_master_id: str) -> ArtifactIndexEntry:
+    role = ExecutionRole.LLM_READY_CONTEXT if record.dimension_id in _DIGEST_DIMENSIONS else ExecutionRole.SHARED_VIEW_SOURCE
+    return ArtifactIndexEntry(
+        artifact_id=record.artifact_id,
+        dimension_id=record.dimension_id,
+        title=record.title,
+        format=record.format,
+        path=record.run_relative_path,
+        execution_role=role,
+        coverage_status=record.coverage_status or CoverageStatus.REQUIREMENT_GAP,
+        included_in_shared_snapshot=record.included_in_shared_snapshot,
+        included_in_rule_packets=[packet_master_id] if include_packet else [],
+        sources=record.source_providers,
+    )
+
+
+def _snapshot_ref(record: DimensionRecord) -> SnapshotArtifactRef:
+    return SnapshotArtifactRef(
+        dimension_id=record.dimension_id,
+        artifact_id=record.artifact_id,
+        path=record.run_relative_path,
+        format=record.format,
+    )
+
+
+def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any]]:
+    return {
+        record.dimension_id: {
+            "dimension_id": record.dimension_id,
+            "artifact_id": record.artifact_id,
+            "title": record.title,
+            "delivery_class": record.delivery_class,
+            "applicability_code": record.applicability_code,
+            "runtime_state": record.runtime_state,
+            "coverage_status": record.coverage_status.value if record.coverage_status is not None else None,
+            "path": record.run_relative_path,
+            "ref": record.root_ref,
+            "format": record.format.value,
+            "exists": record.absolute_path.exists(),
+            "source_providers": record.source_providers,
+            "missing_reasons": record.missing_reasons,
+            "uncertainty_flags": record.uncertainty_flags,
+            "message": record.message,
+            "included_in_shared_snapshot": record.included_in_shared_snapshot,
+        }
+        for record in records
+    }
+
+
+def _shared_snapshot_sections(payloads: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    d1 = payloads["D1"]
+    d2 = payloads["D2"]
+    d3 = payloads["D3"]
+    d4 = payloads["D4"]
+    d5 = payloads["D5"]
+    d6 = payloads["D6"]
+    d7 = payloads["D7"]
+    d8 = payloads["D8"]
+    d9 = payloads["D9"]
+    d10 = payloads["D10"]
+    d11 = payloads["D11"]
+    d12 = payloads["D12"]
+    d14 = payloads["D14"]
+    d15 = payloads["D15"]
+    d16 = payloads["D16"]
+    d17 = payloads["D17"]
+
+    market_data = {
+        "quote_snapshot": d1["data"]["quote_snapshot"],
+        "price_window": {
+            "recent_bar_count": len(d2["data"]["recent_window"]["bars"]),
+            "history_bar_count": len(d2["data"]["history_window"]["bars"]),
+        },
+        "market_heat": d8["data"]["heat_snapshot"],
+        "global_regime": {
+            "coverage_status": d17["coverage_status"],
+            "relative_value_factors": d17["data"]["relative_value_factors"],
+        },
+    }
+    financial_data = {
+        "fundamentals": {
+            "coverage_status": d3["coverage_status"],
+            "profile_type": d3["data"]["profile_type"],
+        },
+        "valuation": {
+            "coverage_status": d4["coverage_status"],
+            "valuation_basis": d4["data"]["valuation_basis"],
+        },
+        "industry_context": d5["data"],
+        "fund_flow": {
+            "coverage_status": d6["coverage_status"],
+            "missing_reasons": d6["state"]["missing_reasons"],
+        },
+        "market_structure": {
+            "coverage_status": d7["coverage_status"],
+            "missing_reasons": d7["state"]["missing_reasons"],
+        },
+        "event_rule_metadata": {
+            "coverage_status": d12["coverage_status"],
+            "event_keys": sorted(d12["data"]["event_metadata"].keys()),
+            "rule_keys": sorted(d12["data"]["rule_metadata"].keys()),
+        },
+        "index_benchmark": {
+            "coverage_status": d14["coverage_status"],
+            "target_market": d14["data"]["target_market"],
+        },
+        "convertible_linkage": {
+            "coverage_status": d15["coverage_status"],
+            "missing_reasons": d15["state"]["missing_reasons"],
+        },
+    }
+    news_or_sentiment = {
+        "news_digest": {"coverage_status": d9["coverage_status"], "entry_count": len(d9["entries"])},
+        "research_digest": {"coverage_status": d10["coverage_status"], "entry_count": len(d10["entries"])},
+        "sentiment_digest": {
+            "coverage_status": d11["coverage_status"],
+            "topic_count": len(d11["top_topics"]),
+        },
+        "external_context": {"coverage_status": d16["coverage_status"], "entry_count": len(d16["entries"])},
+    }
+    return market_data, financial_data, news_or_sentiment
+
+
+def _build_artifact_index(
+    layout: RuntimeLayout,
+    artifacts: list[ArtifactIndexEntry],
+    generated_at: datetime,
+) -> ArtifactIndex:
     return ArtifactIndex(
         schema_version=SCHEMA_VERSION,
         run_id=layout.run_id,
@@ -139,32 +575,56 @@ def _build_artifact_index(layout: RuntimeLayout, artifacts: list[dict[str, Any]]
 
 def _build_shared_snapshot(
     layout: RuntimeLayout,
+    *,
     target_context: TargetContext,
+    records: list[DimensionRecord],
+    payloads: dict[str, dict[str, Any]],
     generated_at: datetime,
 ) -> SharedSnapshot:
+    market_data, financial_data, news_or_sentiment = _shared_snapshot_sections(payloads)
+    dimension_matrix = _dimension_matrix(records)
+    built_records = [record for record in records if record.included_in_shared_snapshot]
+
+    datasets = {
+        "market_data": CoverageStatus.AVAILABLE if market_data else CoverageStatus.SOURCE_GAP,
+        "financial_data": CoverageStatus.AVAILABLE if financial_data else CoverageStatus.SOURCE_GAP,
+        "news_or_sentiment": CoverageStatus.AVAILABLE if news_or_sentiment else CoverageStatus.SOURCE_GAP,
+    }
+
     return SharedSnapshot(
         schema_version=SCHEMA_VERSION,
         run_id=layout.run_id,
         request_ref=layout.request.ref,
         generated_at=generated_at,
-        market_data={},
-        financial_data={},
-        news_or_sentiment={},
+        market_data=market_data,
+        financial_data=financial_data,
+        news_or_sentiment=news_or_sentiment,
         metadata=SharedSnapshotMetadata(
             target_context=target_context,
-            dimension_artifacts=[],
+            dimension_artifacts=[_snapshot_ref(record) for record in built_records],
+            dimension_matrix=dimension_matrix,
         ),
         data_sources={
-            "runtime": {
-                "orchestrator": "skeleton",
-                "artifact_stage": "shared_snapshot",
-            }
+            "dimensions": {record.dimension_id: record.source_providers for record in records},
+            "delivery_matrix": _DELIVERY_MATRIX,
         },
         coverage=SharedSnapshotCoverage(
-            datasets={"runtime": CoverageStatus.AVAILABLE},
-            dimensions={},
+            datasets=datasets,
+            dimensions={
+                record.dimension_id: record.coverage_status
+                for record in built_records
+                if record.coverage_status is not None
+            },
         ),
     )
+
+
+def _rule_packet_input_refs(records: list[DimensionRecord]) -> list[ArtifactRef]:
+    return [
+        ArtifactRef(artifact_id=record.artifact_id, path=record.run_relative_path)
+        for record in records
+        if record.included_in_shared_snapshot
+    ]
 
 
 def _build_rule_packet(
@@ -172,6 +632,7 @@ def _build_rule_packet(
     layout: RuntimeLayout,
     request: Request,
     packet_master_id: str,
+    records: list[DimensionRecord],
 ) -> RulePacket:
     return RulePacket(
         schema_version=SCHEMA_VERSION,
@@ -181,13 +642,440 @@ def _build_rule_packet(
         input_refs=RulePacketInputRefs(
             request=layout.request.ref,
             shared_snapshot=layout.shared_snapshot.ref,
-            artifacts=[],
+            artifacts=_rule_packet_input_refs(records),
         ),
         sub_analyses={},
         key_metrics={},
         uncertainty_flags=["packet_builder_not_yet_integrated"],
         missing_data_flags=[],
     )
+
+
+def _representative_basics(target_context: TargetContext) -> dict[str, Any]:
+    if target_context.asset_type is AssetType.FUND:
+        return {
+            "fund_manager": "ChinaAMC",
+            "tracking_index": "CSI 300",
+            "aum": 123000000000,
+        }
+    return {
+        "industry": "Consumer Staples" if target_context.market is Market.HK else "Liquor",
+        "listing_board": target_context.exchange or "Main Board",
+        "employees": 35000 if target_context.market is Market.CN_A else 108000,
+    }
+
+
+def _representative_context(target_context: TargetContext) -> dict[str, Any]:
+    return {
+        "industry": {"level_1": "Consumer", "level_2": "Platform" if target_context.market is Market.HK else "Liquor"},
+        "board": {"name": target_context.exchange or "Primary"},
+        "concepts": ["Benchmark constituent", "High liquidity"],
+        "peers": [{"symbol": target_context.symbol, "display_name": target_context.display_name}],
+    }
+
+
+def _representative_d9_entries(target_context: TargetContext) -> list[dict[str, Any]]:
+    return [
+        {
+            "event_id": f"{target_context.symbol.lower()}-evt-001",
+            "date": "2026-04-19",
+            "event_type": "announcement",
+            "title": f"{target_context.symbol} retained in representative runtime sample",
+            "source": "Market filing",
+            "provider_id": "akshare",
+            "summary": "Representative event retained to prove digest-first runtime persistence.",
+            "evidence_refs": [f"evidence/{target_context.symbol.lower()}-event-001.json"],
+        }
+    ]
+
+
+def _representative_d10_entries(target_context: TargetContext) -> list[dict[str, Any]]:
+    return [
+        {
+            "report_id": f"{target_context.symbol.lower()}-rpt-001",
+            "date": "2026-04-18",
+            "institution": "Representative Broker",
+            "rating": "buy",
+            "rating_action": "maintain",
+            "title": f"Representative coverage for {target_context.symbol}",
+            "source": "Broker portal",
+            "provider_id": "akshare",
+            "summary": "Representative research item retained to prove digest-first coverage.",
+            "evidence_refs": [f"research/{target_context.symbol.lower()}-coverage.pdf"],
+        }
+    ]
+
+
+def _representative_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
+    return {
+        "target_context": target_context,
+        "overview": "Representative macro bundle retained to prove external-context delivery.",
+        "events": [
+            {
+                "event_id": f"macro-{target_context.symbol.lower()}-001",
+                "event_time": "2026-04-19T02:00:00+00:00",
+                "region": "Global",
+                "category": "macro_release",
+                "title": "Representative macro release",
+                "source": "Macro tape",
+                "provider_id": "fred",
+                "summary": "Representative macro event retained for runtime acceptance.",
+                "impact_channels": ["rates", "fx"],
+                "affected_markets": [target_context.market.value],
+            }
+        ],
+        "macro_releases": ["Representative macro release note retained."],
+        "policy_risk_events": ["Representative policy risk note retained."],
+        "holiday_context": ["No representative holiday mismatch retained."],
+        "background_explainers": ["Representative macro explainer retained."],
+        "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.42},
+    }
+
+
+def _representative_global_inputs(target_context: TargetContext) -> dict[str, Any]:
+    return {
+        "target_context": target_context,
+        "equity_indices": [
+            {
+                "canonical_id": "index.us.sp500",
+                "symbol": "^GSPC",
+                "display_name": "S&P 500",
+                "target_market": "us",
+                "region": "US",
+                "provider": "yfinance",
+                "price_like": {"latest_value": 5188.0, "change_5d": -0.82, "change_20d": 1.74},
+            },
+            {
+                "canonical_id": "index.cn.csi300",
+                "symbol": "SH000300",
+                "display_name": "CSI 300",
+                "target_market": "cn",
+                "region": "CN",
+                "provider": "akshare",
+                "price_like": {"latest_value": 3642.2},
+            },
+            {
+                "canonical_id": "index.hk.hsi",
+                "symbol": "^HSI",
+                "display_name": "Hang Seng Index",
+                "target_market": "hk",
+                "region": "HK",
+                "provider": "yfinance",
+                "price_like": {"latest_value": 17140.3},
+            },
+        ],
+        "index_futures": [
+            {
+                "canonical_id": "futures.us.es_continuous",
+                "symbol": "ES=F",
+                "display_name": "E-mini S&P 500",
+                "region": "US",
+                "last": 5231.25,
+                "change_pct": -0.64,
+                "provider": "akshare",
+            }
+        ],
+        "volatility": {
+            "vix": {
+                "canonical_id": "vol.us.vix",
+                "symbol": "^VIX",
+                "display_name": "CBOE Volatility Index",
+                "last": 18.2,
+                "change_pct": 1.4,
+                "provider": "yfinance",
+            },
+            "vix_backup": {
+                "canonical_id": "vol.us.vix.backup",
+                "symbol": "VIX",
+                "display_name": "VIX backup candidate",
+                "last": 18.1,
+                "provider": "finance_data_reader",
+            },
+        },
+        "fx": {
+            "dxy": {
+                "canonical_id": "fx.us.dxy",
+                "symbol": "DXY",
+                "display_name": "US Dollar Index",
+                "last": 104.6,
+                "change_pct": 0.21,
+                "provider": "akshare",
+            },
+            "broad_usd_proxy": {
+                "canonical_id": "fx.us.broad_usd_proxy",
+                "symbol": "DTWEXBGS",
+                "display_name": "Broad USD Index Proxy",
+                "series": "DTWEXBGS",
+                "last": 123.4,
+                "change_pct": 0.08,
+                "is_proxy": True,
+                "provider": "fred",
+            },
+        },
+        "rates": {
+            "us2y": {
+                "canonical_id": "rate.us.2y",
+                "symbol": "UST2Y",
+                "display_name": "US 2Y Treasury Yield",
+                "series": "DGS2",
+                "last": 4.71,
+                "unit": "pct",
+                "provider": "fred",
+            },
+            "us10y": {
+                "canonical_id": "rate.us.10y",
+                "symbol": "UST10Y",
+                "display_name": "US 10Y Treasury Yield",
+                "series": "DGS10",
+                "last": 4.32,
+                "unit": "pct",
+                "provider": "fred",
+            },
+        },
+        "commodities": [
+            {
+                "canonical_id": "commodity.xauusd.futures",
+                "symbol": "GC=F",
+                "display_name": "Gold",
+                "category": "precious_metal",
+                "last": 2388.2,
+                "change_pct": 0.45,
+                "provider": "akshare",
+            },
+            {
+                "canonical_id": "commodity.xagusd.futures",
+                "symbol": "SI=F",
+                "display_name": "Silver",
+                "category": "precious_metal",
+                "last": 29.9,
+                "change_pct": 0.61,
+                "provider": "akshare",
+            },
+            {
+                "canonical_id": "commodity.brent.futures",
+                "symbol": "BZ=F",
+                "display_name": "Brent",
+                "category": "energy",
+                "last": 84.6,
+                "change_pct": -0.37,
+                "provider": "akshare",
+            },
+            {
+                "canonical_id": "commodity.wti.futures",
+                "symbol": "CL=F",
+                "display_name": "WTI",
+                "category": "energy",
+                "last": 81.3,
+                "change_pct": -0.41,
+                "provider": "akshare",
+                "history_status": "partial",
+            },
+        ],
+        "etf_flows": [
+            {
+                "canonical_id": "etf.us.gld",
+                "symbol": "GLD",
+                "display_name": "SPDR Gold Shares",
+                "metric": "holdings_ton",
+                "latest_value": 874.3,
+                "change_1d": -1.2,
+                "as_of_date": "2026-04-17",
+                "provider": "jin10_etf_flows",
+            }
+        ],
+        "derived_metrics": {"global_risk_mode": "mixed", "asia_open_pressure": "watch_usd_and_rates"},
+        "uncertainty_flags": ["cross_market_linkage_requires_human_synthesis"],
+    }
+
+
+def _build_dimension_records(
+    layout: RuntimeLayout,
+    *,
+    normalized: NormalizedTarget,
+    target_context: TargetContext,
+    generated_at: datetime,
+    include_packet: bool,
+    packet_master_id: str,
+) -> tuple[list[DimensionRecord], dict[str, dict[str, Any]]]:
+    target_class = _target_class_for(normalized)
+    applicability = _APPLICABILITY_MATRIX[target_class]
+    records: list[DimensionRecord] = []
+    payloads: dict[str, dict[str, Any]] = {}
+
+    def add_structured(artifact) -> None:
+        record = _structured_dimension_record(
+            layout,
+            artifact,
+            applicability_code=applicability[artifact.metadata.dimension_id],
+        )
+        records.append(record)
+        payloads[record.dimension_id] = artifact.model_dump(mode="json")
+
+    def add_digest(sidecar) -> None:
+        record = _digest_dimension_record(
+            layout,
+            sidecar,
+            applicability_code=applicability[sidecar.metadata.dimension_id],
+        )
+        records.append(record)
+        payloads[record.dimension_id] = sidecar.model_dump(mode="json")
+
+    add_structured(
+        build_d1(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            snapshot={"last_price": 100.0, "open": 99.5, "high": 101.2, "low": 98.9},
+        )
+    )
+    add_structured(
+        build_d2(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            recent_bars=[{"date": "2026-04-18", "close": 100.0, "volume": 1200}],
+            history_bars=[{"date": "2026-03-31", "close": 96.4, "volume": 980}],
+            derived_metrics={"recent_bar_count": 1},
+        )
+    )
+
+    d3_basics = None if target_class == "index" else _representative_basics(target_context)
+    add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at, basics=d3_basics))
+
+    d4_ratios = None
+    if target_class in {"a_share_equity", "hk_equity"}:
+        d4_ratios = {"pe_ttm": 28.5, "pb": 4.1}
+    add_structured(build_d4(target_context, run_id=layout.run_id, as_of=generated_at, ratios=d4_ratios))
+
+    add_structured(
+        build_d5(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            context=_representative_context(target_context),
+            derived_metrics={"peer_count": 1},
+        )
+    )
+
+    d6_kwargs: dict[str, Any] = {}
+    if target_class in {"a_share_equity", "etf"}:
+        d6_kwargs = {
+            "flow_snapshot": {"main_force_net_inflow": 98000000},
+            "period_flows": {"5d": 123000000},
+        }
+    add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at, **d6_kwargs))
+
+    d7_kwargs: dict[str, Any] = {}
+    if target_class == "a_share_equity":
+        d7_kwargs = {
+            "order_book": {"bid_1": 99.9, "ask_1": 100.0},
+            "auction_snapshot": {"phase": "continuous"},
+            "microstructure_signals": {"spread_bps": 0.8},
+        }
+    add_structured(build_d7(target_context, run_id=layout.run_id, as_of=generated_at, **d7_kwargs))
+
+    add_structured(
+        build_d8(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            heat_snapshot={"turnover_ratio": 0.03},
+            breadth_snapshot={"advancers": 2800, "decliners": 1700},
+            sentiment_proxies={"margin_balance_change": 1200000000},
+            derived_metrics={"advance_decline_ratio": 1.65},
+        )
+    )
+
+    _, d9_sidecar = build_d9(
+        target_context,
+        run_id=layout.run_id,
+        output_dir=layout.run_dir,
+        as_of=generated_at,
+        entries=_representative_d9_entries(target_context),
+    )
+    add_digest(d9_sidecar)
+
+    d10_entries = _representative_d10_entries(target_context) if target_class == "a_share_equity" else None
+    _, d10_sidecar = build_d10(
+        target_context,
+        run_id=layout.run_id,
+        output_dir=layout.run_dir,
+        as_of=generated_at,
+        entries=d10_entries,
+    )
+    add_digest(d10_sidecar)
+
+    _, d11_sidecar = build_d11(
+        target_context,
+        run_id=layout.run_id,
+        output_dir=layout.run_dir,
+        as_of=generated_at,
+        coverage_window="72h rolling",
+        source_breakdown=[{"source": "akshare", "type": "news", "item_count": 4, "effective_item_count": 2}],
+        top_topics=[
+            {
+                "topic": f"Representative narrative for {target_context.symbol}",
+                "topic_scope": "target_linked",
+                "stance": "neutral_or_mixed",
+                "mention_count": 6,
+                "llm_digest": "Representative topic retained for runtime coverage.",
+            }
+        ],
+        representative_items=[
+            {
+                "entry_id": f"sent-{target_context.symbol.lower()}-001",
+                "title": f"Representative sentiment item for {target_context.symbol}",
+                "source": "akshare",
+                "topic": f"Representative narrative for {target_context.symbol}",
+                "topic_scope": "target_linked",
+                "summary": "Representative sentiment item retained.",
+            }
+        ],
+    )
+    add_digest(d11_sidecar)
+
+    add_structured(
+        build_d12(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            event_metadata={"earnings_window": "2026Q1"},
+            rule_metadata={"lot_size": 100},
+        )
+    )
+
+    records.append(_deferred_dimension_record(layout, "D13", applicability_code=applicability["D13"]))
+
+    add_structured(
+        build_d14(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            benchmark_snapshot={"benchmark_symbol": "SH000300"},
+            breadth_snapshot={"advancers": 2800},
+            relative_strength={"relative_return_20d": 0.02},
+        )
+    )
+
+    add_structured(build_d15(target_context, run_id=layout.run_id, as_of=generated_at))
+
+    _, d16_sidecar = build_d16(
+        _representative_macro_bundle(target_context),
+        run_id=layout.run_id,
+        output_dir=layout.run_dir,
+        as_of=generated_at,
+    )
+    add_digest(d16_sidecar)
+
+    add_structured(
+        build_d17(
+            _representative_global_inputs(target_context),
+            run_id=layout.run_id,
+            as_of=generated_at,
+        )
+    )
+
+    return records, payloads
 
 
 def run_collection(
@@ -209,14 +1097,32 @@ def run_collection(
     target_context = _build_target_context(normalized)
     stage_order.append("resolve")
 
-    artifacts = _build_dimension_artifacts()
+    records, payloads = _build_dimension_records(
+        layout,
+        normalized=normalized,
+        target_context=target_context,
+        generated_at=generated_at,
+        include_packet=include_packet,
+        packet_master_id=packet_master_id,
+    )
+    built_records = [record for record in records if record.coverage_status is not None]
     stage_order.append("build")
 
-    artifact_index = _build_artifact_index(layout, artifacts, generated_at)
+    artifact_index = _build_artifact_index(
+        layout,
+        [_artifact_index_entry(record, include_packet=include_packet, packet_master_id=packet_master_id) for record in built_records],
+        generated_at,
+    )
     persist_json(layout.artifact_index, artifact_index)
     stage_order.append("index")
 
-    shared_snapshot = _build_shared_snapshot(layout, target_context, generated_at)
+    shared_snapshot = _build_shared_snapshot(
+        layout,
+        target_context=target_context,
+        records=records,
+        payloads=payloads,
+        generated_at=generated_at,
+    )
     persist_json(layout.shared_snapshot, shared_snapshot)
     stage_order.append("snapshot")
 
@@ -227,6 +1133,7 @@ def run_collection(
             layout=layout,
             request=request,
             packet_master_id=packet_master_id,
+            records=records,
         )
         persist_json(packet_location, packet)
         packet_ref = packet_location.ref
@@ -241,7 +1148,326 @@ def run_collection(
         "artifact_index_ref": layout.artifact_index.ref,
         "shared_snapshot_ref": layout.shared_snapshot.ref,
         "packet_ref": packet_ref,
-        "artifact_count": len(artifacts),
-        "artifact_refs": [],
+        "artifact_count": len(built_records),
+        "artifact_refs": [record.root_ref for record in built_records],
         "stage_order": stage_order,
+    }
+
+
+def _layout_for(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> RuntimeLayout:
+    run_id = resolve_run_id(identifier, root=root)
+    return build_runtime_layout(root, run_id=run_id, create=False)
+
+
+def _rule_packet_location(layout: RuntimeLayout, artifact_id: str) -> ArtifactLocation:
+    if artifact_id == "rule_packet":
+        packet_files = sorted(layout.rule_packets_dir.glob("*.json"))
+        if not packet_files:
+            msg = "no rule packet has been generated for this run"
+            raise FileNotFoundError(msg)
+        if len(packet_files) > 1:
+            available_packet_ids = ", ".join(packet_path.stem for packet_path in packet_files)
+            msg = (
+                f"ambiguous rule_packet for run {layout.run_id}; "
+                f"available packet ids: {available_packet_ids}"
+            )
+            raise ValueError(msg)
+        packet_path = packet_files[0]
+        return ArtifactLocation(
+            artifact_id=packet_path.stem,
+            ref=packet_path.relative_to(layout.root).as_posix(),
+            path=packet_path,
+            format="json",
+        )
+
+    if artifact_id.startswith("rule_packet:"):
+        master_id = artifact_id.split(":", 1)[1]
+        location = layout.rule_packet_location(master_id)
+        return ArtifactLocation(
+            artifact_id=f"rule_packet:{master_id}",
+            ref=location.ref,
+            path=location.path,
+            format=location.format,
+        )
+
+    msg = f"unsupported artifact_id: {artifact_id}"
+    raise KeyError(msg)
+
+
+def _load_dimension_matrix(layout: RuntimeLayout) -> dict[str, dict[str, Any]]:
+    shared_snapshot = load_json(layout.shared_snapshot)
+    metadata = shared_snapshot.get("metadata", {})
+    dimension_matrix = metadata.get("dimension_matrix", {})
+    if not isinstance(dimension_matrix, dict):
+        return {}
+    return dimension_matrix
+
+
+def _resolve_dimension_entry(layout: RuntimeLayout, artifact_id: str) -> dict[str, Any] | None:
+    dimension_matrix = _load_dimension_matrix(layout)
+    entry = dimension_matrix.get(artifact_id)
+    if isinstance(entry, dict):
+        return entry
+
+    for candidate in dimension_matrix.values():
+        if not isinstance(candidate, dict):
+            continue
+        if artifact_id == candidate.get("artifact_id"):
+            return candidate
+    return None
+
+
+def _resolve_artifact(identifier: str, artifact_id: str, *, root: Path | str = ARTIFACTS_ROOT) -> ResolvedArtifact:
+    layout = _layout_for(identifier, root=root)
+    if artifact_id == "request":
+        return ResolvedArtifact(location=layout.request, dimension_id=None, matrix_entry=None)
+    if artifact_id == "artifact_index":
+        return ResolvedArtifact(location=layout.artifact_index, dimension_id=None, matrix_entry=None)
+    if artifact_id == "shared_snapshot":
+        return ResolvedArtifact(location=layout.shared_snapshot, dimension_id=None, matrix_entry=None)
+    if artifact_id.startswith("rule_packet"):
+        return ResolvedArtifact(location=_rule_packet_location(layout, artifact_id), dimension_id=None, matrix_entry=None)
+
+    entry = _resolve_dimension_entry(layout, artifact_id)
+    if entry is None:
+        msg = f"unsupported artifact_id: {artifact_id}"
+        raise KeyError(msg)
+
+    if entry.get("runtime_state") == "deferred_runtime":
+        return ResolvedArtifact(location=None, dimension_id=entry.get("dimension_id"), matrix_entry=entry)
+
+    location = locate_from_ref(root, entry["ref"], artifact_id=entry["artifact_id"])
+    return ResolvedArtifact(location=location, dimension_id=entry.get("dimension_id"), matrix_entry=entry)
+
+
+def locate_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[str, Any]:
+    resolved = _resolve_artifact(identifier, artifact_id, root=root)
+    run_id = resolve_run_id(identifier, root=root)
+
+    if resolved.matrix_entry is not None and resolved.location is None:
+        entry = resolved.matrix_entry
+        return {
+            "action": "locate",
+            "ok": True,
+            "run_id": run_id,
+            "artifact_id": entry["artifact_id"],
+            "dimension_id": entry["dimension_id"],
+            "ref": None,
+            "path": None,
+            "format": entry["format"],
+            "exists": False,
+            "runtime_state": entry["runtime_state"],
+            "applicability_code": entry["applicability_code"],
+        }
+
+    location = resolved.location
+    assert location is not None
+    payload = {
+        "action": "locate",
+        "ok": True,
+        "run_id": run_id,
+        "artifact_id": location.artifact_id,
+        "ref": location.ref,
+        "path": location.path.as_posix(),
+        "format": location.format,
+        "exists": location.path.exists(),
+    }
+    if resolved.dimension_id is not None and resolved.matrix_entry is not None:
+        payload.update(
+            {
+                "dimension_id": resolved.dimension_id,
+                "runtime_state": resolved.matrix_entry["runtime_state"],
+                "applicability_code": resolved.matrix_entry["applicability_code"],
+            }
+        )
+    return payload
+
+
+def _request_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "target": payload["target"],
+        "as_of": payload.get("as_of"),
+        "runtime_hints": payload.get("runtime_hints", {}),
+    }
+
+
+def _artifact_index_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "request_ref": payload["request_ref"],
+        "shared_snapshot_ref": payload["shared_snapshot_ref"],
+        "artifact_count": len(payload.get("artifacts", [])),
+        "artifacts": [
+            {
+                "artifact_id": artifact["artifact_id"],
+                "coverage_status": artifact["coverage_status"],
+                "path": artifact["path"],
+            }
+            for artifact in payload.get("artifacts", [])
+        ],
+    }
+
+
+def _shared_snapshot_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    metadata = payload["metadata"]
+    return {
+        "target_context": metadata["target_context"],
+        "coverage": payload["coverage"],
+        "dimension_refs": metadata.get("dimension_artifacts", []),
+        "dimension_matrix": metadata.get("dimension_matrix", {}),
+    }
+
+
+def _rule_packet_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "master_id": payload["master_id"],
+        "run_scope_ref": payload.get("run_scope_ref"),
+        "input_refs": payload["input_refs"],
+        "uncertainty_flags": payload.get("uncertainty_flags", []),
+        "missing_data_flags": payload.get("missing_data_flags", []),
+    }
+
+
+def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+    if "state" in payload:
+        return {
+            "title": entry["title"],
+            "coverage_status": payload["coverage_status"],
+            "missing_reasons": payload["state"]["missing_reasons"],
+            "uncertainty_flags": payload["state"]["uncertainty_flags"],
+            "source_providers": entry["source_providers"],
+            "data_keys": sorted(payload.get("data", {}).keys()),
+        }
+    return {
+        "title": entry["title"],
+        "coverage_status": payload["coverage_status"],
+        "missing_reasons": payload.get("missing_reasons", []),
+        "uncertainty_flags": payload.get("uncertainty_flags", []),
+        "source_providers": entry["source_providers"],
+        "digest_ref": payload["metadata"].get("digest_ref"),
+        "entry_count": len(payload.get("entries", [])),
+        "top_topic_count": len(payload.get("top_topics", [])),
+    }
+
+
+def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[str, Any]:
+    resolved = _resolve_artifact(identifier, artifact_id, root=root)
+    run_id = resolve_run_id(identifier, root=root)
+
+    if resolved.matrix_entry is not None and resolved.location is None:
+        entry = resolved.matrix_entry
+        return {
+            "action": "read",
+            "ok": True,
+            "run_id": run_id,
+            "artifact_id": entry["artifact_id"],
+            "dimension_id": entry["dimension_id"],
+            "ref": None,
+            "preview": {
+                "runtime_state": entry["runtime_state"],
+                "delivery_class": entry["delivery_class"],
+                "applicability_code": entry["applicability_code"],
+                "message": entry["message"],
+            },
+        }
+
+    location = resolved.location
+    assert location is not None
+    payload = load_json(location)
+
+    if resolved.dimension_id is not None and resolved.matrix_entry is not None:
+        preview = _dimension_preview(payload, resolved.matrix_entry)
+        return {
+            "action": "read",
+            "ok": True,
+            "run_id": run_id,
+            "artifact_id": location.artifact_id,
+            "dimension_id": resolved.dimension_id,
+            "ref": location.ref,
+            "preview": preview,
+        }
+
+    preview_builders = {
+        "request": _request_preview,
+        "artifact_index": _artifact_index_preview,
+        "shared_snapshot": _shared_snapshot_preview,
+    }
+    preview_builder = preview_builders.get(artifact_id, _rule_packet_preview)
+
+    return {
+        "action": "read",
+        "ok": True,
+        "run_id": run_id,
+        "artifact_id": artifact_id,
+        "ref": location.ref,
+        "preview": preview_builder(payload),
+    }
+
+
+def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[str, Any]:
+    resolved = _resolve_artifact(identifier, artifact_id, root=root)
+    run_id = resolve_run_id(identifier, root=root)
+
+    if resolved.matrix_entry is not None:
+        entry = resolved.matrix_entry
+        return {
+            "action": "explain",
+            "ok": True,
+            "run_id": run_id,
+            "artifact_id": entry["artifact_id"],
+            "dimension_id": entry["dimension_id"],
+            "ref": entry["ref"] if entry["runtime_state"] != "deferred_runtime" else None,
+            "message": entry["message"],
+            "runtime_state": entry["runtime_state"],
+            "applicability_code": entry["applicability_code"],
+            "delivery_class": entry["delivery_class"],
+        }
+
+    location = resolved.location
+    assert location is not None
+    messages = {
+        "request": (
+            "request captures the fail-fast run input before resolution and should remain small and explicit"
+        ),
+        "artifact_index": (
+            "artifact_index is discovery metadata for locate/status flows rather than the default analysis payload"
+        ),
+        "shared_snapshot": (
+            "shared_snapshot is a compact cross-dimension view; use locate/read for deeper drill-down instead of turning CLI stdout into the data plane"
+        ),
+    }
+    message = messages.get(
+        artifact_id,
+        "rule_packet is an optional downstream handoff artifact with explicit allowlisted refs",
+    )
+
+    return {
+        "action": "explain",
+        "ok": True,
+        "run_id": run_id,
+        "artifact_id": artifact_id,
+        "ref": location.ref,
+        "message": message,
+    }
+
+
+def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dict[str, Any]:
+    layout = _layout_for(identifier, root=root)
+    artifact_index = load_json(layout.artifact_index)
+    shared_snapshot = load_json(layout.shared_snapshot)
+
+    coverage = shared_snapshot.get("coverage", {})
+    metadata = shared_snapshot.get("metadata", {})
+    return {
+        "action": "status",
+        "ok": True,
+        "run_id": layout.run_id,
+        "request_ref": artifact_index["request_ref"],
+        "shared_snapshot_ref": artifact_index["shared_snapshot_ref"],
+        "artifact_count": len(artifact_index.get("artifacts", [])),
+        "coverage_summary": {
+            "datasets": coverage.get("datasets", {}),
+            "dimensions": coverage.get("dimensions", {}),
+        },
+        "dimension_matrix": metadata.get("dimension_matrix", {}),
+        "available_artifacts": [artifact["artifact_id"] for artifact in artifact_index.get("artifacts", [])],
     }

@@ -2,8 +2,13 @@ import json
 
 import pytest
 
-from finance_data_collector.runtime.orchestrator import run_collection
-from finance_data_collector.runtime.readers import explain_artifact, locate_artifact, read_artifact, status_for_run
+from finance_data_collector.runtime.orchestrator import (
+    explain_artifact,
+    locate_artifact,
+    read_artifact,
+    run_collection,
+    status_for_run,
+)
 
 
 def test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload(tmp_path):
@@ -14,12 +19,17 @@ def test_run_collection_preserves_required_runtime_order_and_returns_lightweight
     assert result["request_ref"] == f"runs/{result['run_id']}/request.json"
     assert result["artifact_index_ref"] == f"runs/{result['run_id']}/artifact_index.json"
     assert result["shared_snapshot_ref"] == f"runs/{result['run_id']}/shared_snapshot.json"
-    assert result["artifact_count"] == 0
+    assert result["artifact_count"] == 16
+    assert len(result["artifact_refs"]) == result["artifact_count"]
     assert "request" not in result
     assert "shared_snapshot" not in result
     assert (tmp_path / result["request_ref"]).exists()
     assert (tmp_path / result["artifact_index_ref"]).exists()
     assert (tmp_path / result["shared_snapshot_ref"]).exists()
+
+    status = status_for_run(result["run_id"], root=tmp_path)
+    assert status["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
+    assert status["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
 
 
 def test_run_collection_can_optionally_cut_a_rule_packet(tmp_path):
@@ -31,27 +41,41 @@ def test_run_collection_can_optionally_cut_a_rule_packet(tmp_path):
     assert packet["master_id"] == "technical_analyst"
     assert packet["input_refs"]["request"] == result["request_ref"]
     assert packet["input_refs"]["shared_snapshot"] == result["shared_snapshot_ref"]
-    assert packet["input_refs"]["artifacts"] == []
+    assert len(packet["input_refs"]["artifacts"]) == result["artifact_count"]
 
 
-def test_runtime_readers_keep_locate_read_and_explain_separate_from_bulk_artifact_bodies(tmp_path):
-    result = run_collection("600519", root=tmp_path)
+def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(tmp_path):
+    result = run_collection("00700.HK", root=tmp_path)
 
-    location = locate_artifact(tmp_path, result["run_id"], "shared_snapshot")
-    assert location["artifact_id"] == "shared_snapshot"
-    assert location["ref"] == result["shared_snapshot_ref"]
-    assert location["path"].endswith("shared_snapshot.json")
+    location = locate_artifact(tmp_path, result["run_id"], "D6")
+    assert location["artifact_id"] == "D6.fund_flow"
+    assert location["dimension_id"] == "D6"
+    assert location["exists"] is True
+    assert location["path"].endswith("D6_fund_flow.json")
 
-    preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
-    assert preview["artifact_id"] == "shared_snapshot"
-    assert preview["ref"] == result["shared_snapshot_ref"]
-    assert "preview" in preview
-    assert "market_data" not in preview
-    assert set(preview["preview"]) == {"target_context", "coverage", "dimension_refs"}
+    preview = read_artifact(tmp_path, result["run_id"], "D6")
+    assert preview["artifact_id"] == "D6.fund_flow"
+    assert preview["preview"]["coverage_status"] == "source_gap"
+    assert preview["preview"]["data_keys"] == ["flow_snapshot", "participant_breakdown", "period_flows"]
+    assert "data" not in preview
 
-    explanation = explain_artifact(tmp_path, result["run_id"], "shared_snapshot")
-    assert explanation["artifact_id"] == "shared_snapshot"
-    assert "compact cross-dimension view" in explanation["message"]
+    explanation = explain_artifact(tmp_path, result["run_id"], "D6")
+    assert explanation["artifact_id"] == "D6.fund_flow"
+    assert explanation["runtime_state"] == "source_gap"
+    assert "source_gap" in explanation["message"]
+
+    deferred_location = locate_artifact(tmp_path, result["run_id"], "D13")
+    assert deferred_location["artifact_id"] == "D13.commodity_special"
+    assert deferred_location["exists"] is False
+    assert deferred_location["runtime_state"] == "deferred_runtime"
+
+    deferred_preview = read_artifact(tmp_path, result["run_id"], "D13")
+    assert deferred_preview["preview"]["runtime_state"] == "deferred_runtime"
+    assert "intentionally deferred" in deferred_preview["preview"]["message"]
+
+    deferred_explanation = explain_artifact(tmp_path, result["run_id"], "D13")
+    assert deferred_explanation["runtime_state"] == "deferred_runtime"
+    assert "intentionally deferred" in deferred_explanation["message"]
 
 
 @pytest.mark.parametrize(
@@ -63,7 +87,7 @@ def test_runtime_readers_keep_locate_read_and_explain_separate_from_bulk_artifac
         ("explain", lambda root: explain_artifact(root, "600519", "request")),
     ],
 )
-def test_runtime_readers_fail_for_missing_runs_without_creating_directories(tmp_path, name, invoke):
+def test_runtime_helpers_fail_for_missing_runs_without_creating_directories(tmp_path, name, invoke):
     with pytest.raises(FileNotFoundError, match=r"run not found: run_cn_equity_600519"):
         invoke(tmp_path)
 
@@ -71,7 +95,7 @@ def test_runtime_readers_fail_for_missing_runs_without_creating_directories(tmp_
     assert not (tmp_path / "runs").exists(), name
 
 
-def test_runtime_readers_reject_ambiguous_generic_rule_packet_lookup(tmp_path):
+def test_runtime_helpers_reject_ambiguous_generic_rule_packet_lookup(tmp_path):
     result = run_collection(
         "600519",
         root=tmp_path,
@@ -98,7 +122,7 @@ def test_runtime_readers_reject_ambiguous_generic_rule_packet_lookup(tmp_path):
         explain_artifact(tmp_path, result["run_id"], "rule_packet")
 
 
-def test_runtime_readers_support_explicit_rule_packet_selection(tmp_path):
+def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
     result = run_collection(
         "600519",
         root=tmp_path,
