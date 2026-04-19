@@ -96,6 +96,9 @@ class ArtifactDimensionEntry(ContractModel):
         if self.path is None:
             msg = "dimension entries must expose a concrete path unless runtime_state is deferred_runtime"
             raise ValueError(msg)
+        if self.planned_path is not None:
+            msg = "non-deferred dimension entries must not expose planned_path"
+            raise ValueError(msg)
         return self
 
 

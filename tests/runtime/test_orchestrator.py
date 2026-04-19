@@ -479,6 +479,39 @@ def test_runtime_dimension_matrix_keeps_scaffold_dimensions_honest_about_non_exe
     )
 
 
+def test_runtime_helpers_fall_back_to_shared_snapshot_dimension_matrix_when_artifact_index_has_no_dimensions(tmp_path):
+    result = run_collection("CSI300", root=tmp_path)
+    artifact_index_path = tmp_path / result["artifact_index_ref"]
+    persisted_index = json.loads(artifact_index_path.read_text(encoding="utf-8"))
+    persisted_index.pop("dimensions", None)
+    artifact_index_path.write_text(json.dumps(persisted_index, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    location = locate_artifact(tmp_path, result["run_id"], "D1")
+    preview = read_artifact(tmp_path, result["run_id"], "D1")
+    explanation = explain_artifact(tmp_path, result["run_id"], "D1")
+    status = status_for_run(result["run_id"], root=tmp_path)
+
+    assert location["dimension_id"] == "D1"
+    assert location["artifact_id"] == "D1.quote_snapshot"
+    assert location["ref"] == f"runs/{result['run_id']}/dimensions/D1_quote_snapshot.json"
+    assert location["exists"] is True
+
+    assert preview["dimension_id"] == "D1"
+    assert preview["ref"] == location["ref"]
+    assert preview["preview"]["coverage_status"] == "not_attempted_yet"
+
+    assert explanation["dimension_id"] == "D1"
+    assert explanation["ref"] == location["ref"]
+    assert explanation["runtime_state"] == "not_attempted_yet"
+
+    assert status["dimension_matrix"]["D1"]["artifact_id"] == "D1.quote_snapshot"
+    assert status["dimension_matrix"]["D1"]["ref"] == location["ref"]
+    assert status["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
+    assert status["dimension_matrix"]["D13"]["planned_ref"] == (
+        f"runs/{result['run_id']}/dimensions/D13_commodity_special.json"
+    )
+
+
 def test_locate_read_and_explain_dimension_use_artifact_index_without_shared_snapshot(tmp_path):
     result = run_collection("CSI300", root=tmp_path)
     (tmp_path / result["shared_snapshot_ref"]).unlink()

@@ -166,6 +166,24 @@ def test_artifact_index_resolves_dimensions_by_dimension_id_or_artifact_id():
     assert index.resolve_dimension("D13").planned_path == "dimensions/D13_commodity_special.json"
 
 
+def test_artifact_index_rejects_non_deferred_dimensions_with_planned_path():
+    ambiguous_dimension = dict(BASE_DIMENSION)
+    ambiguous_dimension["planned_path"] = "dimensions/D1_quote_snapshot.future.json"
+
+    with pytest.raises(ValidationError, match=r"planned_path"):
+        ArtifactIndex.model_validate(
+            {
+                "schema_version": "2026-04-19.shared-runtime-v1",
+                "run_id": "run_001",
+                "generated_at": "2026-04-19T09:41:00+08:00",
+                "request_ref": "request.json",
+                "shared_snapshot_ref": "shared_snapshot.json",
+                "artifacts": [BASE_ARTIFACT],
+                "dimensions": {"D1": ambiguous_dimension},
+            }
+        )
+
+
 def test_artifact_index_rejects_mismatched_dimension_keys():
     with pytest.raises(ValidationError):
         ArtifactIndex.model_validate(
