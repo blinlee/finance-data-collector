@@ -66,6 +66,29 @@ def _build_not_applicable_d15(
     )
 
 
+
+def _build_unresolved_mapping_d15(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None,
+    empty_shape: Mapping[str, Any],
+) -> StructuredDimensionArtifact:
+    return build_structured_artifact(
+        dimension_id="D15",
+        slug="convertible_bond_linkage",
+        title="Convertible Bond Linkage",
+        target_context=target_context,
+        run_id=run_id,
+        as_of=as_of,
+        coverage_status=CoverageStatus.SOURCE_GAP,
+        source_providers=D15_PUBLIC_ADAPTER.source_providers,
+        data=empty_shape,
+        missing_reasons=["convertible bond mapping could not be resolved for this CN A-share target"],
+        uncertainty_flags=["convertible_mapping_unresolved"],
+    )
+
+
 def build_d15(
     target_context: TargetContext,
     *,
@@ -91,7 +114,7 @@ def build_d15(
 
     mapping_payload = mapping_or_empty(convertible_mapping)
     if not mapping_payload:
-        return _build_not_applicable_d15(
+        return _build_unresolved_mapping_d15(
             target_context,
             run_id=run_id,
             as_of=as_of,

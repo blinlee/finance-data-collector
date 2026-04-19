@@ -102,6 +102,25 @@ def test_cli_deferred_dimension_keeps_planned_metadata_off_real_locators(runner:
     assert explain_payload["planned_path"] == "dimensions/D13_commodity_special.json"
 
 
+
+def test_cli_status_keeps_unknown_cn_a_convertible_mapping_honest(runner: CliRunner, tmp_path):
+    run_result = runner.invoke(app, ["run", "SZ000001", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+
+    result = runner.invoke(app, ["status", run_payload["run_id"], "--out", str(tmp_path)])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    d15_payload = payload["dimension_matrix"]["D15"]
+    assert d15_payload["runtime_state"] == "source_gap"
+    assert d15_payload["attempted_providers"] == ["akshare"]
+    assert d15_payload["source_providers"] == ["akshare"]
+    assert d15_payload["missing_reasons"] == [
+        "convertible bond mapping could not be resolved for this CN A-share target"
+    ]
+    assert d15_payload["uncertainty_flags"] == ["convertible_mapping_unresolved"]
+
+
 def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliRunner, tmp_path):
     run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)

@@ -182,14 +182,17 @@ def test_d15_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext,
     assert artifact.sources[0].provider_id == D15_PUBLIC_ADAPTER.provider_id
 
 
-def test_d15_without_mapping_is_not_applicable(
+def test_d15_without_mapping_for_cn_a_equity_stays_honest_as_source_gap(
     fake_a_share_equity_without_cbond: TargetContext,
     as_of: datetime,
 ):
     artifact = build_d15(fake_a_share_equity_without_cbond, run_id="run_demo_001", as_of=as_of)
 
-    assert artifact.coverage_status is CoverageStatus.NOT_APPLICABLE
-    assert artifact.state.missing_reasons == ["convertible linkage semantics are not established for this target in P1"]
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == [
+        "convertible bond mapping could not be resolved for this CN A-share target"
+    ]
+    assert artifact.state.uncertainty_flags == ["convertible_mapping_unresolved"]
     assert artifact.data == {
         "convertible_mapping": {},
         "linkage_snapshot": {},
