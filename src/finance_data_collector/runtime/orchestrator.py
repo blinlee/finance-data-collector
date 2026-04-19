@@ -33,7 +33,12 @@ from finance_data_collector.enums import (
 )
 from finance_data_collector.models.artifact_index import ArtifactIndex, ArtifactIndexEntry
 from finance_data_collector.models.common import ArtifactRef, validate_runtime_identifier
-from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.models.identity import (
+    CanonicalIdentity,
+    SharedCanonicalIdentityRegistry,
+    SharedCanonicalIdentityRegistryEntry,
+    TargetContext,
+)
 from finance_data_collector.models.request import Request, RequestedTargetHandle
 from finance_data_collector.models.rule_packet import RulePacket, RulePacketInputRefs
 from finance_data_collector.models.shared_snapshot import (
@@ -42,6 +47,7 @@ from finance_data_collector.models.shared_snapshot import (
     SharedSnapshotMetadata,
     SnapshotArtifactRef,
 )
+from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
 from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_status
 from finance_data_collector.runtime.paths import (
@@ -51,7 +57,12 @@ from finance_data_collector.runtime.paths import (
     latest_run_pointer_location,
     locate_from_ref,
 )
-from finance_data_collector.runtime.storage import load_json, load_json_if_exists, persist_json
+from finance_data_collector.runtime.storage import (
+    load_json,
+    load_json_if_exists,
+    load_model_if_exists,
+    persist_json,
+)
 from finance_data_collector.settings import ARTIFACTS_ROOT
 
 SCHEMA_VERSION = "2026-04-19.shared-runtime-v1"
@@ -424,6 +435,76 @@ def _build_target_context(normalized: NormalizedTarget) -> TargetContext:
     )
 
 
+def _build_canonical_identity(normalized: NormalizedTarget, target_context: TargetContext) -> CanonicalIdentity:
+    return CanonicalIdentity(
+        canonical_id=target_context.canonical_id,
+        normalized_code=normalized.normalized_code,
+        symbol=target_context.symbol,
+        display_name=target_context.display_name,
+        asset_type=target_context.asset_type,
+        market=target_context.market,
+        exchange=target_context.exchange,
+        currency=target_context.currency,
+        timezone=target_context.timezone,
+    )
+
+
+def _load_shared_registry_or_empty(
+    layout: RuntimeLayout,
+    *,
+    generated_at: datetime,
+) -> SharedCanonicalIdentityRegistry:
+    registry = load_model_if_exists(layout.shared_registry, SharedCanonicalIdentityRegistry)
+    if registry is not None:
+        return registry
+    return SharedCanonicalIdentityRegistry(
+        schema_version=SCHEMA_VERSION,
+        generated_at=generated_at,
+        entries=[],
+    )
+
+
+def _build_shared_registry_entry(
+    normalized: NormalizedTarget,
+    *,
+    target_context: TargetContext,
+    updated_at: datetime,
+) -> SharedCanonicalIdentityRegistryEntry:
+    hints = identity_registry_hints_for(
+        market=normalized.market,
+        target_family=normalized.target_family,
+        normalized_code=normalized.normalized_code,
+        symbol=normalized.symbol,
+    )
+    return SharedCanonicalIdentityRegistryEntry(
+        canonical_identity=_build_canonical_identity(normalized, target_context),
+        provider_symbols=hints.provider_symbols,
+        primary_source=hints.primary_source,
+        fallback_sources=hints.fallback_sources,
+        snapshot_capability=hints.snapshot_capability,
+        history_capability=hints.history_capability,
+        updated_at=updated_at,
+    )
+
+
+def persist_shared_registry(
+    layout: RuntimeLayout,
+    normalized: NormalizedTarget,
+    *,
+    target_context: TargetContext,
+    generated_at: datetime,
+) -> SharedCanonicalIdentityRegistry:
+    registry = _load_shared_registry_or_empty(layout, generated_at=generated_at)
+    entry = _build_shared_registry_entry(
+        normalized,
+        target_context=target_context,
+        updated_at=generated_at,
+    )
+    updated_registry = registry.upsert(entry, generated_at=generated_at)
+    persist_json(layout.shared_registry, updated_registry)
+    return updated_registry
+
+
 def _safe_status_message(
     status: CoverageStatus,
     *,
@@ -724,6 +805,7 @@ def _build_shared_snapshot(
             target_context=target_context,
             dimension_artifacts=[_snapshot_ref(record) for record in built_records],
             dimension_matrix=dimension_matrix,
+            identity_registry_ref=layout.shared_registry.ref,
         ),
         data_sources={
             "dimensions": {record.dimension_id: record.source_providers for record in records},
@@ -1266,6 +1348,13 @@ def run_collection(
         packet_ref = packet_location.ref
         stage_order.append("packet")
 
+    persist_shared_registry(
+        layout,
+        normalized,
+        target_context=target_context,
+        generated_at=generated_at,
+    )
+
     _persist_latest_run_id(
         root,
         target_scope_id=target_scope_id,
@@ -1281,6 +1370,7 @@ def run_collection(
         "target_context": target_context.model_dump(mode="json"),
         "request_ref": layout.request.ref,
         "artifact_index_ref": layout.artifact_index.ref,
+        "shared_registry_ref": layout.shared_registry.ref,
         "shared_snapshot_ref": layout.shared_snapshot.ref,
         "packet_ref": packet_ref,
         "artifact_count": len(built_records),
@@ -1613,6 +1703,7 @@ def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dic
         "ok": True,
         "run_id": layout.run_id,
         "request_ref": artifact_index["request_ref"],
+        "shared_registry_ref": layout.shared_registry.ref,
         "shared_snapshot_ref": artifact_index["shared_snapshot_ref"],
         "artifact_count": len(artifact_index.get("artifacts", [])),
         "coverage_summary": {

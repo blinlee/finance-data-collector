@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.common import ContractModel
@@ -21,6 +22,14 @@ class IdentitySlice(ContractModel):
             raise ValueError(msg)
         return value
 
+    @property
+    def identity_slice(self) -> "IdentitySlice":
+        return IdentitySlice(
+            canonical_id=self.canonical_id,
+            symbol=self.symbol,
+            display_name=self.display_name,
+        )
+
 
 class TargetContext(IdentitySlice):
     asset_type: AssetType
@@ -30,7 +39,20 @@ class TargetContext(IdentitySlice):
     timezone: str | None = None
 
 
-class IdentityRegistryRecord(TargetContext):
+class CanonicalIdentity(TargetContext):
+    normalized_code: str
+
+    @field_validator("normalized_code")
+    @classmethod
+    def validate_normalized_code(cls, value: str) -> str:
+        if not value:
+            msg = "normalized_code must not be blank"
+            raise ValueError(msg)
+        return value
+
+
+class SharedCanonicalIdentityRegistryEntry(ContractModel):
+    canonical_identity: CanonicalIdentity
     provider_symbols: dict[str, str]
     primary_source: str
     updated_at: datetime
@@ -59,18 +81,80 @@ class IdentityRegistryRecord(TargetContext):
         return value
 
     @property
+    def canonical_id(self) -> str:
+        return self.canonical_identity.canonical_id
+
+    @property
+    def normalized_code(self) -> str:
+        return self.canonical_identity.normalized_code
+
+    @property
+    def symbol(self) -> str:
+        return self.canonical_identity.symbol
+
+    @property
+    def display_name(self) -> str:
+        return self.canonical_identity.display_name
+
+    @property
+    def asset_type(self) -> AssetType:
+        return self.canonical_identity.asset_type
+
+    @property
+    def market(self) -> Market:
+        return self.canonical_identity.market
+
+    @property
+    def exchange(self) -> str | None:
+        return self.canonical_identity.exchange
+
+    @property
+    def currency(self) -> str | None:
+        return self.canonical_identity.currency
+
+    @property
+    def timezone(self) -> str | None:
+        return self.canonical_identity.timezone
+
+    @property
     def identity_slice(self) -> IdentitySlice:
-        return IdentitySlice(
-            canonical_id=self.canonical_id,
-            symbol=self.symbol,
-            display_name=self.display_name,
+        return self.canonical_identity.identity_slice
+
+    def merged_with(self, incoming: "SharedCanonicalIdentityRegistryEntry") -> "SharedCanonicalIdentityRegistryEntry":
+        merged_provider_symbols = dict(self.provider_symbols)
+        merged_provider_symbols.update(incoming.provider_symbols)
+
+        merged_fallback_sources: list[str] = []
+        for provider in [*self.fallback_sources, *incoming.fallback_sources]:
+            if provider and provider != incoming.primary_source and provider not in merged_fallback_sources:
+                merged_fallback_sources.append(provider)
+
+        return SharedCanonicalIdentityRegistryEntry(
+            canonical_identity=incoming.canonical_identity,
+            provider_symbols=merged_provider_symbols,
+            primary_source=incoming.primary_source,
+            updated_at=max(self.updated_at, incoming.updated_at),
+            fallback_sources=merged_fallback_sources,
+            snapshot_capability=(
+                incoming.snapshot_capability
+                if incoming.snapshot_capability is not None
+                else self.snapshot_capability
+            ),
+            history_capability=(
+                incoming.history_capability
+                if incoming.history_capability is not None
+                else self.history_capability
+            ),
         )
+
+
+IdentityRegistryRecord = SharedCanonicalIdentityRegistryEntry
 
 
 class SharedCanonicalIdentityRegistry(ContractModel):
     schema_version: str
     generated_at: datetime
-    records: list[IdentityRegistryRecord]
+    entries: list[SharedCanonicalIdentityRegistryEntry]
 
     @field_validator("schema_version")
     @classmethod
@@ -79,3 +163,39 @@ class SharedCanonicalIdentityRegistry(ContractModel):
             msg = "schema_version must not be blank"
             raise ValueError(msg)
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_records_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "entries" not in data and "records" in data:
+            payload = dict(data)
+            payload["entries"] = payload.pop("records")
+            return payload
+        return data
+
+    @property
+    def records(self) -> list[SharedCanonicalIdentityRegistryEntry]:
+        return self.entries
+
+    def upsert(
+        self,
+        entry: SharedCanonicalIdentityRegistryEntry,
+        *,
+        generated_at: datetime,
+    ) -> "SharedCanonicalIdentityRegistry":
+        by_canonical_id = {
+            existing.canonical_identity.canonical_id: existing for existing in self.entries
+        }
+        current = by_canonical_id.get(entry.canonical_identity.canonical_id)
+        by_canonical_id[entry.canonical_identity.canonical_id] = (
+            current.merged_with(entry) if current is not None else entry
+        )
+        ordered_entries = sorted(
+            by_canonical_id.values(),
+            key=lambda candidate: candidate.canonical_identity.canonical_id,
+        )
+        return SharedCanonicalIdentityRegistry(
+            schema_version=self.schema_version,
+            generated_at=generated_at,
+            entries=ordered_entries,
+        )

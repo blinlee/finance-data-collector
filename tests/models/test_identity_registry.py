@@ -1,42 +1,52 @@
 import pytest
 from pydantic import ValidationError
 
+from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.identity import (
-    IdentityRegistryRecord,
     SharedCanonicalIdentityRegistry,
+    SharedCanonicalIdentityRegistryEntry,
 )
 
 
-BASE_RECORD = {
-    "canonical_id": "equity.cn.600519",
-    "symbol": "SH600519",
-    "display_name": "贵州茅台",
-    "asset_type": "equity",
-    "market": "cn_a",
+BASE_ENTRY = {
+    "canonical_identity": {
+        "canonical_id": "equity.cn.600519",
+        "normalized_code": "600519",
+        "symbol": "SH600519",
+        "display_name": "贵州茅台",
+        "asset_type": "equity",
+        "market": "cn_a",
+        "exchange": "SSE",
+        "currency": "CNY",
+        "timezone": "Asia/Shanghai",
+    },
     "provider_symbols": {"akshare": "600519"},
     "primary_source": "akshare",
     "updated_at": "2026-04-19T09:30:00+08:00",
+    "fallback_sources": ["efinance"],
+    "snapshot_capability": True,
+    "history_capability": True,
 }
 
 
 @pytest.mark.parametrize(
     "missing_field",
-    ["canonical_id", "symbol", "display_name", "provider_symbols"],
+    ["canonical_identity", "provider_symbols", "primary_source", "updated_at"],
 )
-def test_identity_registry_record_requires_contract_fields(missing_field: str):
-    payload = dict(BASE_RECORD)
+def test_identity_registry_entry_requires_contract_fields(missing_field: str):
+    payload = dict(BASE_ENTRY)
     payload.pop(missing_field)
 
     with pytest.raises(ValidationError):
-        IdentityRegistryRecord.model_validate(payload)
+        SharedCanonicalIdentityRegistryEntry.model_validate(payload)
 
 
-def test_identity_registry_record_rejects_empty_provider_symbols():
-    payload = dict(BASE_RECORD)
+def test_identity_registry_entry_rejects_empty_provider_symbols():
+    payload = dict(BASE_ENTRY)
     payload["provider_symbols"] = {}
 
     with pytest.raises(ValidationError):
-        IdentityRegistryRecord.model_validate(payload)
+        SharedCanonicalIdentityRegistryEntry.model_validate(payload)
 
 
 def test_shared_canonical_identity_registry_accepts_minimum_contract_shape():
@@ -44,12 +54,17 @@ def test_shared_canonical_identity_registry_accepts_minimum_contract_shape():
         {
             "schema_version": "2026-04-19.shared-runtime-v1",
             "generated_at": "2026-04-19T09:31:00+08:00",
-            "records": [BASE_RECORD],
+            "entries": [BASE_ENTRY],
         }
     )
 
-    record = registry.records[0]
-    assert record.canonical_id == "equity.cn.600519"
-    assert record.symbol == "SH600519"
-    assert record.display_name == "贵州茅台"
-    assert record.provider_symbols == {"akshare": "600519"}
+    entry = registry.entries[0]
+    assert entry.canonical_identity.canonical_id == "equity.cn.600519"
+    assert entry.canonical_identity.normalized_code == "600519"
+    assert entry.canonical_identity.symbol == "SH600519"
+    assert entry.canonical_identity.display_name == "贵州茅台"
+    assert entry.canonical_identity.asset_type is AssetType.EQUITY
+    assert entry.canonical_identity.market is Market.CN_A
+    assert entry.provider_symbols == {"akshare": "600519"}
+    assert entry.snapshot_capability is True
+    assert entry.history_capability is True

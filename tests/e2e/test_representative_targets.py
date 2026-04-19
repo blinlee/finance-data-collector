@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from finance_data_collector.cli import app
+from finance_data_collector.models.identity import SharedCanonicalIdentityRegistry
 
 
 @pytest.fixture()
@@ -49,6 +51,7 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert resolve_payload["target_scope_id"].startswith("scope_")
     assert resolve_payload["target_scope_id"] != run_payload["run_id"]
     assert run_payload["artifact_count"] == 16
+    assert run_payload["shared_registry_ref"] == "shared/shared_canonical_identity_registry.json"
     assert status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True
@@ -79,6 +82,11 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert explain_payload["ref"] is None
     assert explain_payload["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
     assert "intentionally deferred" in explain_payload["message"]
+
+    registry = SharedCanonicalIdentityRegistry.model_validate_json(
+        Path(tmp_path, run_payload["shared_registry_ref"]).read_text(encoding="utf-8")
+    )
+    assert {entry.canonical_identity.normalized_code for entry in registry.entries} >= {"600519"}
 
 
 @pytest.mark.parametrize(
@@ -130,6 +138,7 @@ def test_hk_equity_index_etf_acceptance_matrix(
     assert resolve_payload["target_scope_id"] == run_payload["target_scope_id"]
     assert resolve_payload["target_scope_id"].startswith("scope_")
     assert resolve_payload["target_scope_id"] != run_payload["run_id"]
+    assert run_payload["shared_registry_ref"] == "shared/shared_canonical_identity_registry.json"
     assert status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True

@@ -27,10 +27,14 @@ class RuntimeLayout:
     run_dir: Path
     dimensions_dir: Path
     rule_packets_dir: Path
-    registry: ArtifactLocation
+    shared_registry: ArtifactLocation
     request: ArtifactLocation
     artifact_index: ArtifactLocation
     shared_snapshot: ArtifactLocation
+
+    @property
+    def registry(self) -> ArtifactLocation:
+        return self.shared_registry
 
     def dimension_location(self, artifact_id: str, format: str) -> ArtifactLocation:
         safe_artifact_id = validate_runtime_identifier(artifact_id, field_name="artifact_id")
@@ -119,7 +123,7 @@ def build_runtime_layout(
         run_dir=run_dir,
         dimensions_dir=dimensions_dir,
         rule_packets_dir=rule_packets_dir,
-        registry=ArtifactLocation(
+        shared_registry=ArtifactLocation(
             artifact_id="shared_canonical_identity_registry",
             ref=_ref(root_path, registry_path),
             path=registry_path,

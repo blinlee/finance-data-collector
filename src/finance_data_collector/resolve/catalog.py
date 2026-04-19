@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Iterable
 
+from pydantic import Field
+
 from finance_data_collector.models.common import ContractModel
 
 
@@ -14,6 +16,14 @@ class CatalogCandidate(ContractModel):
     canonical_id: str
     exchange: str | None = None
     input_style: str | None = None
+
+
+class CatalogIdentityHints(ContractModel):
+    provider_symbols: dict[str, str]
+    primary_source: str
+    fallback_sources: list[str] = Field(default_factory=list)
+    snapshot_capability: bool | None = None
+    history_capability: bool | None = None
 
 
 CN_INDEXES: dict[str, tuple[str, str]] = {
@@ -62,6 +72,50 @@ def _dedupe(candidates: Iterable[CatalogCandidate]) -> list[CatalogCandidate]:
         key = (candidate.market, candidate.target_family, candidate.symbol)
         seen[key] = candidate
     return list(seen.values())
+
+
+def _hk_yfinance_symbol(normalized_code: str) -> str:
+    return f"{int(normalized_code):04d}.HK"
+
+
+def identity_registry_hints_for(
+    *,
+    market: str,
+    target_family: str,
+    normalized_code: str,
+    symbol: str,
+) -> CatalogIdentityHints:
+    if market == "hk" and target_family == "equity":
+        return CatalogIdentityHints(
+            provider_symbols={
+                "akshare": normalized_code,
+                "yfinance": _hk_yfinance_symbol(normalized_code),
+            },
+            primary_source="akshare",
+            fallback_sources=["yfinance"],
+            snapshot_capability=True,
+            history_capability=True,
+        )
+
+    if market == "cn" and target_family in {"equity", "index", "etf"}:
+        return CatalogIdentityHints(
+            provider_symbols={
+                "akshare": normalized_code,
+                "efinance": normalized_code,
+            },
+            primary_source="akshare",
+            fallback_sources=["efinance"],
+            snapshot_capability=True,
+            history_capability=True,
+        )
+
+    return CatalogIdentityHints(
+        provider_symbols={"canonical_symbol": symbol},
+        primary_source="canonical_symbol",
+        fallback_sources=[],
+        snapshot_capability=None,
+        history_capability=None,
+    )
 
 
 def catalog_candidates(raw_target: str) -> list[CatalogCandidate]:

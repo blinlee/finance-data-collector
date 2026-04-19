@@ -4,9 +4,11 @@ import json
 from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
 from finance_data_collector.runtime.paths import ArtifactLocation
 
@@ -49,6 +51,13 @@ def load_json_if_exists(location: ArtifactLocation) -> Any | None:
     if not location.path.is_file():
         return None
     return load_json(location)
+
+
+def load_model_if_exists(location: ArtifactLocation, model_type: type[ModelT]) -> ModelT | None:
+    payload = load_json_if_exists(location)
+    if payload is None:
+        return None
+    return model_type.model_validate(payload)
 
 
 def load_text(location: ArtifactLocation) -> str:
