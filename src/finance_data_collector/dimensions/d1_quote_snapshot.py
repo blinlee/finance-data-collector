@@ -3,9 +3,31 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Mapping
 
-from finance_data_collector.dimensions.base import StructuredDimensionArtifact, build_structured_artifact
+from finance_data_collector.dimensions.base import (
+    PublicDimensionAdapterStub,
+    StructuredDimensionArtifact,
+    build_structured_artifact,
+)
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+
+
+D1_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
+    dimension_id="D1",
+    route_name="quote_snapshot",
+    provider_id="akshare",
+    note="Task-5 public-first adapter stub for quote snapshot coverage.",
+)
+
+
+def build_d1_from_public(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    snapshot: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_d1(target_context, run_id=run_id, as_of=as_of, snapshot=snapshot)
 
 
 def build_d1(
@@ -29,6 +51,7 @@ def build_d1(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
+        source_providers=D1_PUBLIC_ADAPTER.source_providers,
         data={
             "quote_snapshot": quote_snapshot,
             "trading_session": {},

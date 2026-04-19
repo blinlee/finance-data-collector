@@ -3,9 +3,40 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
-from finance_data_collector.dimensions.base import StructuredDimensionArtifact, build_structured_artifact
+from finance_data_collector.dimensions.base import (
+    PublicDimensionAdapterStub,
+    StructuredDimensionArtifact,
+    build_structured_artifact,
+)
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+
+
+D2_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
+    dimension_id="D2",
+    route_name="price_window",
+    provider_id="akshare",
+    note="Task-5 public-first adapter stub for recent/history window coverage.",
+)
+
+
+def build_d2_from_public(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    recent_bars: Sequence[Mapping[str, Any]] | None = None,
+    history_bars: Sequence[Mapping[str, Any]] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_d2(
+        target_context,
+        run_id=run_id,
+        as_of=as_of,
+        recent_bars=recent_bars,
+        history_bars=history_bars,
+        derived_metrics=derived_metrics,
+    )
 
 
 def build_d2(
@@ -34,6 +65,7 @@ def build_d2(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
+        source_providers=D2_PUBLIC_ADAPTER.source_providers,
         data={
             "recent_window": {"bars": recent_window_bars},
             "history_window": {"bars": history_window_bars},

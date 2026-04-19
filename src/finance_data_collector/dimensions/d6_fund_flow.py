@@ -3,10 +3,43 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Mapping
 
-from finance_data_collector.dimensions.base import StructuredDimensionArtifact, build_structured_artifact
+from finance_data_collector.dimensions.base import (
+    PublicDimensionAdapterStub,
+    StructuredDimensionArtifact,
+    build_structured_artifact,
+)
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.governance import build_fallback_context
+
+
+D6_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
+    dimension_id="D6",
+    route_name="fund_flow",
+    provider_id="akshare",
+    note="Task-5 public-first adapter stub for fund-flow coverage.",
+)
+
+
+def build_d6_from_public(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    flow_snapshot: Mapping[str, Any] | None = None,
+    period_flows: Mapping[str, Any] | None = None,
+    participant_breakdown: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_d6(
+        target_context,
+        run_id=run_id,
+        as_of=as_of,
+        flow_snapshot=flow_snapshot,
+        period_flows=period_flows,
+        participant_breakdown=participant_breakdown,
+        derived_metrics=derived_metrics,
+    )
 
 
 def build_d6(
@@ -52,7 +85,7 @@ def build_d6(
             uncertainty_flags.append("weaker_public_route")
         if target_context.asset_type is AssetType.FUND:
             fallback = build_fallback_context(
-                primary_provider="akshare",
+                primary_provider=D6_PUBLIC_ADAPTER.provider_id,
                 fallback_provider="jin10_etf_flows",
                 reason="ETF flow fallback is governance-gated and therefore withheld from the default P1 path",
             )
@@ -66,6 +99,7 @@ def build_d6(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
+        source_providers=D6_PUBLIC_ADAPTER.source_providers,
         data={
             "flow_snapshot": flow_payload,
             "period_flows": period_payload,

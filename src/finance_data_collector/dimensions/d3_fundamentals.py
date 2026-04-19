@@ -3,9 +3,31 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Mapping
 
-from finance_data_collector.dimensions.base import StructuredDimensionArtifact, build_structured_artifact
+from finance_data_collector.dimensions.base import (
+    PublicDimensionAdapterStub,
+    StructuredDimensionArtifact,
+    build_structured_artifact,
+)
 from finance_data_collector.enums import AssetType, CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+
+
+D3_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
+    dimension_id="D3",
+    route_name="fundamentals",
+    provider_id="akshare",
+    note="Task-5 public-first adapter stub for issuer/product basics coverage.",
+)
+
+
+def build_d3_from_public(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    basics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_d3(target_context, run_id=run_id, as_of=as_of, basics=basics)
 
 
 def build_d3(
@@ -62,6 +84,7 @@ def build_d3(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
+        source_providers=D3_PUBLIC_ADAPTER.source_providers,
         data=data,
         missing_reasons=missing_reasons,
     )

@@ -3,7 +3,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Mapping
 
-from finance_data_collector.dimensions.base import StructuredDimensionArtifact, build_structured_artifact
+from finance_data_collector.dimensions.base import (
+    PublicDimensionAdapterStub,
+    StructuredDimensionArtifact,
+    build_structured_artifact,
+)
 from finance_data_collector.enums import AssetType, CoverageStatus
 from finance_data_collector.models.identity import TargetContext
 
@@ -13,6 +17,30 @@ _VALUATION_BASIS = {
     AssetType.FUND: "fund_proxy_or_product_level",
     AssetType.INDEX: "index_aggregate_or_proxy",
 }
+
+D4_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
+    dimension_id="D4",
+    route_name="valuation_ratios",
+    provider_id="akshare",
+    note="Task-5 public-first adapter stub for valuation ratio coverage.",
+)
+
+
+def build_d4_from_public(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None = None,
+    ratios: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_d4(
+        target_context,
+        run_id=run_id,
+        as_of=as_of,
+        ratios=ratios,
+        derived_metrics=derived_metrics,
+    )
 
 
 def build_d4(
@@ -51,6 +79,7 @@ def build_d4(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
+        source_providers=D4_PUBLIC_ADAPTER.source_providers,
         data={
             "valuation_basis": valuation_basis,
             "ratios": ratio_payload,

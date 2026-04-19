@@ -6,8 +6,8 @@ import pytest
 
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.dimensions.d5_industry_board_concept import build_d5
-from finance_data_collector.dimensions.d6_fund_flow import build_d6
+from finance_data_collector.dimensions.d5_industry_board_concept import D5_PUBLIC_ADAPTER, build_d5, build_d5_from_public
+from finance_data_collector.dimensions.d6_fund_flow import D6_PUBLIC_ADAPTER, build_d6, build_d6_from_public
 
 
 @pytest.fixture
@@ -98,6 +98,39 @@ def test_d5_builder_retains_context_blocks_and_peer_metrics(
     assert artifact.derived_metrics["peer_count"] == 2
 
 
+@pytest.mark.parametrize(
+    ("adapter", "builder", "target_factory", "payload"),
+    [
+        (
+            D5_PUBLIC_ADAPTER,
+            build_d5_from_public,
+            "fake_a_share_equity",
+            {"context": {"industry": {"level_2": "Liquor"}}},
+        ),
+        (
+            D6_PUBLIC_ADAPTER,
+            build_d6_from_public,
+            "fake_a_share_equity",
+            {"flow_snapshot": {"main_force_net_inflow": 98000000}},
+        ),
+    ],
+)
+def test_d5_d6_public_adapter_stubs_are_explicit(
+    request: pytest.FixtureRequest,
+    as_of: datetime,
+    adapter,
+    builder,
+    target_factory: str,
+    payload: dict[str, object],
+):
+    target = request.getfixturevalue(target_factory)
+    artifact = builder(target, run_id="run_demo_001", as_of=as_of, **payload)
+
+    assert adapter.provider_id == "akshare"
+    assert adapter.dimension_id == artifact.metadata.dimension_id
+    assert artifact.sources[0].provider_id == adapter.provider_id
+
+
 def test_d6_index_target_is_not_applicable(fake_index_target: TargetContext, as_of: datetime):
     artifact = build_d6(fake_index_target, run_id="run_demo_001", as_of=as_of)
 
@@ -105,7 +138,7 @@ def test_d6_index_target_is_not_applicable(fake_index_target: TargetContext, as_
     assert artifact.coverage_status is CoverageStatus.NOT_APPLICABLE
     assert artifact.state.missing_reasons == ["fund flow semantics do not apply to index targets in P1"]
     assert artifact.data["flow_snapshot"] == {}
-    assert artifact.sources[0].provider_id == "akshare"
+    assert artifact.sources == []
 
 
 def test_d6_hk_equity_without_strong_public_route_returns_source_gap(

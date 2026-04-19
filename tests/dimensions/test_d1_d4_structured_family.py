@@ -6,10 +6,10 @@ import pytest
 
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.dimensions.d1_quote_snapshot import build_d1
-from finance_data_collector.dimensions.d2_price_window import build_d2
-from finance_data_collector.dimensions.d3_fundamentals import build_d3
-from finance_data_collector.dimensions.d4_valuation_ratios import build_d4
+from finance_data_collector.dimensions.d1_quote_snapshot import D1_PUBLIC_ADAPTER, build_d1, build_d1_from_public
+from finance_data_collector.dimensions.d2_price_window import D2_PUBLIC_ADAPTER, build_d2, build_d2_from_public
+from finance_data_collector.dimensions.d3_fundamentals import D3_PUBLIC_ADAPTER, build_d3, build_d3_from_public
+from finance_data_collector.dimensions.d4_valuation_ratios import D4_PUBLIC_ADAPTER, build_d4, build_d4_from_public
 
 
 @pytest.fixture
@@ -85,6 +85,50 @@ def test_d1_builder_returns_traceable_artifact(fake_a_share_equity: TargetContex
     assert artifact.data["quote_snapshot"]["last_price"] == 1668.0
 
 
+@pytest.mark.parametrize(
+    ("adapter", "builder", "payload"),
+    [
+        (
+            D1_PUBLIC_ADAPTER,
+            build_d1_from_public,
+            {"snapshot": {"last_price": 1668.0}},
+        ),
+        (
+            D2_PUBLIC_ADAPTER,
+            build_d2_from_public,
+            {"recent_bars": [{"date": "2026-04-18", "close": 1668.0}]},
+        ),
+        (
+            D3_PUBLIC_ADAPTER,
+            build_d3_from_public,
+            {"basics": {"industry": "Liquor"}},
+        ),
+        (
+            D4_PUBLIC_ADAPTER,
+            build_d4_from_public,
+            {"ratios": {"pe_ttm": 28.5}},
+        ),
+    ],
+)
+def test_d1_d4_public_adapter_stubs_are_explicit(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    adapter,
+    builder,
+    payload: dict[str, object],
+):
+    artifact = builder(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        **payload,
+    )
+
+    assert adapter.provider_id == "akshare"
+    assert adapter.dimension_id == artifact.metadata.dimension_id
+    assert artifact.sources[0].provider_id == adapter.provider_id
+
+
 def test_d2_builder_keeps_window_shape_and_derived_metrics_reserve(
     fake_a_share_equity: TargetContext,
     as_of: datetime,
@@ -151,6 +195,7 @@ def test_d3_index_target_is_not_applicable(fake_index_target: TargetContext, as_
     assert artifact.coverage_status is CoverageStatus.NOT_APPLICABLE
     assert artifact.state.missing_reasons == ["fundamentals semantics do not apply to index targets in P1"]
     assert artifact.data["profile_type"] == "unsupported"
+    assert artifact.sources == []
 
 
 def test_d4_builder_keeps_ratio_payload_for_equity(fake_a_share_equity: TargetContext, as_of: datetime):

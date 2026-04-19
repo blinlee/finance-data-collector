@@ -48,6 +48,25 @@ class ArtifactSource(ContractModel):
         return value
 
 
+class PublicDimensionAdapterStub(ContractModel):
+    dimension_id: str
+    route_name: str
+    provider_id: str
+    note: str | None = None
+
+    @field_validator("dimension_id", "route_name", "provider_id")
+    @classmethod
+    def validate_non_blank(cls, value: str) -> str:
+        if not value:
+            msg = "public adapter stub fields must not be blank"
+            raise ValueError(msg)
+        return value
+
+    @property
+    def source_providers(self) -> tuple[str, ...]:
+        return (self.provider_id,)
+
+
 class StructuredArtifactMetadata(ContractModel):
     artifact_id: str
     dimension_id: str
@@ -167,7 +186,7 @@ def build_structured_artifact(
     derived_metrics: Mapping[str, Any] | None = None,
     as_of: datetime | None = None,
     generated_at: datetime | None = None,
-    source_providers: Sequence[str] = ("akshare",),
+    source_providers: Sequence[str] | None = None,
     source_notes: Mapping[str, str] | None = None,
     missing_reasons: Sequence[str] | None = None,
     uncertainty_flags: Sequence[str] | None = None,
@@ -195,7 +214,7 @@ def build_structured_artifact(
         ),
         coverage_status=coverage_status,
         state=state,
-        sources=retain_sources(source_providers, notes=source_notes),
+        sources=retain_sources(source_providers or (), notes=source_notes),
         data=dict(data or {}),
         derived_metrics=dict(derived_metrics or {}),
     )
