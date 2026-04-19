@@ -230,6 +230,20 @@ def test_runtime_dimension_matrix_marks_demo_fixture_routes_as_not_attempted_yet
     assert any(attempt["outcome"] == "demo_fixture" for attempt in d11_status["provider_attempts"])
 
 
+def test_runtime_surfaces_not_attempted_coverage_without_source_gap_leakage(tmp_path):
+    result = run_collection("510300", root=tmp_path)
+
+    status = status_for_run(result["run_id"], root=tmp_path)
+    d10_status = status["dimension_matrix"]["D10"]
+    preview = read_artifact(tmp_path, result["run_id"], "D10")
+
+    assert d10_status["runtime_state"] == "not_attempted_yet"
+    assert d10_status["coverage_status"] == "not_attempted_yet"
+    assert status["coverage_summary"]["dimensions"]["D10"] == "not_attempted_yet"
+    assert preview["preview"]["coverage_status"] == "not_attempted_yet"
+    assert d10_status["attempted_providers"] == []
+
+
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
     first = run_collection(
         "600519",

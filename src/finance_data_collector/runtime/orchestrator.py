@@ -185,6 +185,28 @@ _TARGET_SCOPE_PREFIX = "scope_"
 _LEGACY_RUN_PREFIX = "run_"
 _SHARED_REGISTRY_ARTIFACT_ID = "shared_canonical_identity_registry"
 _SHARED_REGISTRY_ARTIFACT_ALIASES = {_SHARED_REGISTRY_ARTIFACT_ID, "shared_registry"}
+_REPRESENTATIVE_FIXTURE_DETAILS: dict[tuple[str, str | None], str] = {
+    ("D9", None): (
+        "representative news/event digest items are retained only as fallback demo fixtures "
+        "until the mainline digest route is actually attempted"
+    ),
+    ("D10", "a_share_equity"): (
+        "representative research digest items are retained only as fallback demo fixtures "
+        "until the mainline research route is actually attempted"
+    ),
+    ("D11", None): (
+        "representative sentiment samples are retained only as fallback demo fixtures "
+        "until the sentiment route is actually attempted"
+    ),
+    ("D16", None): (
+        "representative macro/policy context is retained only as fallback demo fixtures "
+        "until the external-context route is actually attempted"
+    ),
+    ("D17", None): (
+        "representative global-regime inputs are retained only as fallback demo fixtures "
+        "until the global-regime route is actually attempted"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -550,6 +572,21 @@ def _provider_attempt_values(attempts: list[ProviderAttempt]) -> list[dict[str, 
     return [attempt.model_dump(mode="json") for attempt in attempts]
 
 
+def _representative_fixture_detail(*, dimension_id: str, target_class: str) -> str | None:
+    return _REPRESENTATIVE_FIXTURE_DETAILS.get(
+        (dimension_id, target_class),
+        _REPRESENTATIVE_FIXTURE_DETAILS.get((dimension_id, None)),
+    )
+
+
+def _surfaced_coverage_status(coverage_status: CoverageStatus | None, *, runtime_state: str) -> str | None:
+    if coverage_status is None:
+        return None
+    if coverage_status is CoverageStatus.SOURCE_GAP and runtime_state == "not_attempted_yet":
+        return "not_attempted_yet"
+    return coverage_status.value
+
+
 def _dimension_provider_attempts(
     *,
     dimension_id: str,
@@ -560,12 +597,12 @@ def _dimension_provider_attempts(
     if coverage_status is None:
         return []
 
-    if dimension_id == "D11" and target_class == "etf":
-        return [
-            build_demo_fixture_attempt(
-                detail="representative sentiment samples are retained only as fallback demo fixtures until the ETF sentiment route is actually attempted"
-            )
-        ]
+    representative_fixture_detail = _representative_fixture_detail(
+        dimension_id=dimension_id,
+        target_class=target_class,
+    )
+    if representative_fixture_detail is not None:
+        return [build_demo_fixture_attempt(detail=representative_fixture_detail)]
 
     if dimension_id == "D10" and target_class == "hk_equity":
         return [
@@ -783,7 +820,7 @@ def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
         "delivery_class": record.delivery_class,
         "applicability_code": record.applicability_code,
         "runtime_state": record.runtime_state,
-        "coverage_status": record.coverage_status.value if record.coverage_status is not None else None,
+        "coverage_status": _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state),
         "path": record.run_relative_path,
         "ref": record.root_ref,
         "format": record.format.value,
@@ -1734,7 +1771,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
     if "state" in payload:
         return {
             "title": entry["title"],
-            "coverage_status": payload["coverage_status"],
+            "coverage_status": entry["coverage_status"],
             "missing_reasons": payload["state"]["missing_reasons"],
             "uncertainty_flags": payload["state"]["uncertainty_flags"],
             "source_providers": entry["source_providers"],
@@ -1744,7 +1781,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
         }
     return {
         "title": entry["title"],
-        "coverage_status": payload["coverage_status"],
+        "coverage_status": entry["coverage_status"],
         "missing_reasons": payload.get("missing_reasons", []),
         "uncertainty_flags": payload.get("uncertainty_flags", []),
         "source_providers": entry["source_providers"],
@@ -1890,6 +1927,12 @@ def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dic
 
     coverage = shared_snapshot.get("coverage", {})
     metadata = shared_snapshot.get("metadata", {})
+    dimension_matrix = metadata.get("dimension_matrix", {})
+    surfaced_dimension_coverage = {
+        dimension_id: entry.get("coverage_status")
+        for dimension_id, entry in dimension_matrix.items()
+        if isinstance(entry, dict) and entry.get("coverage_status") is not None
+    }
     return {
         "action": "status",
         "ok": True,
@@ -1900,9 +1943,9 @@ def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dic
         "artifact_count": len(artifact_index.get("artifacts", [])),
         "coverage_summary": {
             "datasets": coverage.get("datasets", {}),
-            "dimensions": coverage.get("dimensions", {}),
+            "dimensions": surfaced_dimension_coverage or coverage.get("dimensions", {}),
         },
-        "dimension_matrix": metadata.get("dimension_matrix", {}),
+        "dimension_matrix": dimension_matrix,
         "available_artifacts": [artifact["artifact_id"] for artifact in artifact_index.get("artifacts", [])],
         "rule_packet": packet_refs[0] if len(packet_refs) == 1 else None,
         "rule_packets": packet_refs,
