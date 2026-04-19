@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 
 import pytest
 
@@ -79,7 +80,16 @@ def test_d9_outputs_digest_markdown_and_sidecar_with_evidence_refs(
                 "raw_body": "Full raw filing body should not be dumped into the digest output.",
                 "evidence_refs": ["evidence/filings/moutai_q1.pdf"],
                 "derived_metrics": {"importance": 0.82},
-            }
+            },
+            {
+                "event_id": "evt-002",
+                "date": "2026-04-19",
+                "event_type": "announcement",
+                "title": "Moutai guides stable channel inventory",
+                "source": "Company call",
+                "summary": "A second retained item intentionally reuses the same title to verify unique anchors.",
+                "evidence_refs": ["evidence/calls/moutai_channel_check.txt"],
+            },
         ],
     )
 
@@ -91,9 +101,22 @@ def test_d9_outputs_digest_markdown_and_sidecar_with_evidence_refs(
     assert sidecar.entries[0].entry_id == "evt-001"
     assert sidecar.entries[0].evidence_refs == ["evidence/filings/moutai_q1.pdf"]
     assert sidecar.entries[0].md_anchor.startswith("#")
+    assert len({entry.md_anchor for entry in sidecar.entries}) == 2
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    assert sidecar_path == tmp_path / "dimensions" / "D9_news_events_index.json"
+    assert sidecar_path.exists()
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar_payload["metadata"]["ref"] == sidecar.metadata.ref
+    assert [entry["md_anchor"] for entry in sidecar_payload["entries"]] == [
+        entry.md_anchor for entry in sidecar.entries
+    ]
+
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "Moutai guides stable channel inventory" in digest_text
     assert "Full raw filing body should not be dumped" not in digest_text
+    for entry in sidecar.entries:
+        assert f'<a id="{entry.md_anchor.lstrip("#")}"></a>' in digest_text
 
 
 def test_d10_preserves_research_sidecar_without_dumping_raw_payload(
@@ -129,6 +152,14 @@ def test_d10_preserves_research_sidecar_without_dumping_raw_payload(
     assert sidecar.entries[0].rating_action == "maintain"
     assert sidecar.entries[0].evidence_refs == ["research/tencent-20260418.pdf"]
     assert sidecar.entries[0].derived_metrics["importance"] is None
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    assert sidecar_path == tmp_path / "dimensions" / "D10_research_index.json"
+    assert sidecar_path.exists()
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar_payload["metadata"]["digest_ref"] == sidecar.metadata.digest_ref
+    assert sidecar_payload["entries"][0]["entry_id"] == "rpt-001"
+
     assert "A very long excerpt" not in digest_path.read_text(encoding="utf-8")
 
 
@@ -144,6 +175,12 @@ def test_d10_index_target_is_not_applicable(fake_index_target: TargetContext, as
     assert sidecar.coverage_status is CoverageStatus.NOT_APPLICABLE
     assert sidecar.missing_reasons == ["research/rating digest is not a P1 artifact for this target class"]
     assert sidecar.entries == []
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    assert sidecar_path == tmp_path / "dimensions" / "D10_research_index.json"
+    assert sidecar_path.exists()
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar_payload["coverage_status"] == CoverageStatus.NOT_APPLICABLE.value
 
 
 def test_d11_remains_topic_first_with_source_breakdown_and_llm_digest(
@@ -203,6 +240,14 @@ def test_d11_remains_topic_first_with_source_breakdown_and_llm_digest(
     assert sidecar.top_topics[0].topic_scope == "target_linked"
     assert sidecar.top_topics[0].llm_digest.startswith("Coverage stays constructive")
     assert sidecar.linked_d9_event_ids == ["evt-001"]
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    assert sidecar_path == tmp_path / "dimensions" / "D11_sentiment_scores.json"
+    assert sidecar_path.exists()
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar_payload["metadata"]["ref"] == sidecar.metadata.ref
+    assert sidecar_payload["coverage_window"] == "72h rolling"
+
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "## Target-linked topics" in digest_text
     assert "## Source coverage / source breakdown" in digest_text

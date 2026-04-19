@@ -13,7 +13,7 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import ActivationPolicy, FallbackContext, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.registry import provider_meta
 from finance_data_collector.runtime.paths import ArtifactLocation
-from finance_data_collector.runtime.storage import persist_markdown
+from finance_data_collector.runtime.storage import persist_json, persist_markdown
 
 
 class ArtifactNaming(ContractModel):
@@ -494,6 +494,20 @@ def build_digest_entry(
     )
 
 
+def _unique_digest_entries(entries: Sequence[DigestSidecarEntry] | None) -> list[DigestSidecarEntry]:
+    normalized_entries: list[DigestSidecarEntry] = []
+    seen: dict[str, int] = {}
+
+    for entry in entries or ():
+        base_anchor = markdown_anchor(entry.md_anchor.lstrip("#"), fallback=entry.entry_id)
+        occurrence = seen.get(base_anchor, 0) + 1
+        seen[base_anchor] = occurrence
+        unique_anchor = base_anchor if occurrence == 1 else f"{base_anchor}-{occurrence}"
+        normalized_entries.append(entry.model_copy(update={"md_anchor": unique_anchor}))
+
+    return normalized_entries
+
+
 def build_digest_sidecar(
     *,
     dimension_id: str,
@@ -543,7 +557,7 @@ def build_digest_sidecar(
         uncertainty_flags=list(uncertainty_flags or []),
         fallback=fallback,
         sources=retain_sources(source_providers or (), notes=source_notes),
-        entries=list(entries or []),
+        entries=_unique_digest_entries(entries),
         source_breakdown=list(source_breakdown or []),
         top_topics=list(top_topics or []),
         linked_d9_event_ids=list(linked_d9_event_ids or []),
@@ -597,6 +611,17 @@ def render_digest_entry_markdown(entry: DigestSidecarEntry) -> list[str]:
         lines.extend(f"- {detail}" for detail in details)
 
     return lines
+
+
+def write_digest_sidecar(output_dir: Path | str, *, sidecar: DigestDimensionSidecar) -> Path:
+    location = ArtifactLocation(
+        artifact_id=sidecar.metadata.artifact_id,
+        ref=sidecar.metadata.ref,
+        path=Path(output_dir) / Path(sidecar.metadata.path),
+        format="json",
+    )
+    persist_json(location, sidecar)
+    return location.path
 
 
 def write_digest_markdown(

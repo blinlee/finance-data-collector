@@ -15,6 +15,7 @@ from finance_data_collector.dimensions.base import (
     mapping_or_empty,
     render_digest_entry_markdown,
     write_digest_markdown,
+    write_digest_sidecar,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
@@ -180,7 +181,7 @@ def build_d11(
         for item in normalized_breakdown
     ]
     representative_lines: list[str] = []
-    for entry in normalized_items:
+    for entry in sidecar.entries:
         representative_lines.extend(render_digest_entry_markdown(entry))
         representative_lines.append("")
     if representative_lines:
@@ -211,5 +212,6 @@ def build_d11(
             ),
         ],
     )
+    write_digest_sidecar(output_dir, sidecar=sidecar)
 
     return digest_path, sidecar

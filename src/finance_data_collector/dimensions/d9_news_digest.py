@@ -12,6 +12,7 @@ from finance_data_collector.dimensions.base import (
     mapping_or_empty,
     render_digest_entry_markdown,
     write_digest_markdown,
+    write_digest_sidecar,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
@@ -92,7 +93,7 @@ def build_d9(
     )
 
     retained_item_lines: list[str] = []
-    for entry in normalized_entries:
+    for entry in sidecar.entries:
         retained_item_lines.extend(render_digest_entry_markdown(entry))
         retained_item_lines.append("")
     if retained_item_lines:
@@ -111,5 +112,6 @@ def build_d9(
         ),
         sections=[("Retained items", retained_item_lines)],
     )
+    write_digest_sidecar(output_dir, sidecar=sidecar)
 
     return digest_path, sidecar

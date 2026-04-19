@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 
 import pytest
 
@@ -85,6 +86,14 @@ def test_d16_outputs_digest_and_sidecar(fake_macro_bundle: dict[str, object], as
     assert sidecar.entries[0].impact_channels == ["rates", "fx"]
     assert sidecar.entries[0].affected_markets == ["us", "hk", "cn"]
     assert sidecar.metadata.digest_ref == "dimensions/D16_external_macro_geopolitical_context.md"
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    assert sidecar_path == tmp_path / "dimensions" / "D16_external_macro_events_index.json"
+    assert sidecar_path.exists()
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar_payload["metadata"]["ref"] == sidecar.metadata.ref
+    assert sidecar_payload["entries"][0]["affected_markets"] == ["us", "hk", "cn"]
+
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "## Macro releases and interpretation" in digest_text
     assert "## Policy / geopolitical / risk events" in digest_text
@@ -107,3 +116,10 @@ def test_d16_source_gap_still_preserves_derived_metrics_reserve(
     assert sidecar.entries == []
     assert sidecar.derived_metrics == {"global_risk_bias": None, "urgency_score": None}
     assert sidecar.missing_reasons == ["external macro/policy route did not return usable context"]
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    assert sidecar_path == tmp_path / "dimensions" / "D16_external_macro_events_index.json"
+    assert sidecar_path.exists()
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert sidecar_payload["coverage_status"] == CoverageStatus.SOURCE_GAP.value
+    assert sidecar_payload["missing_reasons"] == ["external macro/policy route did not return usable context"]

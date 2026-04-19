@@ -14,6 +14,7 @@ from finance_data_collector.dimensions.base import (
     mapping_or_empty,
     render_digest_entry_markdown,
     write_digest_markdown,
+    write_digest_sidecar,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
@@ -124,7 +125,7 @@ def build_d16(
     )
 
     macro_event_lines: list[str] = []
-    for entry in normalized_entries:
+    for entry in sidecar.entries:
         if entry.category == "macro_release":
             macro_event_lines.extend(render_digest_entry_markdown(entry))
             macro_event_lines.append("")
@@ -132,7 +133,7 @@ def build_d16(
         macro_event_lines.pop()
 
     policy_event_lines: list[str] = []
-    for entry in normalized_entries:
+    for entry in sidecar.entries:
         if entry.category != "macro_release":
             policy_event_lines.extend(render_digest_entry_markdown(entry))
             policy_event_lines.append("")
@@ -174,5 +175,6 @@ def build_d16(
             ),
         ],
     )
+    write_digest_sidecar(output_dir, sidecar=sidecar)
 
     return digest_path, sidecar
