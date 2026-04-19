@@ -189,6 +189,33 @@ _TARGET_SCOPE_PREFIX = "scope_"
 _LEGACY_RUN_PREFIX = "run_"
 _SHARED_REGISTRY_ARTIFACT_ID = "shared_canonical_identity_registry"
 _SHARED_REGISTRY_ARTIFACT_ALIASES = {_SHARED_REGISTRY_ARTIFACT_ID, "shared_registry"}
+_REPRESENTATIVE_CONVERTIBLE_MAPPINGS: dict[str, dict[str, Any]] = {
+    "600519": {
+        "bond_code": "110059",
+        "bond_symbol": "SH110059",
+        "bond_name": "茅台转债",
+    }
+}
+
+
+class RuntimeProviderRegistry:
+    def lookup_convertible_mapping(self, target_context: TargetContext) -> dict[str, Any] | None:
+        candidate_keys = {
+            target_context.canonical_id,
+            target_context.symbol,
+        }
+        symbol_code = re.search(r"(\d{6})$", target_context.symbol)
+        if symbol_code is not None:
+            candidate_keys.add(symbol_code.group(1))
+
+        for key in candidate_keys:
+            mapping = _REPRESENTATIVE_CONVERTIBLE_MAPPINGS.get(key)
+            if mapping:
+                return deepcopy(mapping)
+        return None
+
+
+_RUNTIME_PROVIDER_REGISTRY = RuntimeProviderRegistry()
 
 
 @dataclass(frozen=True)
@@ -382,6 +409,15 @@ def _target_class_for(normalized: NormalizedTarget) -> str:
         return "etf"
     msg = f"unsupported target class for runtime orchestration: {normalized.market}/{normalized.target_family}"
     raise ValueError(msg)
+
+
+def resolve_convertible_mapping(
+    target_context: TargetContext,
+    provider_registry: Any = _RUNTIME_PROVIDER_REGISTRY,
+) -> dict[str, Any] | None:
+    if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
+        return None
+    return provider_registry.lookup_convertible_mapping(target_context)
 
 
 def resolve_target_payload(target: str) -> dict[str, Any]:
@@ -1562,7 +1598,14 @@ def _build_dimension_records(
         )
     )
 
-    add_structured(build_d15(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(
+        build_d15(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            convertible_mapping=resolve_convertible_mapping(target_context, _RUNTIME_PROVIDER_REGISTRY),
+        )
+    )
 
     _, d16_sidecar = build_d16(
         _representative_macro_bundle(target_context),

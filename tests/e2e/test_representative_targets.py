@@ -70,9 +70,11 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     _assert_dimension_states(
         dimension_matrix,
         not_attempted=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
-        not_applicable=["D15"],
+        source_gap=["D15"],
     )
     assert dimension_matrix["D15"]["applicability_code"] == "C"
+    assert dimension_matrix["D15"]["attempted_providers"] == ["akshare"]
+    assert dimension_matrix["D15"]["source_providers"] == ["akshare"]
     assert dimension_matrix["D13"]["applicability_code"] == "D"
     assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
     assert dimension_matrix["D13"]["ref"] is None

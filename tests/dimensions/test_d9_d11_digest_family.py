@@ -184,6 +184,28 @@ def test_d10_index_target_is_not_applicable(fake_index_target: TargetContext, as
     assert sidecar_payload["coverage_status"] == CoverageStatus.NOT_APPLICABLE.value
 
 
+def test_d10_source_gap_keeps_attempted_provider_trace(
+    fake_hk_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    _, sidecar = build_d10(
+        fake_hk_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        entries=[],
+        attempted_providers=["wind_public_backup"],
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
+    assert [source.provider_id for source in sidecar.sources] == ["wind_public_backup"]
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert [source["provider_id"] for source in sidecar_payload["sources"]] == ["wind_public_backup"]
+
+
 def test_d11_remains_topic_first_with_source_breakdown_and_llm_digest(
     fake_a_share_equity: TargetContext,
     as_of: datetime,

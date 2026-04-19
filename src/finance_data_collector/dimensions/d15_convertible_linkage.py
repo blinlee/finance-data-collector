@@ -46,6 +46,26 @@ def _d15_is_target_class_applicable(target_context: TargetContext) -> bool:
     return target_context.asset_type is AssetType.EQUITY and target_context.market is Market.CN_A
 
 
+def _build_not_applicable_d15(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime | None,
+    empty_shape: Mapping[str, Any],
+) -> StructuredDimensionArtifact:
+    return build_structured_artifact(
+        dimension_id="D15",
+        slug="convertible_bond_linkage",
+        title="Convertible Bond Linkage",
+        target_context=target_context,
+        run_id=run_id,
+        as_of=as_of,
+        coverage_status=CoverageStatus.NOT_APPLICABLE,
+        data=empty_shape,
+        missing_reasons=["convertible linkage semantics are not established for this target in P1"],
+    )
+
+
 def build_d15(
     target_context: TargetContext,
     *,
@@ -62,30 +82,20 @@ def build_d15(
         "arbitrage_context": {},
     }
     if not _d15_is_target_class_applicable(target_context):
-        return build_structured_artifact(
-            dimension_id="D15",
-            slug="convertible_bond_linkage",
-            title="Convertible Bond Linkage",
-            target_context=target_context,
+        return _build_not_applicable_d15(
+            target_context,
             run_id=run_id,
             as_of=as_of,
-            coverage_status=CoverageStatus.NOT_APPLICABLE,
-            data=empty_shape,
-            missing_reasons=["convertible linkage semantics are not established for this target in P1"],
+            empty_shape=empty_shape,
         )
 
     mapping_payload = mapping_or_empty(convertible_mapping)
     if not mapping_payload:
-        return build_structured_artifact(
-            dimension_id="D15",
-            slug="convertible_bond_linkage",
-            title="Convertible Bond Linkage",
-            target_context=target_context,
+        return _build_not_applicable_d15(
+            target_context,
             run_id=run_id,
             as_of=as_of,
-            coverage_status=CoverageStatus.NOT_APPLICABLE,
-            data=empty_shape,
-            missing_reasons=["convertible linkage semantics are not established for this target in P1"],
+            empty_shape=empty_shape,
         )
 
     projected = {

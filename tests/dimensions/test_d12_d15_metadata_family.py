@@ -44,6 +44,11 @@ def fake_a_share_equity() -> TargetContext:
 
 
 @pytest.fixture
+def fake_convertible_mapping_target(fake_a_share_equity: TargetContext) -> TargetContext:
+    return fake_a_share_equity
+
+
+@pytest.fixture
 def fake_a_share_equity_without_cbond(fake_a_share_equity: TargetContext) -> TargetContext:
     return fake_a_share_equity.model_copy(update={"canonical_id": "equity.cn_a.000001", "symbol": "SZ000001", "display_name": "Ping An Bank"})
 
@@ -192,20 +197,20 @@ def test_d15_without_mapping_is_not_applicable(
     }
 
 
-def test_d15_mapping_without_linkage_payload_is_source_gap(
-    fake_a_share_equity: TargetContext,
+def test_d15_with_mapping_but_missing_payload_is_source_gap(
+    fake_convertible_mapping_target: TargetContext,
     as_of: datetime,
 ):
     artifact = build_d15(
-        fake_a_share_equity,
+        fake_convertible_mapping_target,
         run_id="run_demo_001",
         as_of=as_of,
-        convertible_mapping={"bond_symbol": "SH110059", "bond_name": "茅台转债"},
+        convertible_mapping={"bond_code": "110000", "bond_symbol": "SH110059", "bond_name": "茅台转债"},
     )
 
     assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
     assert artifact.state.missing_reasons == ["public convertible linkage route did not return usable data"]
-    assert artifact.data["convertible_mapping"]["bond_symbol"] == "SH110059"
+    assert artifact.data["convertible_mapping"]["bond_code"] == "110000"
     assert artifact.data["linkage_snapshot"] == {}
 
 

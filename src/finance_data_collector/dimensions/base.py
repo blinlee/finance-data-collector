@@ -395,6 +395,20 @@ def list_of_non_empty_strings_or_empty(value: Any) -> list[str]:
     return normalized
 
 
+def merge_provider_ids(*provider_groups: Any) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+
+    for provider_group in provider_groups:
+        for provider_id in list_of_non_empty_strings_or_empty(provider_group):
+            if provider_id in seen:
+                continue
+            seen.add(provider_id)
+            merged.append(provider_id)
+
+    return merged
+
+
 def build_state(
     coverage_status: CoverageStatus,
     *,

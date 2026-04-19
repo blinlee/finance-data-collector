@@ -33,7 +33,9 @@ def test_run_collection_preserves_required_runtime_order_and_returns_lightweight
 
     status = status_for_run(result["run_id"], root=tmp_path)
     assert status["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
-    assert status["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
+    assert status["dimension_matrix"]["D15"]["runtime_state"] == "source_gap"
+    assert status["dimension_matrix"]["D15"]["attempted_providers"] == ["akshare"]
+    assert status["dimension_matrix"]["D15"]["source_providers"] == ["akshare"]
 
 
 def test_run_collection_can_optionally_cut_a_rule_packet(tmp_path):

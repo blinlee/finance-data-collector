@@ -10,6 +10,7 @@ from finance_data_collector.dimensions.base import (
     build_digest_sidecar,
     list_of_mappings_or_empty,
     mapping_or_empty,
+    merge_provider_ids,
     render_digest_entry_markdown,
     write_digest_markdown,
     write_digest_sidecar,
@@ -84,6 +85,7 @@ def build_d10(
     entries: Sequence[Mapping[str, Any]] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
     overview: str | None = None,
+    attempted_providers: Sequence[str] | None = None,
 ) -> tuple[Path, DigestDimensionSidecar]:
     if target_context.asset_type is AssetType.INDEX:
         return _build_not_applicable_digest(
@@ -136,7 +138,7 @@ def build_d10(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=_collect_source_providers(entries),
+        source_providers=merge_provider_ids(_collect_source_providers(entries), attempted_providers),
         entries=normalized_entries,
         derived_metrics=top_level_metrics,
         missing_reasons=missing_reasons,

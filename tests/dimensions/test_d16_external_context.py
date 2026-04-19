@@ -166,3 +166,26 @@ def test_d16_omits_empty_section_fallbacks_when_retained_event_entries_exist(
     assert "Tariff headline sparks supply chain caution" in digest_text
     assert "No retained macro-release notes." not in digest_text
     assert "No retained policy/geopolitical notes." not in digest_text
+
+
+def test_d16_source_gap_keeps_attempted_provider_trace(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    _, sidecar = build_d16(
+        {
+            "target_context": fake_target_context,
+            "attempted_providers": ["fred_public_backup"],
+        },
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
+    assert [source.provider_id for source in sidecar.sources] == ["fred_public_backup"]
+
+    sidecar_path = tmp_path / sidecar.metadata.path
+    sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    assert [source["provider_id"] for source in sidecar_payload["sources"]] == ["fred_public_backup"]

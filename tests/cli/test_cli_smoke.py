@@ -65,7 +65,9 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     assert payload["dimension_matrix"]["D13"]["path"] is None
     assert payload["dimension_matrix"]["D13"]["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D13"]["planned_path"] == "dimensions/D13_commodity_special.json"
-    assert payload["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
+    assert payload["dimension_matrix"]["D15"]["runtime_state"] == "source_gap"
+    assert payload["dimension_matrix"]["D15"]["attempted_providers"] == ["akshare"]
+    assert payload["dimension_matrix"]["D15"]["source_providers"] == ["akshare"]
 
 
 def test_cli_deferred_dimension_keeps_planned_metadata_off_real_locators(runner: CliRunner, tmp_path):
