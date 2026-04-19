@@ -1,0 +1,44 @@
+import json
+
+from finance_data_collector.runtime.paths import build_runtime_layout
+from finance_data_collector.runtime.storage import persist_json, persist_markdown
+
+
+def test_runtime_layout_creates_deterministic_shared_and_run_paths(tmp_path):
+    layout = build_runtime_layout(tmp_path, run_id="run_demo_001")
+
+    assert layout.run_id == "run_demo_001"
+    assert layout.run_dir == tmp_path / "runs" / "run_demo_001"
+    assert layout.registry.ref == "shared/shared_canonical_identity_registry.json"
+    assert layout.request.ref == "runs/run_demo_001/request.json"
+    assert layout.shared_snapshot.ref == "runs/run_demo_001/shared_snapshot.json"
+    assert layout.dimensions_dir.exists()
+    assert layout.rule_packets_dir.exists()
+
+    second_layout = build_runtime_layout(tmp_path, run_id="run_demo_001")
+    assert second_layout.run_dir == layout.run_dir
+
+
+def test_runtime_layout_returns_explicit_locations_for_dimension_and_packet_artifacts(tmp_path):
+    layout = build_runtime_layout(tmp_path, run_id="run_demo_002")
+
+    dimension = layout.dimension_location("D1.quote_snapshot", "json")
+    packet = layout.rule_packet_location("master.alpha")
+
+    assert dimension.artifact_id == "D1.quote_snapshot"
+    assert dimension.ref == "runs/run_demo_002/dimensions/D1.quote_snapshot.json"
+    assert packet.ref == "runs/run_demo_002/rule_packets/master.alpha.json"
+
+
+def test_storage_helpers_persist_json_and_markdown_with_locations(tmp_path):
+    layout = build_runtime_layout(tmp_path, run_id="run_demo_003")
+    dimension = layout.dimension_location("D9.news_digest", "json")
+    digest = layout.dimension_location("D9.news_digest", "md")
+
+    persisted_json = persist_json(dimension, {"headline_count": 3})
+    persisted_md = persist_markdown(digest, "# Digest\n\nReady")
+
+    assert json.loads(persisted_json.path.read_text(encoding="utf-8")) == {"headline_count": 3}
+    assert persisted_md.path.read_text(encoding="utf-8") == "# Digest\n\nReady\n"
+    assert persisted_json.ref == dimension.ref
+    assert persisted_md.ref == digest.ref

@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.common import ContractModel
+from finance_data_collector.providers.base import ActivationPolicy, ProviderRole
+from finance_data_collector.providers.governance import build_fallback_context
+from finance_data_collector.providers.registry import provider_meta
+
+
+class StatusExplanation(ContractModel):
+    status: CoverageStatus
+    primary_provider: str | None = None
+    fallback_provider: str | None = None
+    fallback_role: ProviderRole | None = None
+    fallback_activation_policy: ActivationPolicy | None = None
+    fallback_limitation: str | None = None
+    message: str
+
+
+def _reason_for_status(status: CoverageStatus) -> str:
+    if status is CoverageStatus.SOURCE_GAP:
+        return "primary source did not provide usable coverage"
+    if status is CoverageStatus.RUNTIME_FAILED:
+        return "primary route failed during runtime execution"
+    return "fallback context requested"
+
+
+def status_payload(
+    status: CoverageStatus,
+    primary: str | None,
+    fallback: str | None,
+) -> StatusExplanation:
+    fallback_context = None
+    if fallback is not None:
+        fallback_context = build_fallback_context(
+            primary_provider=primary,
+            fallback_provider=fallback,
+            reason=_reason_for_status(status),
+        )
+
+    if status is CoverageStatus.AVAILABLE:
+        if primary is not None:
+            primary_policy = provider_meta(primary).activation_policy.value
+            message = f"available via {primary} ({primary_policy})"
+        else:
+            message = "available"
+    elif status is CoverageStatus.NOT_APPLICABLE:
+        message = "not_applicable: the requested target does not match this dimension's applicability rules"
+    elif status is CoverageStatus.SOURCE_GAP:
+        if fallback_context is None:
+            message = "source_gap: no approved fallback route is currently available"
+        elif fallback_context.fallback_allowed:
+            message = (
+                "source_gap: "
+                f"primary route {primary or 'unknown'} lacked usable coverage; "
+                f"fallback {fallback_context.fallback_provider} "
+                f"({fallback_context.fallback_activation_policy.value}) applies with limitation: "
+                f"{fallback_context.limitation}"
+            )
+        else:
+            message = (
+                "source_gap: "
+                f"fallback candidate {fallback_context.fallback_provider} remains "
+                f"{fallback_context.fallback_activation_policy.value}; "
+                f"limitation: {fallback_context.limitation}"
+            )
+    elif status is CoverageStatus.RUNTIME_FAILED:
+        message = (
+            "runtime_failed: "
+            f"primary route {primary or 'unknown'} failed during execution"
+        )
+        if fallback_context is not None:
+            message += (
+                f"; fallback {fallback_context.fallback_provider} "
+                f"({fallback_context.fallback_activation_policy.value}) limitation: "
+                f"{fallback_context.limitation}"
+            )
+    else:
+        message = (
+            "requirement_gap: the requirement has not been frozen enough "
+            "to support a responsible runtime path yet"
+        )
+
+    return StatusExplanation(
+        status=status,
+        primary_provider=primary,
+        fallback_provider=fallback_context.fallback_provider if fallback_context else None,
+        fallback_role=fallback_context.fallback_role if fallback_context else None,
+        fallback_activation_policy=(
+            fallback_context.fallback_activation_policy if fallback_context else None
+        ),
+        fallback_limitation=fallback_context.limitation if fallback_context else None,
+        message=message,
+    )
+
+
+def explain_status(status: CoverageStatus, primary: str | None, fallback: str | None) -> str:
+    return status_payload(status=status, primary=primary, fallback=fallback).message

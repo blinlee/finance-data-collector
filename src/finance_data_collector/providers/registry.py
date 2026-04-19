@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from finance_data_collector.providers.base import (
+    ActivationPolicy,
+    ProviderMeta,
+    ProviderRole,
+    ProvenanceClass,
+)
+
+
+PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
+    "akshare": ProviderMeta(
+        provider_id="akshare",
+        family_name="AKShare",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.PUBLIC_API,
+        risk_tags=["public_api_risk"],
+        coverage_scope=["cn_equity", "cn_index", "cn_etf", "ah_public_first"],
+        notes="Primary public-first A-share reinforcement route.",
+    ),
+    "yfinance": ProviderMeta(
+        provider_id="yfinance",
+        family_name="yfinance",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.UNOFFICIAL,
+        risk_tags=["unofficial_yahoo_risk"],
+        coverage_scope=["global_equity", "vix", "d17"],
+        notes="Default-enabled with visible unofficial Yahoo-family provenance risk.",
+    ),
+    "fred": ProviderMeta(
+        provider_id="fred",
+        family_name="FRED",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.OFFICIAL,
+        risk_tags=[],
+        coverage_scope=["rates", "macro_proxy", "d17"],
+        notes="Official low-risk macro/rates route.",
+    ),
+    "efinance": ProviderMeta(
+        provider_id="efinance",
+        family_name="efinance",
+        role=ProviderRole.BACKUP,
+        activation_policy=ActivationPolicy.DEFAULT_PARTIAL,
+        provenance=ProvenanceClass.PUBLIC_API,
+        risk_tags=["non_commercial_risk", "operational_risk"],
+        coverage_scope=["cn_equity", "cn_etf", "fallback"],
+        notes="Backup route with visible partial-support constraints.",
+    ),
+    "finance_data_reader": ProviderMeta(
+        provider_id="finance_data_reader",
+        family_name="FinanceDataReader",
+        role=ProviderRole.RESEARCH_ONLY,
+        activation_policy=ActivationPolicy.DEFAULT_PARTIAL,
+        provenance=ProvenanceClass.MIXED,
+        risk_tags=["mixed_provenance", "partial_hardening"],
+        coverage_scope=["research", "backup_evidence"],
+        notes="Mixed-provenance evidence route; do not casually upgrade.",
+    ),
+    "tradingeconomics_public_page": ProviderMeta(
+        provider_id="tradingeconomics_public_page",
+        family_name="TradingEconomics Public Page",
+        role=ProviderRole.ENHANCEMENT,
+        activation_policy=ActivationPolicy.DEFAULT_DEGRADED,
+        provenance=ProvenanceClass.PUBLIC_WEB,
+        risk_tags=["page_scrape_risk", "commodity_snapshot_only"],
+        coverage_scope=["commodity", "qa", "enhancement"],
+        notes="Public-page route kept for snapshot and QA only.",
+    ),
+    "stock_sdk_evidence": ProviderMeta(
+        provider_id="stock_sdk_evidence",
+        family_name="Stock SDK Evidence",
+        role=ProviderRole.ENHANCEMENT,
+        activation_policy=ActivationPolicy.DEFAULT_DEGRADED,
+        provenance=ProvenanceClass.MIXED,
+        risk_tags=["non_python_route", "evidence_only"],
+        coverage_scope=["qa", "evidence"],
+        notes="Evidence/support route, not a mainline Python baseline.",
+    ),
+    "jin10_etf_flows": ProviderMeta(
+        provider_id="jin10_etf_flows",
+        family_name="Jin10 ETF Flows",
+        role=ProviderRole.GATED,
+        activation_policy=ActivationPolicy.GATED_BEFORE_ENABLEMENT,
+        provenance=ProvenanceClass.PUBLIC_WEB,
+        risk_tags=["governance_gate", "public_web_api_risk"],
+        coverage_scope=["etf_flow", "cn_etf", "gated"],
+        notes="Technically viable but governance-gated before formal enablement.",
+    ),
+}
+
+
+def provider_meta(provider_id: str) -> ProviderMeta:
+    try:
+        return PROVIDER_REGISTRY[provider_id]
+    except KeyError as exc:
+        msg = f"unknown provider metadata for {provider_id!r}"
+        raise KeyError(msg) from exc
