@@ -94,7 +94,7 @@ Representative expectations:
 
 - most scaffolded dimensions currently surface `not_attempted_yet`
 - `D13` is `deferred_runtime`
-- `D15` currently surfaces `source_gap` when convertible-linkage mapping cannot be resolved for the target
+- `D15` currently surfaces `source_gap`; for `600519` that comes from an attempted-provider miss, while other A-share targets can reach the same honesty state because convertible-linkage mapping cannot be resolved
 
 ## HK equity (`00700`, `700.HK`, `00700.HK`)
 
@@ -146,7 +146,7 @@ Generate an optional rule packet only when you need a downstream consumer handof
 
 ```bash
 fdc run 600519 --out artifacts --packet --packet-master-id technical_analyst
-fdc read run_cn_equity_600519 rule_packet:technical_analyst --out artifacts
+fdc read 600519 rule_packet:technical_analyst --out artifacts
 ```
 
 Notes:

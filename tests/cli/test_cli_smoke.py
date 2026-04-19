@@ -32,7 +32,12 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     limitations = Path("references/known-limitations.md").read_text()
 
     assert "most scaffolded dimensions currently surface `not_attempted_yet`" in quickstart
-    assert "`D15` currently surfaces `source_gap`" in quickstart
+    assert (
+        "`D15` currently surfaces `source_gap`; for `600519` that comes from an attempted-provider miss, "
+        "while other A-share targets can reach the same honesty state because convertible-linkage mapping "
+        "cannot be resolved"
+    ) in quickstart
+    assert "fdc read 600519 rule_packet:technical_analyst --out artifacts" in quickstart
     assert "`D6` currently surfaces `gated_before_enablement`" in quickstart
     assert "`D4`, `D7`, and `D10` currently surface `not_attempted_yet`" in quickstart
 
