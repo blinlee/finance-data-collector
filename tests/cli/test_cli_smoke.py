@@ -19,6 +19,13 @@ def test_project_skill_assets_exist():
     assert Path("references/known-limitations.md").exists()
 
 
+def test_runtime_docs_describe_latest_run_and_shared_registry_truthfully():
+    text = Path("references/known-limitations.md").read_text()
+
+    assert "shared_canonical_identity_registry" in text
+    assert "latest run" in text.lower()
+
+
 def test_cli_exposes_required_command_families(runner: CliRunner):
     result = runner.invoke(app, ["--help"])
 

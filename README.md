@@ -4,6 +4,8 @@ Artifact-centered A/H P1 finance data collector baseline.
 
 This repository ships a thin Typer CLI over a local artifact runtime. It normalizes a small supported target set, builds the representative 17-dimension run envelope, writes artifacts to disk, and exposes compact control-plane commands for inspection and drill-down.
 
+Each `run` creates a fresh per-execution `run_id`. The stable target handle is `target_scope_id`, and target-based `status` / `locate` / `read` / `explain` calls resolve to the latest run for that scope unless you pass an explicit historical `run_id`.
+
 ## Current scope
 
 Supported runtime target families:
@@ -27,6 +29,8 @@ Important honesty notes:
 - D13 remains intentionally `deferred_runtime`
 - digest-first dimensions (`D9`, `D10`, `D11`, `D16`) persist Markdown + JSON sidecar pairs
 - gated / partial / degraded providers stay visible in runtime metadata instead of being silently promoted
+- `shared/shared_canonical_identity_registry.json` is a shared cross-run registry, not a per-run duplicate
+- dimension drill-down is artifact-index-first; `shared_snapshot` is a compact overview, not the source of truth for locators
 
 ## Install locally
 
@@ -75,12 +79,21 @@ fdc run 600519 --out artifacts
 Typical response fields:
 
 - `run_id`
+- `target_scope_id`
 - `request_ref`
 - `artifact_index_ref`
+- `shared_registry_ref`
 - `shared_snapshot_ref`
 - `packet_ref`
 - `artifact_count`
 - `artifact_refs`
+
+### Execution identity and latest-run behavior
+
+- `run_id` is unique per execution. Re-running `fdc run 600519 --out artifacts` yields a different `run_id` each time.
+- `target_scope_id` is stable for the normalized target, for example `scope_cn_equity_600519`.
+- `status 600519`, `status scope_cn_equity_600519`, and the equivalent `locate` / `read` / `explain` forms resolve to the latest run for that target scope.
+- If you need historical inspection, pass the explicit `run_id` instead of the raw target.
 
 ### Check run status
 
@@ -94,6 +107,8 @@ Use `status` to inspect:
 - `dimension_matrix`
 - per-dimension `runtime_state`
 - indexed artifact ids for the run
+
+When you call `status` with a raw target or `target_scope_id`, it returns the latest run for that target. Use an explicit `run_id` to pin a historical execution.
 
 ### Drill into one artifact
 
@@ -124,6 +139,8 @@ A representative run writes under the chosen `--out` root:
 
 ```text
 artifacts/
+├── shared/
+│   └── shared_canonical_identity_registry.json
 └── runs/<run_id>/
     ├── request.json
     ├── artifact_index.json
@@ -139,7 +156,9 @@ artifacts/
 
 Notes:
 
-- `artifact_index.json` and `shared_snapshot.json` are navigation / control-plane artifacts
+- `artifact_index.json` is the lookup truth for indexed runtime artifacts and dimension locators
+- `shared_snapshot.json` is a compact cross-dimension summary; it references the shared registry but is not required for dimension lookup
+- `shared/shared_canonical_identity_registry.json` is shared across runs and updated as new targets are normalized
 - digest-first dimensions are indexed by sidecar JSON, not by the Markdown digest
 - D13 stays visible in `dimension_matrix` but does not materialize a runtime file in P1
 

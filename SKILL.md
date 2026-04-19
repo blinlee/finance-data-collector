@@ -1,6 +1,6 @@
 ---
 name: finance-data-collector
-description: Artifact-centered finance data collection and drill-down CLI for the A/H P1 baseline. Use when you need to normalize supported CN/HK securities targets, run the representative 17-dimension collection flow, inspect run status, or explain why an artifact is available, source-gapped, not applicable, or intentionally deferred. Supported target families in the current runtime are CN A-share equities, HK equities, CN indexes, and CN ETFs.
+description: Artifact-centered finance data collection and drill-down CLI for the A/H P1 baseline. Use when you need to normalize supported CN/HK securities targets, run the representative 17-dimension collection flow, inspect run status, or explain why an artifact is available, source-gapped, not applicable, or intentionally deferred. Supported target families in the current runtime are CN A-share equities, HK equities, CN indexes, and CN ETFs; provider coverage inside those families still includes explicit gated / partial / degraded gaps.
 ---
 
 # Finance Data Collector
@@ -40,8 +40,8 @@ Current limits:
 
 The CLI exposes six command families:
 
-1. `resolve` — normalize one raw target into `normalized_target`, `target_context`, and deterministic `run_id`
-2. `run` — build the run envelope and dimension artifacts under the chosen artifacts root
+1. `resolve` — normalize one raw target into `normalized_target`, `target_context`, and stable `target_scope_id`
+2. `run` — build the run envelope and dimension artifacts under the chosen artifacts root, returning a fresh per-execution `run_id`
 3. `status` — return compact run coverage and the per-dimension matrix
 4. `locate` — return the concrete artifact file/ref, or planned metadata for deferred runtime slots
 5. `read` — return a preview surface, not the full artifact body
@@ -51,7 +51,9 @@ The CLI exposes six command families:
 
 - Prefer `resolve` before `run` when input ambiguity is possible.
 - Prefer `status` to inspect the whole run, then `locate` / `read` / `explain` for targeted drill-down.
-- Treat `artifact_index` and `shared_snapshot` as navigation artifacts, not as a license to skip dimension-level inspection.
+- Raw targets and `target_scope_id` resolve to the latest run for that scope; use an explicit `run_id` when you need historical inspection.
+- Treat `artifact_index` as the indexed lookup truth and `shared_snapshot` as a compact summary, not as a license to skip dimension-level inspection.
+- Treat `shared/shared_canonical_identity_registry.json` as shared cross-run state rather than a per-run duplicate.
 - For digest-first dimensions, remember that the indexed runtime artifact is the JSON sidecar; the sidecar points at the Markdown digest via `metadata.digest_ref`.
 
 ## Honesty-state interpretation
@@ -74,6 +76,7 @@ Provider activation policies also matter:
 ## Artifact expectations
 
 - A representative `run` returns **16 indexed artifacts** because D13 is intentionally deferred at runtime.
+- The shared registry ref is stable across runs, while `run_id` changes on every execution.
 - Structured-first dimensions persist JSON artifacts.
 - Digest-first dimensions persist a Markdown digest plus a JSON sidecar; control-plane commands center on the sidecar.
 - `read` intentionally strips bulk bodies and returns only preview keys / counts / refs.
@@ -81,6 +84,7 @@ Provider activation policies also matter:
 ## What to avoid
 
 - Do not claim unsupported target families are runnable just because enums exist.
+- Do not claim provider completeness for a supported family when the runtime still marks routes as `default_partial`, `default_degraded`, `gated_before_enablement`, `source_gap`, or `deferred_runtime`.
 - Do not claim gated or degraded providers are active in the default path.
 - Do not treat D15 `not_applicable` as a data-source miss when linkage semantics are not established.
 - Do not assume the Markdown digest is the artifact indexed by `status` / `locate`; for digest-first dimensions the indexed artifact is the sidecar JSON.

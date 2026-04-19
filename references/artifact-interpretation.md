@@ -11,11 +11,27 @@ This project is artifact-centered. The CLI is a control plane for locating, prev
 Every successful `run` writes:
 
 - `request.json` — fail-fast input contract for the run
-- `artifact_index.json` — artifact discovery surface used by `status` / `locate`
-- `shared_snapshot.json` — compact cross-dimension view
+- `artifact_index.json` — run-local lookup truth used by `status` / `locate` / `read` / `explain`
+- `shared_snapshot.json` — compact cross-dimension view for summary-style inspection
+- `shared/shared_canonical_identity_registry.json` — cross-run canonical identity registry referenced by each run
 - optional `rule_packets/<master_id>.json` — explicit downstream handoff packet
 
 These are navigational surfaces. They are intentionally smaller than the union of all dimension artifacts.
+
+## `artifact_index` vs `shared_snapshot`
+
+Do not treat these two files as interchangeable.
+
+- `artifact_index.json` is the primary runtime navigation contract for indexed artifacts.
+- `shared_snapshot.json` is a compact summary surface built from the run state.
+
+Operationally:
+
+- `locate`, `read`, and `explain` resolve indexed dimension artifacts from `artifact_index` first
+- `shared_snapshot` can summarize cross-dimension state and point at `identity_registry_ref`, but it is not the lookup source of truth
+- a missing or intentionally ignored `shared_snapshot` should not prevent indexed dimension drill-down when `artifact_index` is present
+
+The shared registry is separate again: it lives under `shared/`, accumulates canonical identity updates across runs, and is referenced from `shared_snapshot` rather than copied into each run directory.
 
 ## Structured-first dimensions
 
@@ -78,6 +94,7 @@ For digest-first dimensions:
 - `status` and `locate` track the **sidecar JSON**, not the Markdown file
 - `read` returns a preview from the sidecar, for example `digest_ref`, `entry_count`, `top_topic_count`, and `source_providers`
 - if you need the actual prose digest, follow `metadata.digest_ref`
+- the sidecar remains discoverable from `artifact_index` even though the Markdown digest is the human-readable surface
 
 ### Structured-first vs digest-first in one sentence
 
@@ -132,6 +149,7 @@ Read it as:
 
 - an allowlisted handoff surface
 - not a replacement for `shared_snapshot`
+- not a replacement for `artifact_index`
 - potentially ambiguous if more than one packet id exists for the same run
 
 When multiple packets exist, use `rule_packet:<master_id>` instead of plain `rule_packet`.

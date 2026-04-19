@@ -47,11 +47,20 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     resolve_payload = _invoke_json(runner, ["resolve", "600519"])
     run_payload = _invoke_json(runner, ["run", "600519", "--out", str(tmp_path)])
     status_payload = _invoke_json(runner, ["status", "600519", "--out", str(tmp_path)])
+    scoped_status_payload = _invoke_json(runner, ["status", run_payload["target_scope_id"], "--out", str(tmp_path)])
     locate_payload = _invoke_json(runner, ["locate", "600519", "D1", "--out", str(tmp_path)])
     read_payload = _invoke_json(runner, ["read", "600519", "D1", "--out", str(tmp_path)])
     deferred_locate_payload = _invoke_json(runner, ["locate", "600519", "D13", "--out", str(tmp_path)])
     deferred_read_payload = _invoke_json(runner, ["read", "600519", "D13", "--out", str(tmp_path)])
     explain_payload = _invoke_json(runner, ["explain", "600519", "D13", "--out", str(tmp_path)])
+    registry_locate_payload = _invoke_json(
+        runner,
+        ["locate", "600519", "shared_canonical_identity_registry", "--out", str(tmp_path)],
+    )
+    registry_read_payload = _invoke_json(
+        runner,
+        ["read", "600519", "shared_canonical_identity_registry", "--out", str(tmp_path)],
+    )
 
     assert resolve_payload["target_scope_id"] == run_payload["target_scope_id"]
     assert resolve_payload["target_scope_id"].startswith("scope_")
@@ -59,12 +68,16 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert run_payload["artifact_count"] == 16
     assert run_payload["shared_registry_ref"] == "shared/shared_canonical_identity_registry.json"
     assert status_payload["run_id"] == run_payload["run_id"]
+    assert scoped_status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True
     assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
     assert read_payload["preview"]["attempted_providers"] == []
     assert read_payload["preview"]["source_providers"] == []
     assert read_payload["preview"]["fixture_source_providers"] == ["akshare"]
+    assert registry_locate_payload["artifact_id"] == "shared_canonical_identity_registry"
+    assert registry_locate_payload["ref"] == run_payload["shared_registry_ref"]
+    assert registry_read_payload["preview"]["entry_count"] >= 1
 
     dimension_matrix = status_payload["dimension_matrix"]
     _assert_dimension_states(
@@ -98,6 +111,29 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
         Path(tmp_path, run_payload["shared_registry_ref"]).read_text(encoding="utf-8")
     )
     assert {entry.canonical_identity.normalized_code for entry in registry.entries} >= {"600519"}
+
+
+def test_latest_run_selector_and_artifact_index_lookup_hold_after_snapshot_loss(tmp_path, runner: CliRunner):
+    first_payload = _invoke_json(runner, ["run", "600519", "--packet", "--out", str(tmp_path)])
+    second_payload = _invoke_json(runner, ["run", "600519", "--out", str(tmp_path)])
+
+    (tmp_path / second_payload["shared_snapshot_ref"]).unlink()
+
+    latest_status_payload = _invoke_json(runner, ["status", "600519", "--out", str(tmp_path)])
+    scoped_status_payload = _invoke_json(runner, ["status", second_payload["target_scope_id"], "--out", str(tmp_path)])
+    latest_locate_payload = _invoke_json(runner, ["locate", "600519", "D1", "--out", str(tmp_path)])
+    registry_payload = _invoke_json(
+        runner,
+        ["read", "600519", "shared_canonical_identity_registry", "--out", str(tmp_path)],
+    )
+
+    assert latest_status_payload["run_id"] == second_payload["run_id"]
+    assert latest_status_payload["run_id"] != first_payload["run_id"]
+    assert latest_status_payload["rule_packet"] is None
+    assert scoped_status_payload["run_id"] == second_payload["run_id"]
+    assert latest_locate_payload["ref"] == f"runs/{second_payload['run_id']}/dimensions/D1_quote_snapshot.json"
+    assert registry_payload["ref"] == second_payload["shared_registry_ref"]
+    assert registry_payload["preview"]["entry_count"] >= 1
 
 
 @pytest.mark.parametrize(

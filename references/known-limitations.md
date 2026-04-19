@@ -19,7 +19,36 @@ Not currently normalized by the P1 CLI:
 
 Ambiguous bare codes are intentionally rejected instead of guessed. Example: `000300` can mean either an equity or an index.
 
-## 2. D13 is visible but intentionally deferred
+## 2. Latest-run selectors are convenience views, not historical pins
+
+Current runtime identity semantics:
+
+- every `run` gets a fresh per-execution `run_id`
+- raw target selectors and `target_scope_id` selectors resolve to the latest run for that scope
+- if you need a historical run, pass the explicit `run_id`
+
+Implications:
+
+- `status 600519` is a latest run view, not a promise about older executions
+- packet presence or absence follows the latest run unless you pin a historical `run_id`
+- legacy historical run directories can still be read directly, but they are not the default selector path once a latest-run pointer exists
+
+## 3. The shared registry is cross-run state, not a per-run artifact copy
+
+The runtime writes and updates `shared/shared_canonical_identity_registry.json`.
+
+Current behavior:
+
+- every run returns `shared_registry_ref = shared/shared_canonical_identity_registry.json`
+- `shared_snapshot` references the registry; it does not replace it
+- the registry merges / updates canonical identity entries across runs instead of writing a separate per-run copy
+
+Implications:
+
+- do not describe `shared_canonical_identity_registry` as if it lives only under one `run_id`
+- do not assume deleting or missing `shared_snapshot` breaks dimension lookup; dimension lookup is driven by the run-local `artifact_index`
+
+## 4. D13 is visible but intentionally deferred
 
 `D13` (`commodity_special`) stays in the dimension matrix with `runtime_state = deferred_runtime`.
 
@@ -31,7 +60,7 @@ Current behavior:
 
 This is intentional for P1.
 
-## 3. Gated routes are not auto-enabled
+## 5. Gated routes are not auto-enabled
 
 The clearest current gated route is:
 
@@ -46,7 +75,7 @@ Implications:
 - D17 can surface it in `provider_governance` / `unresolved_items`
 - its presence in metadata is not permission to auto-activate it
 
-## 4. Partial routes stay visibly partial
+## 6. Partial routes stay visibly partial
 
 Current `default_partial` routes / semantics include:
 
@@ -63,7 +92,7 @@ Implications:
 - keep `activation_policy`, `note`, and unresolved-item labels visible
 - proxies must stay labeled as proxies
 
-## 5. Default-degraded routes are not happy-path upgrades
+## 7. Default-degraded routes are not happy-path upgrades
 
 Current `default_degraded` providers include:
 
@@ -76,7 +105,7 @@ Implications:
 - they are not equivalent to the default-enabled mainline providers
 - do not claim they silently rescue a mainline miss
 
-## 6. Target-specific applicability limits matter
+## 8. Target-specific applicability limits matter
 
 Representative limits by target family:
 
@@ -91,9 +120,10 @@ Representative limits by target family:
   - `D15`: `not_applicable`
   - `D4`, `D7`, `D10` can surface `source_gap`
 - **A-share equity**
-  - `D15` must remain `not_applicable` until convertible-linkage semantics are actually established for the target; lack of linkage mapping is not the same as a source miss
+  - `D15` can honestly surface `source_gap` when the convertible-bond linkage route runs but cannot resolve a mapping for the target
+  - unresolved mapping should remain labeled as a linkage limitation (`convertible_mapping_unresolved`), not flattened into success
 
-## 7. Digest surfaces are intentionally compact
+## 9. Digest surfaces are intentionally compact
 
 For digest-first dimensions (`D9`, `D10`, `D11`, `D16`):
 
@@ -101,7 +131,7 @@ For digest-first dimensions (`D9`, `D10`, `D11`, `D16`):
 - the indexed artifact is the sidecar JSON, not the Markdown digest
 - use `metadata.digest_ref` to open the prose digest when needed
 
-## 8. CLI is intentionally thin
+## 10. CLI is intentionally thin
 
 The CLI returns control-plane JSON only.
 
@@ -113,7 +143,7 @@ It does **not**:
 
 Use `status` + `locate` + `read` + `explain` together.
 
-## 9. Provider-governance semantics are first-class in D17
+## 11. Provider-governance semantics are first-class in D17
 
 D17 intentionally retains:
 
