@@ -62,4 +62,9 @@ def test_shared_registry_is_readable_via_runtime_control_plane_artifacts(tmp_pat
     assert alias_location == location
     assert preview["artifact_id"] == "shared_canonical_identity_registry"
     assert preview["preview"]["entry_count"] >= 1
-    assert preview["preview"]["entries"][0]["canonical_id"] == "equity.cn.600519"
+    entry_preview = preview["preview"]["entries"][0]
+    assert entry_preview["canonical_id"] == "equity.cn.600519"
+    assert entry_preview["provider_symbols"] == {"akshare": "600519", "efinance": "600519"}
+    assert entry_preview["fallback_sources"] == ["efinance"]
+    assert entry_preview["snapshot_capability"] is True
+    assert entry_preview["history_capability"] is True

@@ -2,6 +2,8 @@ import json
 
 import pytest
 
+from finance_data_collector.models.identity import SharedCanonicalIdentityRegistry
+from finance_data_collector.runtime import orchestrator as runtime_orchestrator
 from finance_data_collector.runtime import readers as runtime_readers
 from finance_data_collector.runtime.orchestrator import (
     explain_artifact,
@@ -15,7 +17,7 @@ from finance_data_collector.runtime.orchestrator import (
 def test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload(tmp_path):
     result = run_collection("600519", root=tmp_path)
 
-    assert result["stage_order"] == ["request", "resolve", "build", "index", "snapshot"]
+    assert result["stage_order"] == ["request", "resolve", "build", "index", "shared_registry", "snapshot"]
     assert result["packet_ref"] is None
     assert result["request_ref"] == f"runs/{result['run_id']}/request.json"
     assert result["artifact_index_ref"] == f"runs/{result['run_id']}/artifact_index.json"
@@ -36,7 +38,7 @@ def test_run_collection_preserves_required_runtime_order_and_returns_lightweight
 def test_run_collection_can_optionally_cut_a_rule_packet(tmp_path):
     result = run_collection("600519", root=tmp_path, include_packet=True, packet_master_id="technical_analyst")
 
-    assert result["stage_order"] == ["request", "resolve", "build", "index", "snapshot", "packet"]
+    assert result["stage_order"] == ["request", "resolve", "build", "index", "shared_registry", "snapshot", "packet"]
     assert result["packet_ref"] == f"runs/{result['run_id']}/rule_packets/technical_analyst.json"
     packet = json.loads((tmp_path / result["packet_ref"]).read_text(encoding="utf-8"))
     assert packet["master_id"] == "technical_analyst"
@@ -110,6 +112,37 @@ def test_shared_snapshot_and_registry_previews_surface_identity_registry_ref(tmp
 
     persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
     assert persisted_snapshot["metadata"]["identity_registry_ref"] == result["shared_registry_ref"]
+
+
+def test_shared_snapshot_builder_sees_persisted_registry_for_current_run(tmp_path, monkeypatch):
+    original_builder = runtime_orchestrator._build_shared_snapshot
+    observed: dict[str, object] = {}
+
+    def wrapped_builder(layout, *, target_context, records, payloads, generated_at):
+        observed["registry_exists"] = layout.shared_registry.path.exists()
+        observed["registry_ref"] = layout.shared_registry.ref
+        if layout.shared_registry.path.exists():
+            registry = SharedCanonicalIdentityRegistry.model_validate_json(
+                layout.shared_registry.path.read_text(encoding="utf-8")
+            )
+            observed["canonical_ids"] = [
+                entry.canonical_identity.canonical_id for entry in registry.entries
+            ]
+        return original_builder(
+            layout,
+            target_context=target_context,
+            records=records,
+            payloads=payloads,
+            generated_at=generated_at,
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "_build_shared_snapshot", wrapped_builder)
+
+    result = run_collection("600519", root=tmp_path)
+
+    assert observed["registry_exists"] is True
+    assert observed["registry_ref"] == result["shared_registry_ref"]
+    assert "equity.cn.600519" in observed["canonical_ids"]
 
 
 @pytest.mark.parametrize(

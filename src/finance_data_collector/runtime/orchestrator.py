@@ -777,6 +777,22 @@ def _build_artifact_index(
     )
 
 
+def _registry_backed_target_context(layout: RuntimeLayout, *, canonical_id: str) -> TargetContext:
+    registry = load_model_if_exists(layout.shared_registry, SharedCanonicalIdentityRegistry)
+    if registry is None:
+        msg = f"shared registry must exist before shared snapshot build: {layout.shared_registry.ref}"
+        raise FileNotFoundError(msg)
+
+    for entry in registry.entries:
+        if entry.canonical_identity.canonical_id == canonical_id:
+            return TargetContext.model_validate(
+                entry.canonical_identity.model_dump(mode="python", exclude={"normalized_code"})
+            )
+
+    msg = f"shared registry missing canonical identity for snapshot target: {canonical_id}"
+    raise ValueError(msg)
+
+
 def _build_shared_snapshot(
     layout: RuntimeLayout,
     *,
@@ -788,6 +804,10 @@ def _build_shared_snapshot(
     market_data, financial_data, news_or_sentiment = _shared_snapshot_sections(payloads)
     dimension_matrix = _dimension_matrix(records)
     built_records = [record for record in records if record.included_in_shared_snapshot]
+    registry_target_context = _registry_backed_target_context(
+        layout,
+        canonical_id=target_context.canonical_id,
+    )
 
     datasets = {
         "market_data": CoverageStatus.AVAILABLE if market_data else CoverageStatus.SOURCE_GAP,
@@ -804,7 +824,7 @@ def _build_shared_snapshot(
         financial_data=financial_data,
         news_or_sentiment=news_or_sentiment,
         metadata=SharedSnapshotMetadata(
-            target_context=target_context,
+            target_context=registry_target_context,
             dimension_artifacts=[_snapshot_ref(record) for record in built_records],
             dimension_matrix=dimension_matrix,
             identity_registry_ref=layout.shared_registry.ref,
@@ -1327,6 +1347,14 @@ def run_collection(
     persist_json(layout.artifact_index, artifact_index)
     stage_order.append("index")
 
+    persist_shared_registry(
+        layout,
+        normalized,
+        target_context=target_context,
+        generated_at=generated_at,
+    )
+    stage_order.append("shared_registry")
+
     shared_snapshot = _build_shared_snapshot(
         layout,
         target_context=target_context,
@@ -1349,13 +1377,6 @@ def run_collection(
         persist_json(packet_location, packet)
         packet_ref = packet_location.ref
         stage_order.append("packet")
-
-    persist_shared_registry(
-        layout,
-        normalized,
-        target_context=target_context,
-        generated_at=generated_at,
-    )
 
     _persist_latest_run_id(
         root,
@@ -1564,6 +1585,10 @@ def _shared_registry_preview(payload: dict[str, Any]) -> dict[str, Any]:
                 "normalized_code": entry["canonical_identity"]["normalized_code"],
                 "symbol": entry["canonical_identity"]["symbol"],
                 "primary_source": entry["primary_source"],
+                "provider_symbols": entry.get("provider_symbols", {}),
+                "fallback_sources": entry.get("fallback_sources", []),
+                "snapshot_capability": entry.get("snapshot_capability"),
+                "history_capability": entry.get("history_capability"),
             }
             for entry in entries
         ],
