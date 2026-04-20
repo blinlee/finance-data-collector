@@ -1025,12 +1025,12 @@ def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any
 
 def _dataset_coverage_from_dimensions(*dimension_statuses: str | None) -> CoverageStatus:
     statuses = {status for status in dimension_statuses if status is not None}
-    if CoverageStatus.AVAILABLE.value in statuses:
-        return CoverageStatus.AVAILABLE
     if CoverageStatus.RUNTIME_FAILED.value in statuses:
         return CoverageStatus.RUNTIME_FAILED
     if CoverageStatus.SOURCE_GAP.value in statuses:
         return CoverageStatus.SOURCE_GAP
+    if CoverageStatus.AVAILABLE.value in statuses:
+        return CoverageStatus.AVAILABLE
     if statuses and statuses == {CoverageStatus.NOT_APPLICABLE.value}:
         return CoverageStatus.NOT_APPLICABLE
     return CoverageStatus.SOURCE_GAP

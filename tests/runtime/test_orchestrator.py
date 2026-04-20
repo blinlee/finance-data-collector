@@ -406,6 +406,22 @@ def test_shared_snapshot_dataset_coverage_does_not_outrun_dimension_truth(tmp_pa
     assert persisted_snapshot["coverage"]["datasets"]["news_or_sentiment"] == "source_gap"
 
 
+@pytest.mark.parametrize(
+    ("dimension_statuses", "expected_dataset_status"),
+    [
+        (("available", "source_gap"), runtime_orchestrator.CoverageStatus.SOURCE_GAP),
+        (("available", "runtime_failed"), runtime_orchestrator.CoverageStatus.RUNTIME_FAILED),
+    ],
+)
+def test_dataset_coverage_mixed_states_do_not_surface_as_available(
+    dimension_statuses, expected_dataset_status
+):
+    dataset_status = runtime_orchestrator._dataset_coverage_from_dimensions(*dimension_statuses)
+
+    assert dataset_status is not runtime_orchestrator.CoverageStatus.AVAILABLE
+    assert dataset_status == expected_dataset_status
+
+
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
     first = run_collection(
         "600519",
