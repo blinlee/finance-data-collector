@@ -26,10 +26,22 @@ def _reason_for_status(status: CoverageStatus) -> str:
     return "fallback context requested"
 
 
+def _not_applicable_message(missing_reasons: list[str] | None = None) -> str:
+    reasons = missing_reasons or []
+    if any("convertible bond mapping is not available for this target" in reason for reason in reasons):
+        return (
+            "not_applicable: target is CN A-share, but convertible bond mapping is unavailable "
+            "for this name, so convertible linkage cannot run in P1"
+        )
+    return "not_applicable: the requested target class does not match this dimension's applicability rules"
+
+
 def status_payload(
     status: CoverageStatus,
     primary: str | None,
     fallback: str | None,
+    *,
+    missing_reasons: list[str] | None = None,
 ) -> StatusExplanation:
     fallback_context = None
     if fallback is not None:
@@ -46,7 +58,7 @@ def status_payload(
         else:
             message = "available"
     elif status is CoverageStatus.NOT_APPLICABLE:
-        message = "not_applicable: the requested target does not match this dimension's applicability rules"
+        message = _not_applicable_message(missing_reasons)
     elif status is CoverageStatus.SOURCE_GAP:
         if fallback_context is None:
             message = "source_gap: no approved fallback route is currently available"
@@ -103,8 +115,19 @@ def status_payload(
     )
 
 
-def explain_status(status: CoverageStatus, primary: str | None, fallback: str | None) -> str:
-    return status_payload(status=status, primary=primary, fallback=fallback).message
+def explain_status(
+    status: CoverageStatus,
+    primary: str | None,
+    fallback: str | None,
+    *,
+    missing_reasons: list[str] | None = None,
+) -> str:
+    return status_payload(
+        status=status,
+        primary=primary,
+        fallback=fallback,
+        missing_reasons=missing_reasons,
+    ).message
 
 
 def _enum_value(value: object) -> str:
@@ -119,6 +142,7 @@ def explain_runtime_state(
     provider_attempts: list[ProviderAttempt],
     primary_provider: str | None = None,
     fallback_provider: str | None = None,
+    missing_reasons: list[str] | None = None,
 ) -> str:
     if runtime_state == "not_attempted_yet":
         demo_fixture = next(
@@ -163,7 +187,12 @@ def explain_runtime_state(
             f"{detail_suffix}"
         )
 
-    return explain_status(coverage_status, primary_provider, fallback_provider)
+    return explain_status(
+        coverage_status,
+        primary_provider,
+        fallback_provider,
+        missing_reasons=missing_reasons,
+    )
 
 
 def explain_identifier_resolution() -> str:

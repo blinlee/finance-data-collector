@@ -94,7 +94,7 @@ Representative expectations:
 
 - most default-enabled dimensions currently surface `source_gap` with `real_fetch`
 - `D13` is `deferred_runtime`
-- `D15` currently surfaces `source_gap`; for `600519` that comes from an attempted-provider miss, while other A-share targets can reach the same honesty state because convertible-linkage mapping cannot be resolved
+- `D15` follows a split contract: mapped CN A-share names can surface `source_gap` or `available`, while unmapped CN A-share names (including `600519` in the current fixture set) surface `not_applicable` because convertible bond mapping is unavailable
 - `D16` and `D17` also surface attempted-provider `source_gap` via `fred` and `local_derived`
 
 ## HK equity (`00700`, `700.HK`, `00700.HK`)

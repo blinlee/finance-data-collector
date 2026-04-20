@@ -569,6 +569,7 @@ def _safe_status_message(
     provider_attempts: list[ProviderAttempt],
     primary_provider: str | None,
     fallback_provider: str | None,
+    missing_reasons: list[str],
 ) -> str:
     try:
         return explain_runtime_state(
@@ -578,10 +579,16 @@ def _safe_status_message(
             provider_attempts=provider_attempts,
             primary_provider=primary_provider,
             fallback_provider=fallback_provider,
+            missing_reasons=missing_reasons,
         )
     except KeyError:
         try:
-            return explain_status(status, primary_provider, fallback_provider)
+            return explain_status(
+                status,
+                primary_provider,
+                fallback_provider,
+                missing_reasons=missing_reasons,
+            )
         except KeyError:
             if status is CoverageStatus.AVAILABLE:
                 return f"available via {primary_provider}" if primary_provider else "available"
@@ -790,6 +797,7 @@ def _structured_dimension_record(
             provider_attempts=truth.provider_attempts,
             primary_provider=truth.source_providers[0] if truth.source_providers else None,
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
+            missing_reasons=missing_reasons,
         ),
     )
 
@@ -843,6 +851,7 @@ def _digest_dimension_record(
             provider_attempts=truth.provider_attempts,
             primary_provider=truth.source_providers[0] if truth.source_providers else None,
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
+            missing_reasons=missing_reasons,
         ),
     )
 

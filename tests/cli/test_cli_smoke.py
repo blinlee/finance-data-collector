@@ -36,9 +36,9 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
 
     assert "most default-enabled dimensions currently surface `source_gap` with `real_fetch`" in quickstart
     assert (
-        "`D15` currently surfaces `source_gap`; for `600519` that comes from an attempted-provider miss, "
-        "while other A-share targets can reach the same honesty state because convertible-linkage mapping "
-        "cannot be resolved"
+        "`D15` follows a split contract: mapped CN A-share names can surface `source_gap` or `available`, "
+        "while unmapped CN A-share names (including `600519` in the current fixture set) surface `not_applicable` "
+        "because convertible bond mapping is unavailable"
     ) in quickstart
     assert "fdc read 600519 rule_packet:technical_analyst --out artifacts" in quickstart
     assert "`D6` currently surfaces `gated_before_enablement`" in quickstart
@@ -49,6 +49,10 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     assert "`D4` currently surfaces `source_gap`" in limitations
     assert "`D4`, `D7`, `D10` currently surface `source_gap`" in limitations
     assert "most default-enabled mainline dimensions currently surface attempted-provider `source_gap`" in limitations
+    assert (
+        "`D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; "
+        "unmapped CN A-share names surface `not_applicable`"
+    ) in limitations
     assert "`D16` / `D17` default routes now map to `fred` / `local_derived`" in limitations
 
 
@@ -176,7 +180,34 @@ def test_cli_status_keeps_unknown_cn_a_convertible_mapping_honest(runner: CliRun
     assert d15_payload["missing_reasons"] == [
         "convertible bond mapping is not available for this target, so convertible linkage is not applicable in P1"
     ]
+    assert "convertible bond mapping is unavailable" in d15_payload["message"]
+    assert "does not match this dimension's applicability rules" not in d15_payload["message"]
     assert d15_payload["uncertainty_flags"] == []
+
+
+
+def test_cli_explain_distinguishes_unmapped_cn_a_d15_from_generic_target_class_mismatch(runner: CliRunner, tmp_path):
+    cn_a_run = runner.invoke(app, ["run", "SZ000001", "--out", str(tmp_path)])
+    hk_run = runner.invoke(app, ["run", "00700.HK", "--out", str(tmp_path)])
+
+    cn_a_payload = json.loads(cn_a_run.stdout)
+    hk_payload = json.loads(hk_run.stdout)
+
+    cn_a_explain = runner.invoke(app, ["explain", cn_a_payload["run_id"], "D15", "--out", str(tmp_path)])
+    hk_explain = runner.invoke(app, ["explain", hk_payload["run_id"], "D15", "--out", str(tmp_path)])
+
+    assert cn_a_explain.exit_code == 0
+    assert hk_explain.exit_code == 0
+
+    cn_a_message = json.loads(cn_a_explain.stdout)["message"]
+    hk_message = json.loads(hk_explain.stdout)["message"]
+
+    assert "convertible bond mapping is unavailable" in cn_a_message
+    assert "CN A-share" in cn_a_message
+    assert "does not match this dimension's applicability rules" not in cn_a_message
+
+    assert "requested target class" in hk_message
+    assert "convertible bond mapping is unavailable" not in hk_message
 
 
 def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliRunner, tmp_path):

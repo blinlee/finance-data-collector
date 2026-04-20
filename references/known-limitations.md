@@ -122,9 +122,9 @@ Representative limits by target family:
   - `D4`, `D7`, `D10` currently surface `source_gap`
 - **A-share equity**
   - most default-enabled mainline dimensions currently surface attempted-provider `source_gap`
-  - `D15` can honestly surface `source_gap` when the convertible-bond linkage route runs but cannot resolve a mapping for the target
+  - `D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; unmapped CN A-share names surface `not_applicable`
+  - when `D15` is `not_applicable` because mapping is unavailable, keep operator wording on the mapping limitation rather than a generic target-class mismatch
   - `D16` / `D17` default routes now map to `fred` / `local_derived`, not a demo fixture
-  - unresolved mapping should remain labeled as a linkage limitation (`convertible_mapping_unresolved`), not flattened into success
 
 ## 9. Digest surfaces are intentionally compact
 

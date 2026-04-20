@@ -123,3 +123,31 @@ def test_explain_runtime_state_for_gated_route_prefers_governance_truth_over_sou
     assert "gated_before_enablement" in message
     assert "jin10" in message
     assert "source_gap" not in message
+
+
+def test_explain_runtime_state_for_unmapped_cn_a_d15_not_applicable_mentions_mapping_gap():
+    message = explain_runtime_state(
+        runtime_state="not_applicable",
+        coverage_status=CoverageStatus.NOT_APPLICABLE,
+        attempted_providers=[],
+        provider_attempts=[],
+        missing_reasons=[
+            "convertible bond mapping is not available for this target, so convertible linkage is not applicable in P1"
+        ],
+    )
+
+    assert "convertible bond mapping is unavailable" in message
+    assert "CN A-share" in message
+    assert "does not match this dimension's applicability rules" not in message
+
+
+def test_explain_runtime_state_for_nonmatching_target_keeps_generic_not_applicable_wording():
+    message = explain_runtime_state(
+        runtime_state="not_applicable",
+        coverage_status=CoverageStatus.NOT_APPLICABLE,
+        attempted_providers=[],
+        provider_attempts=[],
+    )
+
+    assert "requested target class" in message
+    assert "convertible bond mapping is unavailable" not in message
