@@ -411,6 +411,8 @@ def test_shared_snapshot_dataset_coverage_does_not_outrun_dimension_truth(tmp_pa
     [
         (("available", "source_gap"), runtime_orchestrator.CoverageStatus.SOURCE_GAP),
         (("available", "runtime_failed"), runtime_orchestrator.CoverageStatus.RUNTIME_FAILED),
+        (("available", "gated_before_enablement"), runtime_orchestrator.CoverageStatus.SOURCE_GAP),
+        (("available", "not_attempted_yet"), runtime_orchestrator.CoverageStatus.SOURCE_GAP),
     ],
 )
 def test_dataset_coverage_mixed_states_do_not_surface_as_available(
