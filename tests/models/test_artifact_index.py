@@ -130,6 +130,43 @@ def test_artifact_index_accepts_runtime_truth_coverage_states(surfaced_status: s
     assert index.artifacts[0].coverage_status == surfaced_status
 
 
+@pytest.mark.parametrize(
+    ("dimension_patch", "expected_runtime_mode"),
+    [
+        ({"runtime_state": "source_gap", "fixture_source_providers": [], "provider_attempts": []}, "real_fetch"),
+        ({"runtime_state": "not_attempted_yet"}, "representative_fixture"),
+        (
+            {
+                "runtime_state": "deferred_runtime",
+                "path": None,
+                "planned_path": "dimensions/D1_quote_snapshot.json",
+                "fixture_source_providers": [],
+                "provider_attempts": [],
+            },
+            "deferred_runtime",
+        ),
+    ],
+)
+def test_artifact_index_backfills_runtime_mode_for_legacy_dimension_entries(dimension_patch, expected_runtime_mode):
+    dimension = dict(BASE_DIMENSION)
+    dimension.pop("runtime_mode")
+    dimension.update(dimension_patch)
+
+    index = ArtifactIndex.model_validate(
+        {
+            "schema_version": "2026-04-19.shared-runtime-v1",
+            "run_id": "run_001",
+            "generated_at": "2026-04-19T09:41:00+08:00",
+            "request_ref": "request.json",
+            "shared_snapshot_ref": "shared_snapshot.json",
+            "artifacts": [BASE_ARTIFACT],
+            "dimensions": {"D1": dimension},
+        }
+    )
+
+    assert index.dimensions["D1"].runtime_mode.value == expected_runtime_mode
+
+
 def test_artifact_index_resolves_dimensions_by_dimension_id_or_artifact_id():
     deferred_dimension = {
         "artifact_id": "D13.commodity_special",

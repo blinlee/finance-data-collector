@@ -132,6 +132,38 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
     assert "intentionally deferred" in deferred_explanation["message"]
 
 
+def test_runtime_helpers_remain_readable_for_legacy_dimension_entries_without_runtime_mode(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    artifact_index_path = tmp_path / result["artifact_index_ref"]
+    artifact_index = json.loads(artifact_index_path.read_text(encoding="utf-8"))
+
+    for dimension_id in ["D15", "D10", "D13"]:
+        artifact_index["dimensions"][dimension_id].pop("runtime_mode", None)
+
+    artifact_index_path.write_text(json.dumps(artifact_index, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    status = status_for_run(result["run_id"], root=tmp_path)
+    assert status["dimension_matrix"]["D15"]["runtime_mode"] == "real_fetch"
+    assert status["dimension_matrix"]["D10"]["runtime_mode"] == "representative_fixture"
+    assert status["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
+
+    location = locate_artifact(tmp_path, result["run_id"], "D10")
+    preview = read_artifact(tmp_path, result["run_id"], "D10")
+    explanation = explain_artifact(tmp_path, result["run_id"], "D10")
+
+    assert location["runtime_mode"] == "representative_fixture"
+    assert preview["preview"]["runtime_mode"] == "representative_fixture"
+    assert explanation["runtime_mode"] == "representative_fixture"
+
+    deferred_location = locate_artifact(tmp_path, result["run_id"], "D13")
+    deferred_preview = read_artifact(tmp_path, result["run_id"], "D13")
+    deferred_explanation = explain_artifact(tmp_path, result["run_id"], "D13")
+
+    assert deferred_location["runtime_mode"] == "deferred_runtime"
+    assert deferred_preview["preview"]["runtime_mode"] == "deferred_runtime"
+    assert deferred_explanation["runtime_mode"] == "deferred_runtime"
+
+
 def test_shared_snapshot_and_registry_previews_surface_identity_registry_ref(tmp_path):
     result = run_collection("600519", root=tmp_path)
 

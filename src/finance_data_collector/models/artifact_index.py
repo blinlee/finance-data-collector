@@ -10,6 +10,30 @@ from finance_data_collector.models.common import ContractModel, ProviderAttempt,
 ArtifactCoverageStatus = SurfacedCoverageStatus
 
 
+def _derive_legacy_dimension_runtime_mode(payload: dict[str, object]) -> RuntimeMode:
+    runtime_state = payload.get("runtime_state")
+    if runtime_state == RuntimeMode.DEFERRED_RUNTIME.value:
+        return RuntimeMode.DEFERRED_RUNTIME
+
+    fixture_sources = payload.get("fixture_source_providers")
+    if isinstance(fixture_sources, list) and fixture_sources:
+        return RuntimeMode.REPRESENTATIVE_FIXTURE
+
+    provider_attempts = payload.get("provider_attempts")
+    if isinstance(provider_attempts, list):
+        for attempt in provider_attempts:
+            if not isinstance(attempt, dict):
+                continue
+            if attempt.get("route_role") == "demo_fixture":
+                return RuntimeMode.REPRESENTATIVE_FIXTURE
+            if attempt.get("outcome") == "demo_fixture":
+                return RuntimeMode.REPRESENTATIVE_FIXTURE
+            if attempt.get("provider") == "representative_fixture":
+                return RuntimeMode.REPRESENTATIVE_FIXTURE
+
+    return RuntimeMode.REAL_FETCH
+
+
 class ArtifactIndexEntry(ContractModel):
     artifact_id: str
     dimension_id: str
@@ -58,6 +82,16 @@ class ArtifactDimensionEntry(ContractModel):
     uncertainty_flags: list[str] = Field(default_factory=list)
     message: str
     included_in_shared_snapshot: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def backfill_legacy_runtime_mode(cls, data: object) -> object:
+        if not isinstance(data, dict) or data.get("runtime_mode") is not None:
+            return data
+
+        normalized = dict(data)
+        normalized["runtime_mode"] = _derive_legacy_dimension_runtime_mode(normalized).value
+        return normalized
 
     @field_validator(
         "artifact_id",
