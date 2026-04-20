@@ -26,3 +26,5 @@ def test_persisted_dimension_artifacts_remain_valid_against_declared_contracts(
     artifact = model_type.model_validate(payload)
 
     assert artifact.metadata.dimension_id == artifact_id
+    assert artifact.runtime_mode is not None
+    assert artifact.runtime_state is not None

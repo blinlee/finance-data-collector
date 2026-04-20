@@ -1,5 +1,8 @@
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -59,6 +62,25 @@ def test_cli_exposes_required_command_families(runner: CliRunner):
     assert command_names == {"resolve", "run", "status", "locate", "read", "explain"}
 
 
+def test_python_module_entry_runs_cli_help(tmp_path):
+    env = os.environ.copy()
+    src_path = Path(__file__).resolve().parents[2] / "src"
+    env["PYTHONPATH"] = str(src_path) + os.pathsep + env.get("PYTHONPATH", "")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "finance_data_collector.cli", "--help"],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Finance Data Collector CLI." in result.stdout
+    assert "resolve" in result.stdout
+
+
 def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_path):
     result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
 
@@ -89,10 +111,12 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     payload = json.loads(result.stdout)
     assert payload["action"] == "status"
     assert payload["dimension_matrix"]["D1"]["runtime_state"] == "not_attempted_yet"
+    assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "representative_fixture"
     assert payload["dimension_matrix"]["D1"]["attempted_providers"] == []
     assert payload["dimension_matrix"]["D1"]["source_providers"] == []
     assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == ["akshare"]
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
+    assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
     assert payload["dimension_matrix"]["D13"]["ref"] is None
     assert payload["dimension_matrix"]["D13"]["path"] is None
     assert payload["dimension_matrix"]["D13"]["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
@@ -167,6 +191,7 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     assert payload["artifact_id"] == "D1.quote_snapshot"
     assert "preview" in payload
     assert payload["preview"]["coverage_status"] == "not_attempted_yet"
+    assert payload["preview"]["runtime_mode"] == "representative_fixture"
     assert payload["preview"]["attempted_providers"] == []
     assert payload["preview"]["source_providers"] == []
     assert payload["preview"]["fixture_source_providers"] == ["akshare"]

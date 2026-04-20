@@ -13,6 +13,7 @@ BASE_ARTIFACT = {
     "path": "dimensions/D1_quote_snapshot.json",
     "execution_role": "shared_view_source",
     "coverage_status": "available",
+    "runtime_mode": "real_fetch",
     "included_in_shared_snapshot": True,
     "sources": ["akshare"],
     "as_of": "2026-04-19T09:40:00+08:00",
@@ -25,6 +26,7 @@ BASE_DIMENSION = {
     "delivery_class": "must_implement",
     "applicability_code": "A",
     "runtime_state": "not_attempted_yet",
+    "runtime_mode": "representative_fixture",
     "coverage_status": "not_attempted_yet",
     "format": "json",
     "path": "dimensions/D1_quote_snapshot.json",
@@ -104,6 +106,7 @@ def test_artifact_index_preserves_coverage_source_and_inclusion_semantics():
 
     artifact = index.artifacts[0]
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.runtime_mode.value == "real_fetch"
     assert artifact.included_in_shared_snapshot is True
     assert artifact.sources == ["akshare"]
 
@@ -135,6 +138,7 @@ def test_artifact_index_resolves_dimensions_by_dimension_id_or_artifact_id():
         "delivery_class": "deferred_runtime",
         "applicability_code": "D",
         "runtime_state": "deferred_runtime",
+        "runtime_mode": "deferred_runtime",
         "coverage_status": None,
         "format": "json",
         "path": None,

@@ -7,8 +7,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from pydantic import Field, field_validator, model_validator
 
-from finance_data_collector.enums import CoverageStatus
-from finance_data_collector.models.common import ContractModel, validate_relative_artifact_path
+from finance_data_collector.enums import CoverageStatus, RuntimeMode, SurfacedCoverageStatus
+from finance_data_collector.models.common import ContractModel, ProviderAttempt, validate_relative_artifact_path
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import ActivationPolicy, FallbackContext, ProviderRole, ProvenanceClass
 from finance_data_collector.providers.registry import provider_meta
@@ -112,7 +112,7 @@ class StructuredArtifactMetadata(ContractModel):
 
 
 class StructuredArtifactState(ContractModel):
-    coverage_status: CoverageStatus
+    coverage_status: SurfacedCoverageStatus
     missing_reasons: list[str] = Field(default_factory=list)
     uncertainty_flags: list[str] = Field(default_factory=list)
     fallback: FallbackContext | None = None
@@ -120,7 +120,14 @@ class StructuredArtifactState(ContractModel):
 
 class StructuredDimensionArtifact(ContractModel):
     metadata: StructuredArtifactMetadata
-    coverage_status: CoverageStatus
+    coverage_status: SurfacedCoverageStatus
+    runtime_mode: RuntimeMode | None = None
+    runtime_state: str | None = None
+    message: str | None = None
+    source_providers: list[str] = Field(default_factory=list)
+    fixture_source_providers: list[str] = Field(default_factory=list)
+    attempted_providers: list[str] = Field(default_factory=list)
+    provider_attempts: list[ProviderAttempt] = Field(default_factory=list)
     state: StructuredArtifactState
     sources: list[ArtifactSource] = Field(default_factory=list)
     data: dict[str, Any] = Field(default_factory=dict)
@@ -128,7 +135,7 @@ class StructuredDimensionArtifact(ContractModel):
 
     @model_validator(mode="after")
     def validate_coverage_alignment(self) -> "StructuredDimensionArtifact":
-        if self.coverage_status is not self.state.coverage_status:
+        if _coverage_status_value(self.coverage_status) != _coverage_status_value(self.state.coverage_status):
             msg = "coverage_status must stay aligned with state.coverage_status"
             raise ValueError(msg)
         return self
@@ -282,7 +289,14 @@ class DigestTopTopic(ContractModel):
 
 class DigestDimensionSidecar(ContractModel):
     metadata: DigestSidecarMetadata
-    coverage_status: CoverageStatus
+    coverage_status: SurfacedCoverageStatus
+    runtime_mode: RuntimeMode | None = None
+    runtime_state: str | None = None
+    message: str | None = None
+    source_providers: list[str] = Field(default_factory=list)
+    fixture_source_providers: list[str] = Field(default_factory=list)
+    attempted_providers: list[str] = Field(default_factory=list)
+    provider_attempts: list[ProviderAttempt] = Field(default_factory=list)
     missing_reasons: list[str] = Field(default_factory=list)
     uncertainty_flags: list[str] = Field(default_factory=list)
     fallback: FallbackContext | None = None
@@ -409,8 +423,12 @@ def merge_provider_ids(*provider_groups: Any) -> list[str]:
     return merged
 
 
+def _coverage_status_value(value: SurfacedCoverageStatus) -> str:
+    return value.value if isinstance(value, CoverageStatus) else value
+
+
 def build_state(
-    coverage_status: CoverageStatus,
+    coverage_status: SurfacedCoverageStatus,
     *,
     missing_reasons: Sequence[str] | None = None,
     uncertainty_flags: Sequence[str] | None = None,
@@ -431,7 +449,7 @@ def build_structured_artifact(
     title: str,
     target_context: TargetContext,
     run_id: str,
-    coverage_status: CoverageStatus,
+    coverage_status: SurfacedCoverageStatus,
     data: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
     as_of: datetime | None = None,
@@ -441,6 +459,7 @@ def build_structured_artifact(
     missing_reasons: Sequence[str] | None = None,
     uncertainty_flags: Sequence[str] | None = None,
     fallback: FallbackContext | None = None,
+    runtime_mode: RuntimeMode | None = None,
 ) -> StructuredDimensionArtifact:
     naming = structured_artifact_naming(dimension_id, slug)
     timestamp = generated_at or datetime.now(timezone.utc)
@@ -463,6 +482,7 @@ def build_structured_artifact(
             target_context=target_context,
         ),
         coverage_status=coverage_status,
+        runtime_mode=runtime_mode,
         state=state,
         sources=retain_sources(source_providers or (), notes=source_notes),
         data=mapping_or_empty(data),
@@ -539,7 +559,7 @@ def build_digest_sidecar(
     sidecar_filename: str,
     target_context: TargetContext,
     run_id: str,
-    coverage_status: CoverageStatus,
+    coverage_status: SurfacedCoverageStatus,
     as_of: datetime | None = None,
     generated_at: datetime | None = None,
     source_providers: Sequence[str] | None = None,
@@ -553,6 +573,7 @@ def build_digest_sidecar(
     missing_reasons: Sequence[str] | None = None,
     uncertainty_flags: Sequence[str] | None = None,
     fallback: FallbackContext | None = None,
+    runtime_mode: RuntimeMode | None = None,
 ) -> DigestDimensionSidecar:
     naming = digest_artifact_naming(
         dimension_id,
@@ -575,6 +596,7 @@ def build_digest_sidecar(
             target_context=target_context,
         ),
         coverage_status=coverage_status,
+        runtime_mode=runtime_mode,
         missing_reasons=list(missing_reasons or []),
         uncertainty_flags=list(uncertainty_flags or []),
         fallback=fallback,

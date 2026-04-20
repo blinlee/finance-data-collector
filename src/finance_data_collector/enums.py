@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import Literal, TypeAlias
 
 
 class CoverageStatus(str, Enum):
@@ -7,6 +8,15 @@ class CoverageStatus(str, Enum):
     SOURCE_GAP = "source_gap"
     RUNTIME_FAILED = "runtime_failed"
     REQUIREMENT_GAP = "requirement_gap"
+
+
+SurfacedCoverageStatus: TypeAlias = CoverageStatus | Literal["not_attempted_yet", "gated_before_enablement"]
+
+
+class RuntimeMode(str, Enum):
+    REAL_FETCH = "real_fetch"
+    REPRESENTATIVE_FIXTURE = "representative_fixture"
+    DEFERRED_RUNTIME = "deferred_runtime"
 
 
 class ArtifactFormat(str, Enum):

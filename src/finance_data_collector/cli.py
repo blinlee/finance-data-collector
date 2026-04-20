@@ -93,3 +93,11 @@ def explain(
     """Explain a compact artifact or runtime surface via artifact-index-backed lookup for the latest target run or an explicit run_id."""
 
     _echo_json(explain_artifact(out, identifier, artifact_id))
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()

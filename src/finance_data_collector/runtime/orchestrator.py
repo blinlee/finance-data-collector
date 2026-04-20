@@ -30,6 +30,7 @@ from finance_data_collector.enums import (
     CoverageStatus,
     ExecutionRole,
     Market,
+    RuntimeMode,
     TargetHandleType,
 )
 from finance_data_collector.models.artifact_index import ArtifactDimensionEntry, ArtifactIndex, ArtifactIndexEntry
@@ -228,6 +229,7 @@ class DimensionRecord:
     root_ref: str
     absolute_path: Path
     coverage_status: CoverageStatus | None
+    runtime_mode: RuntimeMode
     runtime_state: str
     delivery_class: str
     applicability_code: str
@@ -246,6 +248,7 @@ class DimensionExecutionTruth:
     source_providers: list[str]
     fixture_source_providers: list[str]
     provider_attempts: list[ProviderAttempt]
+    runtime_mode: RuntimeMode
 
 
 @dataclass(frozen=True)
@@ -629,6 +632,7 @@ def _surfaced_dimension_payload(payload: dict[str, Any], record: DimensionRecord
     normalized = deepcopy(payload)
     if surfaced is not None:
         normalized["coverage_status"] = surfaced
+    normalized["runtime_mode"] = record.runtime_mode.value
     normalized["runtime_state"] = record.runtime_state
     normalized["source_providers"] = list(record.source_providers)
     normalized["fixture_source_providers"] = list(record.fixture_source_providers)
@@ -657,7 +661,7 @@ def _surfaced_dimension_payload(payload: dict[str, Any], record: DimensionRecord
 
 
 def _persist_dimension_payload(record: DimensionRecord, payload: dict[str, Any]) -> dict[str, Any]:
-    persisted_payload = deepcopy(payload)
+    persisted_payload = _surfaced_dimension_payload(payload, record)
     persist_json(
         ArtifactLocation(
             artifact_id=record.artifact_id,
@@ -667,7 +671,7 @@ def _persist_dimension_payload(record: DimensionRecord, payload: dict[str, Any])
         ),
         persisted_payload,
     )
-    return _surfaced_dimension_payload(payload, record)
+    return persisted_payload
 
 
 def _shared_snapshot_dimension_coverage(records: list[DimensionRecord]) -> dict[str, str]:
@@ -706,12 +710,14 @@ def _dimension_execution_truth(
             source_providers=list(raw_source_providers),
             fixture_source_providers=[],
             provider_attempts=[],
+            runtime_mode=RuntimeMode.DEFERRED_RUNTIME,
         )
 
     routes = _runtime_routes(dimension_id=dimension_id, target_class=target_class)
     evidence = {ProviderAttemptEvidence(route.attempt_evidence) for route in routes}
     fixture_source_providers: list[str] = []
     source_providers = list(raw_source_providers)
+    runtime_mode = RuntimeMode.REAL_FETCH
     non_executed_surface_evidence = {
         ProviderAttemptEvidence.DEMO_FIXTURE,
         ProviderAttemptEvidence.GATED_BEFORE_ENABLEMENT,
@@ -720,6 +726,7 @@ def _dimension_execution_truth(
     if evidence and evidence <= non_executed_surface_evidence:
         if evidence == {ProviderAttemptEvidence.DEMO_FIXTURE}:
             fixture_source_providers = source_providers
+            runtime_mode = RuntimeMode.REPRESENTATIVE_FIXTURE
         source_providers = []
 
     provider_attempts = build_provider_attempts_from_execution(
@@ -731,6 +738,7 @@ def _dimension_execution_truth(
         source_providers=source_providers,
         fixture_source_providers=fixture_source_providers,
         provider_attempts=provider_attempts,
+        runtime_mode=runtime_mode,
     )
 
 
@@ -767,6 +775,7 @@ def _structured_dimension_record(
         root_ref=root_ref,
         absolute_path=absolute_path,
         coverage_status=artifact.coverage_status,
+        runtime_mode=truth.runtime_mode,
         runtime_state=runtime_state,
         delivery_class=_DELIVERY_MATRIX[artifact.metadata.dimension_id],
         applicability_code=applicability_code,
@@ -819,6 +828,7 @@ def _digest_dimension_record(
         root_ref=root_ref,
         absolute_path=layout.run_dir / sidecar.metadata.path,
         coverage_status=sidecar.coverage_status,
+        runtime_mode=truth.runtime_mode,
         runtime_state=runtime_state,
         delivery_class=_DELIVERY_MATRIX[sidecar.metadata.dimension_id],
         applicability_code=applicability_code,
@@ -851,6 +861,7 @@ def _deferred_dimension_record(layout: RuntimeLayout, dimension_id: str, *, appl
         root_ref=root_ref,
         absolute_path=layout.run_dir / deferred["filename"],
         coverage_status=None,
+        runtime_mode=RuntimeMode.DEFERRED_RUNTIME,
         runtime_state="deferred_runtime",
         delivery_class=_DELIVERY_MATRIX[dimension_id],
         applicability_code=applicability_code,
@@ -879,6 +890,7 @@ def _artifact_index_entry(record: DimensionRecord, *, include_packet: bool, pack
         path=record.run_relative_path,
         execution_role=role,
         coverage_status=surfaced_coverage or CoverageStatus.REQUIREMENT_GAP,
+        runtime_mode=record.runtime_mode,
         included_in_shared_snapshot=record.included_in_shared_snapshot,
         included_in_rule_packets=[packet_master_id] if include_packet else [],
         sources=record.source_providers,
@@ -893,6 +905,7 @@ def _artifact_index_dimension_entry(record: DimensionRecord) -> ArtifactDimensio
         delivery_class=record.delivery_class,
         applicability_code=record.applicability_code,
         runtime_state=record.runtime_state,
+        runtime_mode=record.runtime_mode,
         coverage_status=_surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state),
         format=record.format,
         path=record.run_relative_path if record.runtime_state != "deferred_runtime" else None,
@@ -923,6 +936,7 @@ def _surface_index_dimension_entry(layout: RuntimeLayout, entry: dict[str, Any])
         "delivery_class": dimension.delivery_class,
         "applicability_code": dimension.applicability_code,
         "runtime_state": dimension.runtime_state,
+        "runtime_mode": dimension.runtime_mode.value,
         "coverage_status": (dimension.coverage_status.value if hasattr(dimension.coverage_status, "value") else dimension.coverage_status),
         "format": dimension.format.value,
         "source_providers": list(dimension.source_providers),
@@ -981,6 +995,7 @@ def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
         "delivery_class": record.delivery_class,
         "applicability_code": record.applicability_code,
         "runtime_state": record.runtime_state,
+        "runtime_mode": record.runtime_mode.value,
         "coverage_status": _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state),
         "path": record.run_relative_path,
         "ref": record.root_ref,
@@ -1030,115 +1045,104 @@ def _shared_snapshot_sections(
     d16 = payloads["D16"]
     d17 = payloads["D17"]
 
-    market_data = {
-        "quote_snapshot": d1["data"]["quote_snapshot"],
-        "price_window": {
-            "recent_bar_count": len(d2["data"]["recent_window"]["bars"]),
-            "history_bar_count": len(d2["data"]["history_window"]["bars"]),
-        },
-        "market_heat": d8["data"]["heat_snapshot"],
-        "global_regime": {
+    def section_surface(dimension_id: str, payload: dict[str, Any], **content: Any) -> dict[str, Any]:
+        return {
             "coverage_status": _shared_snapshot_section_coverage_status(
-                "D17",
-                d17,
+                dimension_id,
+                payload,
                 surfaced_dimension_coverage=surfaced_dimension_coverage,
             ),
-            "relative_value_factors": d17["data"]["relative_value_factors"],
-        },
+            "runtime_mode": payload.get("runtime_mode"),
+            **content,
+        }
+
+    market_data = {
+        "quote_snapshot": section_surface(
+            "D1",
+            d1,
+            snapshot=d1["data"]["quote_snapshot"],
+        ),
+        "price_window": section_surface(
+            "D2",
+            d2,
+            recent_bar_count=len(d2["data"]["recent_window"]["bars"]),
+            history_bar_count=len(d2["data"]["history_window"]["bars"]),
+        ),
+        "market_heat": section_surface(
+            "D8",
+            d8,
+            snapshot=d8["data"]["heat_snapshot"],
+        ),
+        "global_regime": section_surface(
+            "D17",
+            d17,
+            relative_value_factors=d17["data"]["relative_value_factors"],
+        ),
     }
     financial_data = {
-        "fundamentals": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D3",
-                d3,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "profile_type": d3["data"]["profile_type"],
-        },
-        "valuation": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D4",
-                d4,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "valuation_basis": d4["data"]["valuation_basis"],
-        },
-        "industry_context": d5["data"],
-        "fund_flow": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D6",
-                d6,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "missing_reasons": d6["state"]["missing_reasons"],
-        },
-        "market_structure": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D7",
-                d7,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "missing_reasons": d7["state"]["missing_reasons"],
-        },
-        "event_rule_metadata": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D12",
-                d12,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "event_keys": sorted(d12["data"]["event_metadata"].keys()),
-            "rule_keys": sorted(d12["data"]["rule_metadata"].keys()),
-        },
-        "index_benchmark": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D14",
-                d14,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "target_market": d14["data"]["target_market"],
-        },
-        "convertible_linkage": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D15",
-                d15,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "missing_reasons": d15["state"]["missing_reasons"],
-        },
+        "fundamentals": section_surface(
+            "D3",
+            d3,
+            profile_type=d3["data"]["profile_type"],
+        ),
+        "valuation": section_surface(
+            "D4",
+            d4,
+            valuation_basis=d4["data"]["valuation_basis"],
+        ),
+        "industry_context": section_surface(
+            "D5",
+            d5,
+            data=d5["data"],
+        ),
+        "fund_flow": section_surface(
+            "D6",
+            d6,
+            missing_reasons=d6["state"]["missing_reasons"],
+        ),
+        "market_structure": section_surface(
+            "D7",
+            d7,
+            missing_reasons=d7["state"]["missing_reasons"],
+        ),
+        "event_rule_metadata": section_surface(
+            "D12",
+            d12,
+            event_keys=sorted(d12["data"]["event_metadata"].keys()),
+            rule_keys=sorted(d12["data"]["rule_metadata"].keys()),
+        ),
+        "index_benchmark": section_surface(
+            "D14",
+            d14,
+            target_market=d14["data"]["target_market"],
+        ),
+        "convertible_linkage": section_surface(
+            "D15",
+            d15,
+            missing_reasons=d15["state"]["missing_reasons"],
+        ),
     }
     news_or_sentiment = {
-        "news_digest": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D9",
-                d9,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "entry_count": len(d9["entries"]),
-        },
-        "research_digest": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D10",
-                d10,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "entry_count": len(d10["entries"]),
-        },
-        "sentiment_digest": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D11",
-                d11,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "topic_count": len(d11["top_topics"]),
-        },
-        "external_context": {
-            "coverage_status": _shared_snapshot_section_coverage_status(
-                "D16",
-                d16,
-                surfaced_dimension_coverage=surfaced_dimension_coverage,
-            ),
-            "entry_count": len(d16["entries"]),
-        },
+        "news_digest": section_surface(
+            "D9",
+            d9,
+            entry_count=len(d9["entries"]),
+        ),
+        "research_digest": section_surface(
+            "D10",
+            d10,
+            entry_count=len(d10["entries"]),
+        ),
+        "sentiment_digest": section_surface(
+            "D11",
+            d11,
+            topic_count=len(d11["top_topics"]),
+        ),
+        "external_context": section_surface(
+            "D16",
+            d16,
+            entry_count=len(d16["entries"]),
+        ),
     }
     return market_data, financial_data, news_or_sentiment
 
@@ -1223,6 +1227,7 @@ def _build_shared_snapshot(
                 for record in records
                 if record.fixture_source_providers
             },
+            "runtime_modes": {record.dimension_id: record.runtime_mode.value for record in records},
             "delivery_matrix": _DELIVERY_MATRIX,
         },
         coverage=SharedSnapshotCoverage(
@@ -1607,6 +1612,10 @@ def _build_dimension_records(
         output_dir=layout.run_dir,
         as_of=generated_at,
         entries=_representative_d9_entries(target_context),
+        overview=(
+            "Representative fixture mode: retained items below are sample/demo placeholders and must not be "
+            "read as live fetched news coverage for this run."
+        ),
     )
     add_digest(d9_sidecar)
 
@@ -1617,6 +1626,10 @@ def _build_dimension_records(
         output_dir=layout.run_dir,
         as_of=generated_at,
         entries=d10_entries,
+        overview=(
+            "Representative fixture mode: retained research items below are sample/demo placeholders and must "
+            "not be read as live fetched analyst coverage for this run."
+        ),
     )
     add_digest(d10_sidecar)
 
@@ -1627,6 +1640,10 @@ def _build_dimension_records(
         as_of=generated_at,
         coverage_window="72h rolling",
         source_breakdown=[{"source": "akshare", "type": "news", "item_count": 4, "effective_item_count": 2}],
+        overview=(
+            "Representative fixture mode: topic summaries and representative items below are sample/demo "
+            "placeholders and must not be read as live fetched sentiment coverage for this run."
+        ),
         top_topics=[
             {
                 "topic": f"Representative narrative for {target_context.symbol}",
@@ -1923,6 +1940,7 @@ def locate_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict
             "format": entry["format"],
             "exists": False,
             "runtime_state": entry["runtime_state"],
+            "runtime_mode": entry.get("runtime_mode"),
             "applicability_code": entry["applicability_code"],
             "planned_ref": entry.get("planned_ref"),
             "planned_path": entry.get("planned_path"),
@@ -1945,6 +1963,7 @@ def locate_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict
             {
                 "dimension_id": resolved.dimension_id,
                 "runtime_state": resolved.matrix_entry["runtime_state"],
+                "runtime_mode": resolved.matrix_entry.get("runtime_mode"),
                 "applicability_code": resolved.matrix_entry["applicability_code"],
             }
         )
@@ -1968,6 +1987,7 @@ def _artifact_index_preview(payload: dict[str, Any]) -> dict[str, Any]:
             {
                 "artifact_id": artifact["artifact_id"],
                 "coverage_status": artifact["coverage_status"],
+                "runtime_mode": artifact.get("runtime_mode"),
                 "path": artifact["path"],
             }
             for artifact in payload.get("artifacts", [])
@@ -2032,6 +2052,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
         return {
             "title": entry["title"],
             "coverage_status": entry["coverage_status"],
+            "runtime_mode": entry.get("runtime_mode"),
             "missing_reasons": entry.get("missing_reasons", []),
             "uncertainty_flags": entry.get("uncertainty_flags", []),
             "source_providers": entry["source_providers"],
@@ -2043,6 +2064,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
     return {
         "title": entry["title"],
         "coverage_status": entry["coverage_status"],
+        "runtime_mode": entry.get("runtime_mode"),
         "missing_reasons": entry.get("missing_reasons", []),
         "uncertainty_flags": entry.get("uncertainty_flags", []),
         "source_providers": entry["source_providers"],
@@ -2070,6 +2092,7 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
             "ref": None,
             "preview": {
                 "runtime_state": entry["runtime_state"],
+                "runtime_mode": entry.get("runtime_mode"),
                 "delivery_class": entry["delivery_class"],
                 "applicability_code": entry["applicability_code"],
                 "planned_ref": entry.get("planned_ref"),
@@ -2133,6 +2156,7 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "planned_path": entry.get("planned_path"),
             "message": entry["message"],
             "runtime_state": entry["runtime_state"],
+            "runtime_mode": entry.get("runtime_mode"),
             "applicability_code": entry["applicability_code"],
             "delivery_class": entry["delivery_class"],
             "attempted_providers": entry.get("attempted_providers", []),
