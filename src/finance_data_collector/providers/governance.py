@@ -62,6 +62,24 @@ def _normalize_coverage_status(coverage_status: CoverageStatus | str | None) -> 
     return CoverageStatus(coverage_status)
 
 
+def infer_mainline_execution_from_facts(
+    *,
+    coverage_status: CoverageStatus | str | None,
+    source_providers: Iterable[str],
+) -> bool:
+    normalized_status = _normalize_coverage_status(coverage_status)
+    if normalized_status is None or normalized_status is CoverageStatus.NOT_APPLICABLE:
+        return False
+
+    if any(source_providers):
+        return True
+
+    return normalized_status in {
+        CoverageStatus.SOURCE_GAP,
+        CoverageStatus.RUNTIME_FAILED,
+    }
+
+
 def _attempt_from_coverage_route(
     route: ProviderRuntimeRoute,
     *,

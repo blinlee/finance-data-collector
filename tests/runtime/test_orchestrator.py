@@ -373,6 +373,39 @@ def test_shared_snapshot_preview_preserves_attempted_source_gap_truth_for_defaul
     assert d12_matrix_entry["fixture_source_providers"] == []
 
 
+def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_execution():
+    truth = runtime_orchestrator._dimension_execution_truth(
+        dimension_id="D1",
+        target_class="a_share_equity",
+        coverage_status=runtime_orchestrator.CoverageStatus.AVAILABLE,
+        raw_source_providers=[],
+    )
+
+    assert truth.runtime_mode == runtime_orchestrator.RuntimeMode.REAL_FETCH
+    assert truth.source_providers == []
+    assert truth.fixture_source_providers == []
+    assert [attempt.provider for attempt in truth.provider_attempts] == ["akshare"]
+    assert truth.provider_attempts[0].attempted is False
+    assert truth.provider_attempts[0].outcome == "not_attempted"
+    assert runtime_orchestrator.derive_runtime_state(
+        runtime_orchestrator.CoverageStatus.AVAILABLE,
+        truth.provider_attempts,
+    ) == "not_attempted_yet"
+
+
+def test_shared_snapshot_dataset_coverage_does_not_outrun_dimension_truth(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+
+    snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
+    persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
+
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D9"] == "source_gap"
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D10"] == "source_gap"
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D11"] == "source_gap"
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D16"] == "source_gap"
+    assert persisted_snapshot["coverage"]["datasets"]["news_or_sentiment"] == "source_gap"
+
+
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
     first = run_collection(
         "600519",

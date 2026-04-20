@@ -161,6 +161,20 @@ def test_execution_truth_marks_attempted_provider_when_mainline_did_run():
     assert attempts[0].outcome == "insufficient"
 
 
+def test_route_plan_without_execution_facts_does_not_claim_available_success():
+    attempts = build_provider_attempts_from_execution(
+        [build_ah_public_route(dimension_id="D1", target_class="a_share_equity")],
+        coverage_status="available",
+        mainline_executed=False,
+    )
+
+    assert len(attempts) == 1
+    assert attempts[0].provider == "akshare"
+    assert attempts[0].attempted is False
+    assert attempts[0].outcome == "not_attempted"
+    assert derive_runtime_state(CoverageStatus.AVAILABLE, attempts) == "not_attempted_yet"
+
+
 @pytest.mark.parametrize(
     ("coverage_status", "attempt_outcome", "expected_runtime_state"),
     [

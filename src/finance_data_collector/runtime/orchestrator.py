@@ -54,6 +54,7 @@ from finance_data_collector.providers.governance import (
     attempted_providers as attempted_provider_ids,
     build_provider_attempts_from_execution,
     derive_runtime_state,
+    infer_mainline_execution_from_facts,
 )
 from finance_data_collector.providers.registry import resolve_runtime_routes
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
@@ -726,7 +727,10 @@ def _dimension_execution_truth(
     provider_attempts = build_provider_attempts_from_execution(
         routes,
         coverage_status=coverage_status,
-        mainline_executed=True,
+        mainline_executed=infer_mainline_execution_from_facts(
+            coverage_status=coverage_status,
+            source_providers=raw_source_providers,
+        ),
     )
     return DimensionExecutionTruth(
         source_providers=source_providers,
@@ -1019,6 +1023,19 @@ def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any
     return {record.dimension_id: _dimension_matrix_entry(record) for record in records}
 
 
+def _dataset_coverage_from_dimensions(*dimension_statuses: str | None) -> CoverageStatus:
+    statuses = {status for status in dimension_statuses if status is not None}
+    if CoverageStatus.AVAILABLE.value in statuses:
+        return CoverageStatus.AVAILABLE
+    if CoverageStatus.RUNTIME_FAILED.value in statuses:
+        return CoverageStatus.RUNTIME_FAILED
+    if CoverageStatus.SOURCE_GAP.value in statuses:
+        return CoverageStatus.SOURCE_GAP
+    if statuses and statuses == {CoverageStatus.NOT_APPLICABLE.value}:
+        return CoverageStatus.NOT_APPLICABLE
+    return CoverageStatus.SOURCE_GAP
+
+
 def _shared_snapshot_sections(
     payloads: dict[str, dict[str, Any]], *, surfaced_dimension_coverage: dict[str, str]
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -1195,9 +1212,15 @@ def _build_shared_snapshot(
     )
 
     datasets = {
-        "market_data": CoverageStatus.AVAILABLE if market_data else CoverageStatus.SOURCE_GAP,
-        "financial_data": CoverageStatus.AVAILABLE if financial_data else CoverageStatus.SOURCE_GAP,
-        "news_or_sentiment": CoverageStatus.AVAILABLE if news_or_sentiment else CoverageStatus.SOURCE_GAP,
+        "market_data": _dataset_coverage_from_dimensions(
+            *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D1", "D2", "D8", "D17"])
+        ),
+        "financial_data": _dataset_coverage_from_dimensions(
+            *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D3", "D4", "D5", "D6", "D7", "D12", "D14", "D15"])
+        ),
+        "news_or_sentiment": _dataset_coverage_from_dimensions(
+            *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D9", "D10", "D11", "D16"])
+        ),
     }
 
     return SharedSnapshot(
