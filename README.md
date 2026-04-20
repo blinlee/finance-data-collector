@@ -26,7 +26,8 @@ Current CLI command families:
 
 Important honesty notes:
 
-- D13 remains intentionally `deferred_runtime`
+- D13 persists as a real `not_applicable` artifact with surfaced `delivery_class = conditional_must_implement`
+- representative runs currently return `artifact_count = 17`, including the persisted D13 artifact
 - digest-first dimensions (`D9`, `D10`, `D11`, `D16`) persist Markdown + JSON sidecar pairs
 - gated / partial / degraded providers stay visible in runtime metadata instead of being silently promoted
 - `shared/shared_canonical_identity_registry.json` is a shared cross-run registry, not a per-run duplicate
@@ -105,6 +106,7 @@ Use `status` to inspect:
 
 - `coverage_summary`
 - `dimension_matrix`
+- per-dimension `delivery_class`
 - per-dimension `runtime_state`
 - indexed artifact ids for the run
 
@@ -147,6 +149,7 @@ artifacts/
     ├── shared_snapshot.json
     ├── dimensions/
     │   ├── D1_quote_snapshot.json
+    │   ├── D13_commodity_special.json
     │   ├── D9_news_events.md
     │   ├── D9_news_events_index.json
     │   └── ...
@@ -160,7 +163,7 @@ Notes:
 - `shared_snapshot.json` is a compact cross-dimension summary; it references the shared registry but is not required for dimension lookup
 - `shared/shared_canonical_identity_registry.json` is shared across runs and updated as new targets are normalized
 - digest-first dimensions are indexed by sidecar JSON, not by the Markdown digest
-- D13 stays visible in `dimension_matrix` but does not materialize a runtime file in P1
+- D13 persists as `dimensions/D13_commodity_special.json`; it stays visible in `dimension_matrix` with `delivery_class = conditional_must_implement` and `runtime_state = not_applicable`
 
 ## Local verification
 

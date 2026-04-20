@@ -30,6 +30,35 @@ def test_runtime_docs_describe_latest_run_and_shared_registry_truthfully():
     assert "latest run" in text.lower()
 
 
+def test_active_entry_docs_match_persisted_d13_runtime_truth():
+    readme = Path("README.md").read_text()
+    skill = Path("SKILL.md").read_text()
+
+    assert "D13 persists as a real `not_applicable` artifact with surfaced `delivery_class = conditional_must_implement`" in readme
+    assert "representative runs currently return `artifact_count = 17`, including the persisted D13 artifact" in readme
+    assert "per-dimension `delivery_class`" in readme
+    assert "dimensions/D13_commodity_special.json" in readme
+    assert "runtime_state = not_applicable" in readme
+    assert "deferred_runtime" not in readme
+    assert "planned_ref" not in readme
+    assert "planned_path" not in readme
+    assert "does not materialize a runtime file" not in readme
+
+    assert "run the representative 17-artifact collection flow" in skill
+    assert "Explaining honesty states such as `source_gap` and `not_applicable`." in skill
+    assert "Read `delivery_class`, `runtime_state`, `coverage_status`, and provider-governance metadata together." in skill
+    assert "`D13` surfaces `delivery_class = conditional_must_implement` and `runtime_state = not_applicable` in the current runtime." in skill
+    assert (
+        "`locate` / `read` / `explain` resolve a real `dimensions/D13_commodity_special.json` artifact for D13; "
+        "this is a persisted scope-truth artifact, not a planned placeholder."
+    ) in skill
+    assert "A representative `run` returns **17 indexed artifacts**, including the persisted D13 `not_applicable` artifact." in skill
+    assert "deferred_runtime" not in skill
+    assert "planned_ref" not in skill
+    assert "planned_path" not in skill
+    assert "**16 indexed artifacts**" not in skill
+
+
 def test_operator_docs_match_hardened_representative_runtime_truths():
     quickstart = Path("references/quickstart.md").read_text()
     limitations = Path("references/known-limitations.md").read_text()
