@@ -92,8 +92,9 @@ fdc explain 600519 D13 --out artifacts
 
 Representative expectations:
 
-- `D1/D2/D3/D4/D5/D8/D14/D16/D17` now default to `available + real_fetch` with real public-provider attempts recorded in runtime metadata
-- `D9/D10/D11/D12` stay honest as `not_attempted_yet` until their provider-backed route is actually restored
+- `D1/D2/D3/D4/D5/D8/D14` now default to `available + real_fetch` with real public-provider attempts recorded in runtime metadata
+- `D16/D17` now default to `partial + real_fetch`; status/read/explain agree on the same partial truth instead of claiming `available + source_gap`
+- `D6/D7/D9/D10/D11/D12` stay honest as `not_attempted_yet` until their provider-backed route is actually restored
 - `D13` persists as a `not_applicable` artifact with a real ref/path, because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 - `D15` follows a split contract: mapped CN A-share names can surface `source_gap` or `available`, while unmapped CN A-share names (including `600519` in the current fixture set) surface `not_applicable` because convertible bond mapping is unavailable
 
@@ -107,7 +108,8 @@ fdc explain 00700.HK D6 --out artifacts
 
 Representative expectations:
 
-- `D1/D2/D3/D4/D5/D8/D14/D16/D17` now default to `available + real_fetch` for the HK representative path as well
+- `D1/D2/D3/D4/D5/D8/D14` now default to `available + real_fetch` for the HK representative path as well
+- `D16/D17` stay `partial + real_fetch` for the HK path as well
 - `D6` still surfaces `gated_before_enablement` and is not mislabeled as a successful fetch
 - `D10` currently surfaces `not_attempted_yet`
 - `D7` and `D15` are `not_applicable`
@@ -125,7 +127,7 @@ Representative expectations:
 
 - `D3`, `D6`, `D7`, `D10`, and `D15` are `not_applicable`
 - unrecovered market data / valuation routes now surface `not_attempted_yet` rather than pretending `source_gap` is a successful baseline
-- `D16` and `D17` still provide real-fetch external context / global regime coverage
+- `D16` and `D17` still provide real-fetch external context / global regime coverage, but they currently surface as honest `partial` rather than pretending the frozen floor is complete
 - `D13` persists as `not_applicable` because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 
 ## CN ETF (`510300`, `SH510300`)
@@ -140,7 +142,7 @@ Representative expectations:
 
 - unrecovered ETF routes now surface `not_attempted_yet` rather than being counted as `source_gap` success
 - `D15` is `not_applicable`
-- `D16` and `D17` still provide real-fetch external context / global regime coverage
+- `D16` and `D17` still provide real-fetch external context / global regime coverage, but they currently surface as honest `partial` rather than pretending the frozen floor is complete
 - `D13` persists as `not_applicable` because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 - ETF flow fallback context can mention a governance-gated route without auto-enabling it
 

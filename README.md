@@ -28,7 +28,7 @@ Important honesty notes:
 
 - D13 persists as a real `not_applicable` artifact with surfaced `delivery_class = conditional_must_implement`
 - representative runs currently return `artifact_count = 17`, including the persisted D13 artifact
-- A/H default runs now restore real-fetch coverage for the core path (`D1`, `D2`, `D3`, `D4`, `D5`, `D8`, `D14`, `D16`, `D17`) instead of treating `source_gap` as the baseline success case
+- A/H default runs now restore real-fetch coverage for the core equity path (`D1`, `D2`, `D3`, `D4`, `D5`, `D8`, `D14`), while `D16` / `D17` surface honest `partial + real_fetch` instead of contradictory `available + source_gap`
 - digest-first dimensions (`D9`, `D10`, `D11`, `D16`) persist Markdown + JSON sidecar pairs
 - non-restored routes surface `not_attempted_yet`, `gated_before_enablement`, or `not_applicable` honestly instead of being silently promoted
 - `shared/shared_canonical_identity_registry.json` is a shared cross-run registry, not a per-run duplicate
@@ -100,8 +100,8 @@ Typical response fields:
 
 Representative A/H acceptance today:
 
-- `fdc status 600519` should show `real_fetch + available` for `D1/D2/D3/D4/D5/D8/D14/D16/D17`
-- `fdc status 00700.HK` should show the same core real-fetch path, while keeping `D6 = gated_before_enablement` and `D7/D15 = not_applicable`
+- `fdc status 600519` should show `real_fetch + available` for `D1/D2/D3/D4/D5/D8/D14`, with `D16/D17 = partial + real_fetch`
+- `fdc status 00700.HK` should show the same core real-fetch path, keep `D16/D17 = partial + real_fetch`, and preserve `D6 = gated_before_enablement` with `D7/D15 = not_applicable`
 - generated rule packets now backfill `key_metrics` and `sub_analyses` from real runtime outputs
 
 ### Check run status

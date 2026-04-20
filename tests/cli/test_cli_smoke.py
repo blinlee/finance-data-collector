@@ -45,7 +45,7 @@ def test_active_entry_docs_match_persisted_d13_runtime_truth():
     assert "does not materialize a runtime file" not in readme
 
     assert "run the representative 17-artifact collection flow" in skill
-    assert "Explaining honesty states such as `source_gap` and `not_applicable`." in skill
+    assert "Explaining honesty states such as `partial`, `source_gap`, and `not_applicable`." in skill
     assert "Read `delivery_class`, `runtime_state`, `coverage_status`, and provider-governance metadata together." in skill
     assert "`D13` surfaces `delivery_class = conditional_must_implement` and `runtime_state = not_applicable` in the current runtime." in skill
     assert (
@@ -65,7 +65,7 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     artifact_interpretation = Path("references/artifact-interpretation.md").read_text()
 
     assert "artifact_count` (currently `17`, including the persisted D13 `not_applicable` artifact)" in quickstart
-    assert "most default-enabled dimensions currently surface `source_gap` with `real_fetch`" in quickstart
+    assert "`D16/D17` now default to `partial + real_fetch`; status/read/explain agree on the same partial truth instead of claiming `available + source_gap`" in quickstart
     assert (
         "`D13` persists as a `not_applicable` artifact with a real ref/path, because commodity-special semantics "
         "are outside the current frozen v2 A/H runtime scope"
@@ -76,9 +76,9 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
         "because convertible bond mapping is unavailable"
     ) in quickstart
     assert "fdc read 600519 rule_packet:technical_analyst --out artifacts" in quickstart
-    assert "`D6` currently surfaces `gated_before_enablement`" in quickstart
-    assert "`D4`, `D7`, and `D10` currently surface `source_gap`" in quickstart
-    assert "`D16` and `D17` also surface attempted-provider `source_gap` via `fred` and `local_derived`" in quickstart
+    assert "`D6/D7/D9/D10/D11/D12` stay honest as `not_attempted_yet`" in quickstart
+    assert "`D6` still surfaces `gated_before_enablement` and is not mislabeled as a successful fetch" in quickstart
+    assert "`D16/D17` now default to `partial + real_fetch`" in quickstart
     assert "deferred_runtime" not in quickstart
     assert "planned_ref" not in quickstart
     assert "planned_path" not in quickstart
@@ -89,14 +89,13 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     assert "dimensions/D13_commodity_special.json" in limitations
     assert "commodity-special semantics are outside the current frozen v2 A/H runtime scope" in limitations
     assert "`D6` fund flow currently surfaces `gated_before_enablement`" in limitations
-    assert "`D4` currently surfaces `source_gap`" in limitations
-    assert "`D4`, `D7`, `D10` currently surface `source_gap`" in limitations
-    assert "most default-enabled mainline dimensions currently surface attempted-provider `source_gap`" in limitations
+    assert "the restored core path (`D1/D2/D3/D4/D5/D8/D14`) now surfaces `available + real_fetch`" in limitations
+    assert "`D16` / `D17` currently surface honest `partial + real_fetch`" in limitations
     assert (
         "`D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; "
         "unmapped CN A-share names surface `not_applicable`"
     ) in limitations
-    assert "`D16` / `D17` default routes now map to `fred` / `local_derived`" in limitations
+    assert "D17 retains explicit `block_coverage` for the frozen floor" in limitations
     assert "deferred_runtime" not in limitations
     assert "planned_ref" not in limitations
     assert "planned_path" not in limitations
@@ -176,14 +175,14 @@ def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert payload["action"] == "status"
-    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "source_gap"
+    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
     assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
-    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["akshare"]
-    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["akshare"]
+    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["eastmoney_public", "tencent_quote"]
+    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["eastmoney_public"]
     assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
     assert payload["dimension_matrix"]["D13"]["delivery_class"] == "conditional_must_implement"
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
-    assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "real_fetch"
+    assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
     assert payload["dimension_matrix"]["D13"]["ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D13"]["path"] == "dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D13"]["missing_reasons"] == [
@@ -290,10 +289,10 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     payload = json.loads(result.stdout)
     assert payload["artifact_id"] == "D1.quote_snapshot"
     assert "preview" in payload
-    assert payload["preview"]["coverage_status"] == "source_gap"
+    assert payload["preview"]["coverage_status"] == "available"
     assert payload["preview"]["runtime_mode"] == "real_fetch"
-    assert payload["preview"]["attempted_providers"] == ["akshare"]
-    assert payload["preview"]["source_providers"] == ["akshare"]
+    assert payload["preview"]["attempted_providers"] == ["eastmoney_public", "tencent_quote"]
+    assert payload["preview"]["source_providers"] == ["eastmoney_public"]
     assert payload["preview"]["fixture_source_providers"] == []
     assert payload["preview"]["data_keys"] == ["quote_snapshot", "trading_session"]
     assert "data" not in payload
@@ -339,8 +338,8 @@ def test_cli_dimension_lookup_uses_artifact_index_without_shared_snapshot(runner
 
     assert read_payload["dimension_id"] == "D1"
     assert read_payload["ref"] == locate_payload["ref"]
-    assert read_payload["preview"]["coverage_status"] == "source_gap"
+    assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
 
     assert explain_payload["dimension_id"] == "D1"
     assert explain_payload["ref"] == locate_payload["ref"]
-    assert explain_payload["runtime_state"] == "source_gap"
+    assert explain_payload["runtime_state"] == "not_attempted_yet"

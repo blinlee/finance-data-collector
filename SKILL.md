@@ -20,7 +20,7 @@ Use this project as a thin control plane over local artifacts. Do not treat CLI 
 - Checking per-dimension runtime state without loading every artifact body.
 - Locating the exact local artifact file for downstream use.
 - Reading compact previews instead of bulk payloads.
-- Explaining honesty states such as `source_gap` and `not_applicable`.
+- Explaining honesty states such as `partial`, `source_gap`, and `not_applicable`.
 
 ## Supported target families
 
@@ -61,6 +61,7 @@ The CLI exposes six command families:
 Read `delivery_class`, `runtime_state`, `coverage_status`, and provider-governance metadata together.
 
 - `available`: the dimension produced a usable runtime artifact.
+- `partial`: the dimension produced usable but incomplete coverage; read it as an honest partial, not as a hidden success or a total miss.
 - `source_gap`: the primary path did not produce usable coverage. This is an explicit honest miss, not silent success.
 - `not_applicable`: the dimension does not apply to the current target semantics in P1. Do not rewrite this into `source_gap`.
 - `D13` surfaces `delivery_class = conditional_must_implement` and `runtime_state = not_applicable` in the current runtime.

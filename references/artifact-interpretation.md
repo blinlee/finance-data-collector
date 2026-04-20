@@ -116,11 +116,12 @@ Always read these fields together:
 Interpretation:
 
 - `available` — usable artifact exists
+- `partial` — usable artifact exists, but the frozen coverage floor is still incomplete
 - `source_gap` — route ran but did not yield usable coverage
 - `not_applicable` — dimension is intentionally out of scope for this target semantics, but can still persist as a real artifact when the runtime records that scope truth explicitly
 
 Do **not** infer success from path existence alone.
-A digest can exist while still honestly reporting `source_gap` or `not_applicable` in its sidecar.
+A digest can exist while still honestly reporting `partial`, `source_gap`, or `not_applicable` in its sidecar.
 
 ## Persisted scope-limit example: `D13`
 

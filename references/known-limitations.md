@@ -73,7 +73,7 @@ Implications:
 
 - do not promote it into the default run path
 - D6 can mention it as withheld fallback context for ETF flow coverage
-- D17 can surface it in `provider_governance` / `unresolved_items`
+- D17 can surface it in `provider_governance` / `unresolved_items` / `block_coverage`
 - its presence in metadata is not permission to auto-activate it
 
 ## 6. Partial routes stay visibly partial
@@ -114,19 +114,23 @@ Representative limits by target family:
   - `D7` market structure: `not_applicable`
   - `D15` convertible linkage: `not_applicable`
   - `D6` fund flow currently surfaces `gated_before_enablement`
-  - `D10` currently surfaces `source_gap`
+  - `D9/D10/D11/D12` still surface `not_attempted_yet`
+  - `D16/D17` currently surface honest `partial + real_fetch`
 - **CN index**
   - `D3`, `D6`, `D7`, `D10`, `D15`: `not_applicable`
-  - `D4` currently surfaces `source_gap`
+  - the unrecovered market / valuation route family surfaces `not_attempted_yet` rather than being flattened into `source_gap` success
+  - `D16/D17` currently surface honest `partial + real_fetch`
 - **CN ETF**
   - `D15`: `not_applicable`
-  - `D4`, `D7`, `D10` currently surface `source_gap`
+  - unrecovered ETF-facing routes surface `not_attempted_yet`
+  - `D16/D17` currently surface honest `partial + real_fetch`
 - **A-share equity**
-  - most default-enabled mainline dimensions currently surface attempted-provider `source_gap`
+  - the restored core path (`D1/D2/D3/D4/D5/D8/D14`) now surfaces `available + real_fetch`
+  - `D9/D10/D11/D12` still surface `not_attempted_yet`
   - `D13` persists as `not_applicable`; keep operator wording on the frozen v2 A/H runtime scope limit rather than a generic target-class mismatch
   - `D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; unmapped CN A-share names surface `not_applicable`
   - when `D15` is `not_applicable` because mapping is unavailable, keep operator wording on the mapping limitation rather than a generic target-class mismatch
-  - `D16` / `D17` default routes now map to `fred` / `local_derived`, not a demo fixture
+  - `D16` / `D17` currently surface honest `partial + real_fetch`, and D17 retains explicit `block_coverage` for the frozen floor
 
 ## 9. Digest surfaces are intentionally compact
 
@@ -155,6 +159,7 @@ D17 intentionally retains:
 - eight required data blocks
 - provider-governance metadata
 - unresolved items for partial / gated coverage
+- explicit `block_coverage` for the frozen floor
 - locally derived relative-value factors through `local_derived`
 
 Do not rewrite D17 into a generic macro summary that hides governance semantics.
