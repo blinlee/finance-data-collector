@@ -413,6 +413,50 @@ def test_d8_malformed_payload_degrades_to_honest_source_gap(
     ("builder", "target_fixture", "payload", "expected_data", "expected_reason"),
     [
         (
+            build_d6,
+            "fake_a_share_equity",
+            {"flow_snapshot": {"note": "temporarily unavailable"}},
+            {
+                "flow_snapshot": {},
+                "period_flows": {},
+                "participant_breakdown": {},
+            },
+            "public fund flow route did not return usable data",
+        ),
+        (
+            build_d6,
+            "fake_a_share_equity",
+            {"participant_breakdown": {"status": "temporarily unavailable"}},
+            {
+                "flow_snapshot": {},
+                "period_flows": {},
+                "participant_breakdown": {},
+            },
+            "public fund flow route did not return usable data",
+        ),
+        (
+            build_d7,
+            "fake_a_share_equity",
+            {"order_book": {"note": "temporarily unavailable"}},
+            {
+                "order_book": {},
+                "auction_snapshot": {},
+                "microstructure_signals": {},
+            },
+            "public market-structure route did not return usable data",
+        ),
+        (
+            build_d7,
+            "fake_a_share_equity",
+            {"microstructure_signals": {"status": "temporarily unavailable"}},
+            {
+                "order_book": {},
+                "auction_snapshot": {},
+                "microstructure_signals": {},
+            },
+            "public market-structure route did not return usable data",
+        ),
+        (
             build_d8,
             "fake_index_target",
             {"heat_snapshot": {"note": "temporarily unavailable"}},
@@ -460,7 +504,7 @@ def test_d8_malformed_payload_degrades_to_honest_source_gap(
         ),
     ],
 )
-def test_d8_d14_note_or_status_only_payloads_do_not_report_available(
+def test_d6_d7_d8_d14_note_or_status_only_payloads_do_not_report_available(
     request: pytest.FixtureRequest,
     as_of: datetime,
     builder,
@@ -500,6 +544,36 @@ def test_d8_d14_note_or_status_only_payloads_do_not_report_available(
             "public industry/context route did not return usable data",
         ),
         (
+            build_d6,
+            "fake_a_share_equity",
+            {
+                "flow_snapshot": {"main_force_net_inflow": "Representative fund flow"},
+                "period_flows": {"5d": "sample/demo period flow"},
+                "participant_breakdown": {"northbound": "demo placeholder participant"},
+            },
+            {
+                "flow_snapshot": {},
+                "period_flows": {},
+                "participant_breakdown": {},
+            },
+            "public fund flow route did not return usable data",
+        ),
+        (
+            build_d7,
+            "fake_a_share_equity",
+            {
+                "order_book": {"bid_1": "Representative order book"},
+                "auction_snapshot": {"phase": "sample/demo auction"},
+                "microstructure_signals": {"spread_bps": "demo placeholder spread"},
+            },
+            {
+                "order_book": {},
+                "auction_snapshot": {},
+                "microstructure_signals": {},
+            },
+            "public market-structure route did not return usable data",
+        ),
+        (
             build_d8,
             "fake_index_target",
             {
@@ -532,7 +606,7 @@ def test_d8_d14_note_or_status_only_payloads_do_not_report_available(
         ),
     ],
 )
-def test_d5_d8_d14_representative_literals_degrade_to_honest_source_gap(
+def test_d5_d6_d7_d8_d14_representative_literals_degrade_to_honest_source_gap(
     request: pytest.FixtureRequest,
     as_of: datetime,
     builder,

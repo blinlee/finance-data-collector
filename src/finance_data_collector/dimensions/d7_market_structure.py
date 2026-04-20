@@ -7,10 +7,10 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
 D7_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -75,9 +75,9 @@ def build_d7(
         )
 
     projected = {
-        "order_book": mapping_or_empty(order_book),
-        "auction_snapshot": mapping_or_empty(auction_snapshot),
-        "microstructure_signals": mapping_or_empty(microstructure_signals),
+        "order_book": clean_public_mapping(order_book),
+        "auction_snapshot": clean_public_mapping(auction_snapshot),
+        "microstructure_signals": clean_public_mapping(microstructure_signals),
     }
     coverage_status = CoverageStatus.AVAILABLE if any(projected.values()) else CoverageStatus.SOURCE_GAP
     missing_reasons = []
@@ -94,6 +94,6 @@ def build_d7(
         coverage_status=coverage_status,
         source_providers=D7_PUBLIC_ADAPTER.source_providers,
         data=projected,
-        derived_metrics=derived_metrics,
+        derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
     )

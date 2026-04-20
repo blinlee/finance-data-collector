@@ -40,6 +40,13 @@ _DEMO_CONTEXT_TOKENS = {
     "value",
     "volume",
 }
+_META_ONLY_PUBLIC_KEYS = {
+    "detail",
+    "message",
+    "note",
+    "reason",
+    "status",
+}
 
 
 def build_ah_public_route(
@@ -131,6 +138,8 @@ def _clean_public_value(value: Any) -> Any | None:
             if normalized_item in (None, {}, []):
                 continue
             cleaned[str(key)] = normalized_item
+        if cleaned and set(cleaned).issubset(_META_ONLY_PUBLIC_KEYS):
+            return None
         return cleaned or None
 
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):

@@ -140,6 +140,38 @@ def test_d12_futures_target_can_retain_futures_rule_metadata(as_of: datetime):
     assert artifact.data["futures_rule_metadata"]["price_limit"] == "10%"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"event_metadata": {"status": "temporarily unavailable"}},
+        {"rule_metadata": {"note": "temporarily unavailable"}},
+        {
+            "event_metadata": {"earnings_window": "Representative event metadata"},
+            "rule_metadata": {"trading_rule": "sample/demo rule metadata"},
+        },
+    ],
+)
+def test_d12_meta_only_or_representative_payloads_degrade_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    payload: dict[str, object],
+):
+    artifact = build_d12(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        **payload,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public event/rule metadata route did not return usable data"]
+    assert artifact.data == {
+        "event_metadata": {},
+        "rule_metadata": {},
+        "futures_rule_metadata": {},
+    }
+
+
 def test_d14_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext, as_of: datetime):
     artifact = build_d14_from_public(
         fake_a_share_equity,
@@ -182,17 +214,15 @@ def test_d15_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext,
     assert artifact.sources[0].provider_id == D15_PUBLIC_ADAPTER.provider_id
 
 
-def test_d15_without_mapping_for_cn_a_equity_stays_honest_as_source_gap(
+def test_d15_without_mapping_for_cn_a_equity_is_not_applicable(
     fake_a_share_equity_without_cbond: TargetContext,
     as_of: datetime,
 ):
     artifact = build_d15(fake_a_share_equity_without_cbond, run_id="run_demo_001", as_of=as_of)
 
-    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
-    assert artifact.state.missing_reasons == [
-        "convertible bond mapping could not be resolved for this CN A-share target"
-    ]
-    assert artifact.state.uncertainty_flags == ["convertible_mapping_unresolved"]
+    assert artifact.coverage_status is CoverageStatus.NOT_APPLICABLE
+    assert artifact.state.uncertainty_flags == []
+    assert artifact.sources == []
     assert artifact.data == {
         "convertible_mapping": {},
         "linkage_snapshot": {},

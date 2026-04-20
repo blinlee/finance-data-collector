@@ -123,9 +123,9 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     assert payload["dimension_matrix"]["D13"]["path"] is None
     assert payload["dimension_matrix"]["D13"]["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D13"]["planned_path"] == "dimensions/D13_commodity_special.json"
-    assert payload["dimension_matrix"]["D15"]["runtime_state"] == "source_gap"
-    assert payload["dimension_matrix"]["D15"]["attempted_providers"] == ["akshare"]
-    assert payload["dimension_matrix"]["D15"]["source_providers"] == ["akshare"]
+    assert payload["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
+    assert payload["dimension_matrix"]["D15"]["attempted_providers"] == []
+    assert payload["dimension_matrix"]["D15"]["source_providers"] == []
 
 
 def test_cli_deferred_dimension_keeps_planned_metadata_off_real_locators(runner: CliRunner, tmp_path):
@@ -170,13 +170,13 @@ def test_cli_status_keeps_unknown_cn_a_convertible_mapping_honest(runner: CliRun
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     d15_payload = payload["dimension_matrix"]["D15"]
-    assert d15_payload["runtime_state"] == "source_gap"
-    assert d15_payload["attempted_providers"] == ["akshare"]
-    assert d15_payload["source_providers"] == ["akshare"]
+    assert d15_payload["runtime_state"] == "not_applicable"
+    assert d15_payload["attempted_providers"] == []
+    assert d15_payload["source_providers"] == []
     assert d15_payload["missing_reasons"] == [
-        "convertible bond mapping could not be resolved for this CN A-share target"
+        "convertible bond mapping is not available for this target, so convertible linkage is not applicable in P1"
     ]
-    assert d15_payload["uncertainty_flags"] == ["convertible_mapping_unresolved"]
+    assert d15_payload["uncertainty_flags"] == []
 
 
 def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliRunner, tmp_path):

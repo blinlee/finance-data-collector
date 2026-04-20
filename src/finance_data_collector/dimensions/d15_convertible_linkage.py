@@ -7,10 +7,10 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
 D15_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -52,6 +52,7 @@ def _build_not_applicable_d15(
     run_id: str,
     as_of: datetime | None,
     empty_shape: Mapping[str, Any],
+    missing_reason: str = "convertible linkage semantics are not established for this target in P1",
 ) -> StructuredDimensionArtifact:
     return build_structured_artifact(
         dimension_id="D15",
@@ -62,30 +63,7 @@ def _build_not_applicable_d15(
         as_of=as_of,
         coverage_status=CoverageStatus.NOT_APPLICABLE,
         data=empty_shape,
-        missing_reasons=["convertible linkage semantics are not established for this target in P1"],
-    )
-
-
-
-def _build_unresolved_mapping_d15(
-    target_context: TargetContext,
-    *,
-    run_id: str,
-    as_of: datetime | None,
-    empty_shape: Mapping[str, Any],
-) -> StructuredDimensionArtifact:
-    return build_structured_artifact(
-        dimension_id="D15",
-        slug="convertible_bond_linkage",
-        title="Convertible Bond Linkage",
-        target_context=target_context,
-        run_id=run_id,
-        as_of=as_of,
-        coverage_status=CoverageStatus.SOURCE_GAP,
-        source_providers=D15_PUBLIC_ADAPTER.source_providers,
-        data=empty_shape,
-        missing_reasons=["convertible bond mapping could not be resolved for this CN A-share target"],
-        uncertainty_flags=["convertible_mapping_unresolved"],
+        missing_reasons=[missing_reason],
     )
 
 
@@ -112,19 +90,20 @@ def build_d15(
             empty_shape=empty_shape,
         )
 
-    mapping_payload = mapping_or_empty(convertible_mapping)
+    mapping_payload = clean_public_mapping(convertible_mapping)
     if not mapping_payload:
-        return _build_unresolved_mapping_d15(
+        return _build_not_applicable_d15(
             target_context,
             run_id=run_id,
             as_of=as_of,
             empty_shape=empty_shape,
+            missing_reason="convertible bond mapping is not available for this target, so convertible linkage is not applicable in P1",
         )
 
     projected = {
         "convertible_mapping": mapping_payload,
-        "linkage_snapshot": mapping_or_empty(linkage_snapshot),
-        "arbitrage_context": mapping_or_empty(arbitrage_context),
+        "linkage_snapshot": clean_public_mapping(linkage_snapshot),
+        "arbitrage_context": clean_public_mapping(arbitrage_context),
     }
     has_coverage = bool(projected["linkage_snapshot"] or projected["arbitrage_context"])
     coverage_status = CoverageStatus.AVAILABLE if has_coverage else CoverageStatus.SOURCE_GAP
@@ -142,6 +121,6 @@ def build_d15(
         coverage_status=coverage_status,
         source_providers=D15_PUBLIC_ADAPTER.source_providers,
         data=projected,
-        derived_metrics=derived_metrics,
+        derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
     )

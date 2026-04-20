@@ -33,9 +33,9 @@ def test_run_collection_preserves_required_runtime_order_and_returns_lightweight
 
     status = status_for_run(result["run_id"], root=tmp_path)
     assert status["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
-    assert status["dimension_matrix"]["D15"]["runtime_state"] == "source_gap"
-    assert status["dimension_matrix"]["D15"]["attempted_providers"] == ["akshare"]
-    assert status["dimension_matrix"]["D15"]["source_providers"] == ["akshare"]
+    assert status["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
+    assert status["dimension_matrix"]["D15"]["attempted_providers"] == []
+    assert status["dimension_matrix"]["D15"]["source_providers"] == []
 
 
 def test_run_collection_can_optionally_cut_a_rule_packet(tmp_path):
@@ -50,19 +50,19 @@ def test_run_collection_can_optionally_cut_a_rule_packet(tmp_path):
     assert len(packet["input_refs"]["artifacts"]) == result["artifact_count"]
 
 
-def test_run_collection_keeps_unknown_cn_a_convertible_mapping_as_source_gap(tmp_path):
+def test_run_collection_keeps_unknown_cn_a_convertible_mapping_as_not_applicable(tmp_path):
     result = run_collection("SZ000001", root=tmp_path)
 
     status = status_for_run(result["run_id"], root=tmp_path)
     d15_status = status["dimension_matrix"]["D15"]
 
-    assert d15_status["runtime_state"] == "source_gap"
-    assert d15_status["attempted_providers"] == ["akshare"]
-    assert d15_status["source_providers"] == ["akshare"]
+    assert d15_status["runtime_state"] == "not_applicable"
+    assert d15_status["attempted_providers"] == []
+    assert d15_status["source_providers"] == []
     assert d15_status["missing_reasons"] == [
-        "convertible bond mapping could not be resolved for this CN A-share target"
+        "convertible bond mapping is not available for this target, so convertible linkage is not applicable in P1"
     ]
-    assert d15_status["uncertainty_flags"] == ["convertible_mapping_unresolved"]
+    assert d15_status["uncertainty_flags"] == []
 
 
 def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(tmp_path):

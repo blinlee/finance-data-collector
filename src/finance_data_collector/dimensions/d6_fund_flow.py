@@ -7,10 +7,10 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import clean_public_mapping
 from finance_data_collector.providers.governance import build_fallback_context
 
 
@@ -70,9 +70,9 @@ def build_d6(
             missing_reasons=["fund flow semantics do not apply to index targets in P1"],
         )
 
-    flow_payload = mapping_or_empty(flow_snapshot)
-    period_payload = mapping_or_empty(period_flows)
-    participant_payload = mapping_or_empty(participant_breakdown)
+    flow_payload = clean_public_mapping(flow_snapshot)
+    period_payload = clean_public_mapping(period_flows)
+    participant_payload = clean_public_mapping(participant_breakdown)
     has_flow_data = bool(flow_payload or period_payload or participant_payload)
 
     coverage_status = CoverageStatus.AVAILABLE if has_flow_data else CoverageStatus.SOURCE_GAP
@@ -106,7 +106,7 @@ def build_d6(
             "period_flows": period_payload,
             "participant_breakdown": participant_payload,
         },
-        derived_metrics=derived_metrics,
+        derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
         uncertainty_flags=uncertainty_flags,
         fallback=fallback,

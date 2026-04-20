@@ -83,15 +83,16 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     dimension_matrix = status_payload["dimension_matrix"]
     _assert_dimension_states(
         dimension_matrix,
-        source_gap=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D15", "D16", "D17"],
+        source_gap=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
+        not_applicable=["D15"],
     )
     assert dimension_matrix["D1"]["runtime_mode"] == "real_fetch"
     assert dimension_matrix["D1"]["attempted_providers"] == ["akshare"]
     assert dimension_matrix["D1"]["source_providers"] == ["akshare"]
     assert dimension_matrix["D1"]["fixture_source_providers"] == []
     assert dimension_matrix["D15"]["applicability_code"] == "C"
-    assert dimension_matrix["D15"]["attempted_providers"] == ["akshare"]
-    assert dimension_matrix["D15"]["source_providers"] == ["akshare"]
+    assert dimension_matrix["D15"]["attempted_providers"] == []
+    assert dimension_matrix["D15"]["source_providers"] == []
     assert dimension_matrix["D16"]["attempted_providers"] == ["fred"]
     assert dimension_matrix["D16"]["source_providers"] == []
     assert dimension_matrix["D17"]["attempted_providers"] == ["local_derived"]

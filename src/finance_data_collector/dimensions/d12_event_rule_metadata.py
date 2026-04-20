@@ -7,10 +7,10 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import AssetType, CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
 D12_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -54,9 +54,9 @@ def build_d12(
 ) -> StructuredDimensionArtifact:
     is_futures_target = target_context.asset_type is AssetType.FUTURES
     projected = {
-        "event_metadata": mapping_or_empty(event_metadata),
-        "rule_metadata": mapping_or_empty(rule_metadata),
-        "futures_rule_metadata": mapping_or_empty(futures_rule_metadata) if is_futures_target else {},
+        "event_metadata": clean_public_mapping(event_metadata),
+        "rule_metadata": clean_public_mapping(rule_metadata),
+        "futures_rule_metadata": clean_public_mapping(futures_rule_metadata) if is_futures_target else {},
     }
     has_payload = any(projected.values())
     coverage_status = CoverageStatus.AVAILABLE if has_payload else CoverageStatus.SOURCE_GAP
@@ -74,6 +74,6 @@ def build_d12(
         coverage_status=coverage_status,
         source_providers=D12_PUBLIC_ADAPTER.source_providers,
         data=projected,
-        derived_metrics=derived_metrics,
+        derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
     )
