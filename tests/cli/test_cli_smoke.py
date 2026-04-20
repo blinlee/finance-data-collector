@@ -33,6 +33,7 @@ def test_runtime_docs_describe_latest_run_and_shared_registry_truthfully():
 def test_operator_docs_match_hardened_representative_runtime_truths():
     quickstart = Path("references/quickstart.md").read_text()
     limitations = Path("references/known-limitations.md").read_text()
+    artifact_interpretation = Path("references/artifact-interpretation.md").read_text()
 
     assert "artifact_count` (currently `17`, including the persisted D13 `not_applicable` artifact)" in quickstart
     assert "most default-enabled dimensions currently surface `source_gap` with `real_fetch`" in quickstart
@@ -71,6 +72,19 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     assert "planned_ref" not in limitations
     assert "planned_path" not in limitations
     assert "no actual D13 artifact file is written" not in limitations
+
+    assert "- `D13`" in artifact_interpretation
+    assert "`D13` is part of the persisted structured-artifact set in the current runtime." in artifact_interpretation
+    assert "it appears in `dimension_matrix` with `runtime_state = not_applicable`" in artifact_interpretation
+    assert "`read` previews `coverage_status = not_applicable`" in artifact_interpretation
+    assert "dimensions/D13_commodity_special.json" in artifact_interpretation
+    assert "commodity-special semantics are outside the current frozen v2 A/H runtime scope" in artifact_interpretation
+    assert "artifact_count == 17" in artifact_interpretation
+    assert "deferred_runtime" not in artifact_interpretation
+    assert "planned_ref" not in artifact_interpretation
+    assert "planned_path" not in artifact_interpretation
+    assert "no materialized runtime artifact file for D13" not in artifact_interpretation
+    assert "artifact_count == 16" not in artifact_interpretation
 
 
 def test_cli_exposes_required_command_families(runner: CliRunner):

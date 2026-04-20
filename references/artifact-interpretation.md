@@ -41,6 +41,7 @@ Current structured-first set:
 
 - `D1`–`D8`
 - `D12`
+- `D13`
 - `D14`
 - `D15`
 - `D17`
@@ -55,6 +56,7 @@ What to expect:
 Example mental model:
 
 - `D1` / `D2` / `D3` / `D4` / `D5` / `D6` / `D7` / `D8` / `D12` / `D14` / `D15` are structured state snapshots
+- `D13` is also a persisted structured JSON artifact; in representative A/H runs it truthfully surfaces `not_applicable` because commodity-special semantics are outside the current frozen v2 scope, not because the artifact is missing
 - `D17` is also structured JSON, but includes explicit `provider_governance` and `unresolved_items` blocks instead of pretending all global inputs are equally hardened
 
 ## Digest-first dimensions
@@ -115,31 +117,26 @@ Interpretation:
 
 - `available` — usable artifact exists
 - `source_gap` — route ran but did not yield usable coverage
-- `not_applicable` — dimension is intentionally out of scope for this target semantics
-- `deferred_runtime` — dimension slot is visible, but artifact file is absent by design
+- `not_applicable` — dimension is intentionally out of scope for this target semantics, but can still persist as a real artifact when the runtime records that scope truth explicitly
 
 Do **not** infer success from path existence alone.
 A digest can exist while still honestly reporting `source_gap` or `not_applicable` in its sidecar.
 
-## Deferred runtime slots
+## Persisted scope-limit example: `D13`
 
-`D13` is intentionally deferred in the current P1 runtime.
+`D13` is part of the persisted structured-artifact set in the current runtime.
 
 What that means:
 
-- it still appears in `dimension_matrix`
-- `locate` / `read` / `explain` return `planned_ref` and `planned_path`
-- there is no materialized runtime artifact file for D13
-- the missing file is intentional, not a storage bug
+- it appears in `dimension_matrix` with `runtime_state = not_applicable`
+- `read` previews `coverage_status = not_applicable`
+- `locate` / `read` / `explain` return a real ref/path such as `runs/<run_id>/dimensions/D13_commodity_special.json` and `dimensions/D13_commodity_special.json`
+- the JSON artifact is materially written under `dimensions/`; this is a scope-truth artifact, not a planned placeholder
+- the message and `missing_reasons` explain that commodity-special semantics are outside the current frozen v2 A/H runtime scope
 
-## Artifact-count caveat
+## Artifact-count interpretation
 
-A representative run returns `artifact_count == 16` even though the runtime matrix has 17 dimensions.
-
-Reason:
-
-- D13 remains visible in the control plane
-- D13 is not materialized into an indexed artifact yet
+A representative run returns `artifact_count == 17` because the runtime now materializes indexed artifacts for all 17 dimensions, including the persisted `D13` `not_applicable` artifact.
 
 ## Rule packet interpretation
 
