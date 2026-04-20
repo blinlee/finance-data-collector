@@ -13,6 +13,28 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
+_HEAT_SNAPSHOT_FIELDS = {
+    "limit_down_count",
+    "limit_up_count",
+    "northbound_net_inflow",
+    "turnover",
+    "turnover_ratio",
+    "volume",
+}
+_BREADTH_SNAPSHOT_FIELDS = {
+    "advance_decline_ratio",
+    "advancers",
+    "decliners",
+    "new_highs",
+    "new_lows",
+}
+_SENTIMENT_PROXY_FIELDS = {
+    "margin_balance_change",
+    "put_call_ratio",
+    "sentiment_score",
+}
+
+
 D8_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
     dimension_id="D8",
     route_name="market_heat",
@@ -57,6 +79,12 @@ def build_d8(
         "breadth_snapshot": clean_public_mapping(breadth_snapshot),
         "sentiment_proxies": clean_public_mapping(sentiment_proxies),
     }
+    if not any(field in projected["heat_snapshot"] for field in _HEAT_SNAPSHOT_FIELDS):
+        projected["heat_snapshot"] = {}
+    if not any(field in projected["breadth_snapshot"] for field in _BREADTH_SNAPSHOT_FIELDS):
+        projected["breadth_snapshot"] = {}
+    if not any(field in projected["sentiment_proxies"] for field in _SENTIMENT_PROXY_FIELDS):
+        projected["sentiment_proxies"] = {}
     coverage_status = CoverageStatus.AVAILABLE if any(projected.values()) else CoverageStatus.SOURCE_GAP
     missing_reasons = []
     if coverage_status is CoverageStatus.SOURCE_GAP:

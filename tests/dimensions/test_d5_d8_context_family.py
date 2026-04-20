@@ -413,6 +413,74 @@ def test_d8_malformed_payload_degrades_to_honest_source_gap(
     ("builder", "target_fixture", "payload", "expected_data", "expected_reason"),
     [
         (
+            build_d8,
+            "fake_index_target",
+            {"heat_snapshot": {"note": "temporarily unavailable"}},
+            {
+                "heat_snapshot": {},
+                "breadth_snapshot": {},
+                "sentiment_proxies": {},
+            },
+            "public market heat route did not return usable data",
+        ),
+        (
+            build_d8,
+            "fake_index_target",
+            {"heat_snapshot": {"status": "temporarily unavailable"}},
+            {
+                "heat_snapshot": {},
+                "breadth_snapshot": {},
+                "sentiment_proxies": {},
+            },
+            "public market heat route did not return usable data",
+        ),
+        (
+            build_d14,
+            "fake_index_target",
+            {"benchmark_snapshot": {"note": "temporarily unavailable"}},
+            {
+                "target_market": "cn_a",
+                "benchmark_snapshot": {},
+                "breadth_snapshot": {},
+                "relative_strength": {},
+            },
+            "public internal benchmark route did not return usable data",
+        ),
+        (
+            build_d14,
+            "fake_index_target",
+            {"benchmark_snapshot": {"status": "temporarily unavailable"}},
+            {
+                "target_market": "cn_a",
+                "benchmark_snapshot": {},
+                "breadth_snapshot": {},
+                "relative_strength": {},
+            },
+            "public internal benchmark route did not return usable data",
+        ),
+    ],
+)
+def test_d8_d14_note_or_status_only_payloads_do_not_report_available(
+    request: pytest.FixtureRequest,
+    as_of: datetime,
+    builder,
+    target_fixture: str,
+    payload: dict[str, object],
+    expected_data: dict[str, object],
+    expected_reason: str,
+):
+    target = request.getfixturevalue(target_fixture)
+    artifact = builder(target, run_id="run_demo_001", as_of=as_of, **payload)
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == [expected_reason]
+    assert artifact.data == expected_data
+
+
+@pytest.mark.parametrize(
+    ("builder", "target_fixture", "payload", "expected_data", "expected_reason"),
+    [
+        (
             build_d5,
             "fake_a_share_equity",
             {

@@ -131,6 +131,9 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
         assert "representative" not in serialized
         assert "sample/demo" not in serialized
         assert "demo placeholder" not in serialized
+        assert "placeholder price" not in serialized
+        assert "demo data" not in serialized
+        assert "仅供演示" not in serialized
 
     registry = SharedCanonicalIdentityRegistry.model_validate_json(
         Path(tmp_path, run_payload["shared_registry_ref"]).read_text(encoding="utf-8")

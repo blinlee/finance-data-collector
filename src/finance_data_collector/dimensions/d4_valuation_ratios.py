@@ -18,6 +18,17 @@ _VALUATION_BASIS = {
     AssetType.FUND: "fund_proxy_or_product_level",
     AssetType.INDEX: "index_aggregate_or_proxy",
 }
+_VALUATION_RATIO_FIELDS = {
+    "dividend_yield",
+    "ev_ebitda",
+    "float_market_cap",
+    "market_cap",
+    "pb",
+    "pcf",
+    "pe_lyr",
+    "pe_ttm",
+    "ps_ttm",
+}
 
 D4_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
     dimension_id="D4",
@@ -67,6 +78,8 @@ def build_d4(
         )
 
     ratio_payload = clean_public_mapping(ratios)
+    if not any(field in ratio_payload for field in _VALUATION_RATIO_FIELDS):
+        ratio_payload = {}
     coverage_status = CoverageStatus.AVAILABLE if ratio_payload else CoverageStatus.SOURCE_GAP
     missing_reasons = []
     if coverage_status is CoverageStatus.SOURCE_GAP:

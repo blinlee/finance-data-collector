@@ -13,10 +13,33 @@ from finance_data_collector.providers.base import (
 )
 
 
-_REPRESENTATIVE_LITERAL_RE = re.compile(
-    r"(?:representative|sample/demo|demo placeholder|placeholder demo|for demo|示例|样例)",
+_DIRECT_PLACEHOLDER_LITERAL_RE = re.compile(
+    r"(?:\brepresentative\b|\bfor[\s/_-]*demo\b|示例|样例|仅供演示)",
     re.IGNORECASE,
 )
+_PLACEHOLDER_TOKEN_SPLIT_RE = re.compile(r"[\s/_-]+")
+_DEMO_CONTEXT_TOKENS = {
+    "benchmark",
+    "board",
+    "breadth",
+    "close",
+    "concept",
+    "data",
+    "headcount",
+    "industry",
+    "pb",
+    "pe",
+    "placeholder",
+    "price",
+    "quote",
+    "ratio",
+    "sector",
+    "sentiment",
+    "strength",
+    "turnover",
+    "value",
+    "volume",
+}
 
 
 def build_ah_public_route(
@@ -77,7 +100,18 @@ def has_placeholder_literal(value: Any) -> bool:
     normalized = " ".join(value.strip().split())
     if not normalized:
         return False
-    return bool(_REPRESENTATIVE_LITERAL_RE.search(normalized))
+    if _DIRECT_PLACEHOLDER_LITERAL_RE.search(normalized):
+        return True
+
+    tokens = [token for token in _PLACEHOLDER_TOKEN_SPLIT_RE.split(normalized.lower()) if token]
+    token_set = set(tokens)
+    if "placeholder" in token_set:
+        return True
+    if {"sample", "demo"} <= token_set:
+        return True
+    if "demo" in token_set and token_set & _DEMO_CONTEXT_TOKENS:
+        return True
+    return False
 
 
 def _clean_public_value(value: Any) -> Any | None:

@@ -386,6 +386,97 @@ def test_d1_d4_representative_literals_degrade_to_honest_source_gap(
     assert artifact.data == expected_data
 
 
+@pytest.mark.parametrize(
+    ("builder", "payload", "expected_data"),
+    [
+        (
+            build_d1,
+            {"snapshot": {"last_price": "placeholder price", "volume": "demo data"}},
+            {"quote_snapshot": {}, "trading_session": {}},
+        ),
+        (
+            build_d2,
+            {
+                "recent_bars": [{"date": "2026-04-18", "close": "sample / demo close"}],
+                "history_bars": [{"date": "2026-03-18", "close": "仅供演示"}],
+            },
+            {"recent_window": {"bars": []}, "history_window": {"bars": []}},
+        ),
+        (
+            build_d3,
+            {"basics": {"industry": "sample / demo", "employees": "仅供演示"}},
+            {"profile_type": "issuer", "issuer_basics": {}, "product_basics": {}},
+        ),
+        (
+            build_d4,
+            {"ratios": {"pe_ttm": "仅供演示", "pb": "demo-data pb"}},
+            {"valuation_basis": "issuer_direct", "ratios": {}},
+        ),
+    ],
+)
+def test_d1_d4_placeholder_variants_degrade_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    builder,
+    payload: dict[str, object],
+    expected_data: dict[str, object],
+):
+    artifact = builder(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        **payload,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons
+    assert artifact.data == expected_data
+
+
+@pytest.mark.parametrize(
+    ("builder", "payload", "expected_data"),
+    [
+        (
+            build_d3,
+            {"basics": {"note": "temporarily unavailable"}},
+            {"profile_type": "issuer", "issuer_basics": {}, "product_basics": {}},
+        ),
+        (
+            build_d3,
+            {"basics": {"status": "temporarily unavailable"}},
+            {"profile_type": "issuer", "issuer_basics": {}, "product_basics": {}},
+        ),
+        (
+            build_d4,
+            {"ratios": {"note": "temporarily unavailable"}},
+            {"valuation_basis": "issuer_direct", "ratios": {}},
+        ),
+        (
+            build_d4,
+            {"ratios": {"status": "temporarily unavailable"}},
+            {"valuation_basis": "issuer_direct", "ratios": {}},
+        ),
+    ],
+)
+def test_d3_d4_note_or_status_only_payloads_do_not_report_available(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    builder,
+    payload: dict[str, object],
+    expected_data: dict[str, object],
+):
+    artifact = builder(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        **payload,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons
+    assert artifact.data == expected_data
+
+
 def test_d1_keeps_real_quote_fields_but_prunes_representative_annotations(
     fake_a_share_equity: TargetContext,
     as_of: datetime,

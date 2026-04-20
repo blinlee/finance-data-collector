@@ -13,6 +13,22 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
+_FUNDAMENTALS_CONTENT_FIELDS = {
+    "aum",
+    "benchmark_index",
+    "business_scope",
+    "employees",
+    "fund_manager",
+    "fund_size",
+    "industry",
+    "inception_date",
+    "listing_board",
+    "manager",
+    "registered_capital",
+    "tracking_index",
+}
+
+
 D3_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
     dimension_id="D3",
     route_name="fundamentals",
@@ -39,6 +55,8 @@ def build_d3(
     basics: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
     payload = clean_public_mapping(basics)
+    if not any(field in payload for field in _FUNDAMENTALS_CONTENT_FIELDS):
+        payload = {}
 
     if target_context.asset_type is AssetType.INDEX:
         return build_structured_artifact(

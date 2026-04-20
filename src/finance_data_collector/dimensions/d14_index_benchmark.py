@@ -13,6 +13,27 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
+_BENCHMARK_SNAPSHOT_FIELDS = {
+    "benchmark_last_price",
+    "benchmark_name",
+    "benchmark_pct_change",
+    "benchmark_symbol",
+}
+_BREADTH_SNAPSHOT_FIELDS = {
+    "advance_decline_ratio",
+    "advancers",
+    "decliners",
+    "new_highs",
+    "new_lows",
+}
+_RELATIVE_STRENGTH_FIELDS = {
+    "excess_return_20d",
+    "relative_strength_score",
+    "vs_benchmark_20d",
+    "vs_benchmark_5d",
+}
+
+
 D14_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
     dimension_id="D14",
     route_name="index_benchmark",
@@ -58,6 +79,12 @@ def build_d14(
         "breadth_snapshot": clean_public_mapping(breadth_snapshot),
         "relative_strength": clean_public_mapping(relative_strength),
     }
+    if not any(field in projected["benchmark_snapshot"] for field in _BENCHMARK_SNAPSHOT_FIELDS):
+        projected["benchmark_snapshot"] = {}
+    if not any(field in projected["breadth_snapshot"] for field in _BREADTH_SNAPSHOT_FIELDS):
+        projected["breadth_snapshot"] = {}
+    if not any(field in projected["relative_strength"] for field in _RELATIVE_STRENGTH_FIELDS):
+        projected["relative_strength"] = {}
     has_payload = bool(
         projected["benchmark_snapshot"] or projected["breadth_snapshot"] or projected["relative_strength"]
     )
