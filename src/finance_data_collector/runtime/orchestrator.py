@@ -94,7 +94,7 @@ _DELIVERY_MATRIX = {
     "D10": "must_implement",
     "D11": "must_implement",
     "D12": "must_implement",
-    "D13": "deferred_runtime",
+    "D13": "conditional_must_implement",
     "D14": "must_implement",
     "D15": "conditional_must_implement",
     "D16": "must_implement",

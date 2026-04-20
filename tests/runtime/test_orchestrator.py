@@ -113,6 +113,7 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
     assert d10_status["runtime_mode"] == "real_fetch"
     assert d10_status["attempted_providers"] == ["akshare"]
     d13_status = status["dimension_matrix"]["D13"]
+    assert d13_status["delivery_class"] == "conditional_must_implement"
     assert d13_status["runtime_state"] == "not_applicable"
     assert d13_status["ref"] == d13_location["ref"]
     assert d13_status["path"] == "dimensions/D13_commodity_special.json"

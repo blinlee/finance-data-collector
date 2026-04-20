@@ -152,6 +152,7 @@ def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner
     assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["akshare"]
     assert payload["dimension_matrix"]["D1"]["source_providers"] == ["akshare"]
     assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
+    assert payload["dimension_matrix"]["D13"]["delivery_class"] == "conditional_must_implement"
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "real_fetch"
     assert payload["dimension_matrix"]["D13"]["ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
