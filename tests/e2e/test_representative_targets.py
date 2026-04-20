@@ -71,10 +71,11 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert scoped_status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True
-    assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
-    assert read_payload["preview"]["attempted_providers"] == []
-    assert read_payload["preview"]["source_providers"] == []
-    assert read_payload["preview"]["fixture_source_providers"] == ["akshare"]
+    assert read_payload["preview"]["coverage_status"] == "source_gap"
+    assert read_payload["preview"]["runtime_mode"] == "real_fetch"
+    assert read_payload["preview"]["attempted_providers"] == ["akshare"]
+    assert read_payload["preview"]["source_providers"] == ["akshare"]
+    assert read_payload["preview"]["fixture_source_providers"] == []
     assert registry_locate_payload["artifact_id"] == "shared_canonical_identity_registry"
     assert registry_locate_payload["ref"] == run_payload["shared_registry_ref"]
     assert registry_read_payload["preview"]["entry_count"] >= 1
@@ -82,12 +83,19 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     dimension_matrix = status_payload["dimension_matrix"]
     _assert_dimension_states(
         dimension_matrix,
-        not_attempted=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
-        source_gap=["D15"],
+        source_gap=["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D15", "D16", "D17"],
     )
+    assert dimension_matrix["D1"]["runtime_mode"] == "real_fetch"
+    assert dimension_matrix["D1"]["attempted_providers"] == ["akshare"]
+    assert dimension_matrix["D1"]["source_providers"] == ["akshare"]
+    assert dimension_matrix["D1"]["fixture_source_providers"] == []
     assert dimension_matrix["D15"]["applicability_code"] == "C"
     assert dimension_matrix["D15"]["attempted_providers"] == ["akshare"]
     assert dimension_matrix["D15"]["source_providers"] == ["akshare"]
+    assert dimension_matrix["D16"]["attempted_providers"] == ["fred"]
+    assert dimension_matrix["D16"]["source_providers"] == []
+    assert dimension_matrix["D17"]["attempted_providers"] == ["local_derived"]
+    assert dimension_matrix["D17"]["source_providers"] == ["local_derived"]
     assert dimension_matrix["D13"]["applicability_code"] == "D"
     assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
     assert dimension_matrix["D13"]["ref"] is None
@@ -151,8 +159,8 @@ def test_latest_run_selector_and_artifact_index_lookup_hold_after_snapshot_loss(
         (
             "00700.HK",
             [],
-            [],
             ["D1", "D2", "D3", "D4", "D5", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
+            [],
             ["D6"],
             ["D7", "D15"],
             "D6",
@@ -161,8 +169,8 @@ def test_latest_run_selector_and_artifact_index_lookup_hold_after_snapshot_loss(
         (
             "CSI300",
             [],
-            [],
             ["D1", "D2", "D4", "D5", "D8", "D9", "D11", "D12", "D14", "D16", "D17"],
+            [],
             [],
             ["D3", "D6", "D7", "D10", "D15"],
             "D3",
@@ -171,12 +179,12 @@ def test_latest_run_selector_and_artifact_index_lookup_hold_after_snapshot_loss(
         (
             "510300",
             [],
-            [],
             ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14", "D16", "D17"],
+            [],
             [],
             ["D15"],
             "D7",
-            "not_attempted_yet",
+            "source_gap",
         ),
     ],
 )
@@ -206,8 +214,10 @@ def test_hk_equity_index_etf_acceptance_matrix(
     assert status_payload["run_id"] == run_payload["run_id"]
     assert locate_payload["artifact_id"] == "D1.quote_snapshot"
     assert locate_payload["exists"] is True
-    assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
-    assert read_payload["preview"]["attempted_providers"] == []
+    assert read_payload["preview"]["coverage_status"] == "source_gap"
+    assert read_payload["preview"]["runtime_mode"] == "real_fetch"
+    assert read_payload["preview"]["attempted_providers"] == ["akshare"]
+    assert read_payload["preview"]["source_providers"] == ["akshare"]
 
     dimension_matrix = status_payload["dimension_matrix"]
     _assert_dimension_states(
@@ -220,6 +230,8 @@ def test_hk_equity_index_etf_acceptance_matrix(
     )
     assert dimension_matrix["D13"]["applicability_code"] == "D"
     assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
+    assert dimension_matrix["D16"]["attempted_providers"] == ["fred"]
+    assert dimension_matrix["D17"]["attempted_providers"] == ["local_derived"]
     if target == "00700.HK":
         gated_dimension = _invoke_json(runner, ["read", target, "D6", "--out", str(tmp_path)])
         shared_snapshot_payload = _invoke_json(runner, ["read", target, "shared_snapshot", "--out", str(tmp_path)])

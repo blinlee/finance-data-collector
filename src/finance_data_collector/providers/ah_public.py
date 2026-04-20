@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from finance_data_collector.models.common import ProviderAttempt
 from finance_data_collector.providers.base import (
+    ProviderAttemptEvidence,
     ProviderAttemptOutcome,
     ProviderRouteRole,
     ProviderRuntimeRoute,
@@ -20,7 +21,7 @@ def build_ah_public_route(
         target_class=target_class,
         provider=provider,
         route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempt_evidence="coverage_status",
+        attempt_evidence=ProviderAttemptEvidence.COVERAGE_STATUS,
         detail=detail,
     )
 

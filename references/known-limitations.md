@@ -113,16 +113,17 @@ Representative limits by target family:
   - `D7` market structure: `not_applicable`
   - `D15` convertible linkage: `not_applicable`
   - `D6` fund flow currently surfaces `gated_before_enablement`
-  - `D10` currently surfaces `not_attempted_yet`
+  - `D10` currently surfaces `source_gap`
 - **CN index**
   - `D3`, `D6`, `D7`, `D10`, `D15`: `not_applicable`
-  - `D4` currently surfaces `not_attempted_yet`
+  - `D4` currently surfaces `source_gap`
 - **CN ETF**
   - `D15`: `not_applicable`
-  - `D4`, `D7`, `D10` currently surface `not_attempted_yet`
+  - `D4`, `D7`, `D10` currently surface `source_gap`
 - **A-share equity**
-  - most scaffold/demo-fixture-backed dimensions currently surface `not_attempted_yet`
+  - most default-enabled mainline dimensions currently surface attempted-provider `source_gap`
   - `D15` can honestly surface `source_gap` when the convertible-bond linkage route runs but cannot resolve a mapping for the target
+  - `D16` / `D17` default routes now map to `fred` / `local_derived`, not a demo fixture
   - unresolved mapping should remain labeled as a linkage limitation (`convertible_mapping_unresolved`), not flattened into success
 
 ## 9. Digest surfaces are intentionally compact

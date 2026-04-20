@@ -114,12 +114,13 @@ def test_registry_exposes_runtime_route_plan_surface_for_task3_dimensions():
     assert routes[0].attempt_evidence == "gated_before_enablement"
 
 
-def test_registry_exposes_representative_fixture_route_plan_for_scaffold_dimensions():
+def test_registry_exposes_mainline_public_route_plan_for_default_dimensions():
     routes = resolve_runtime_routes("D1", "a_share_equity")
 
     assert len(routes) == 1
-    assert routes[0].provider == "representative_fixture"
-    assert routes[0].attempt_evidence == "demo_fixture"
+    assert routes[0].provider == "akshare"
+    assert routes[0].route_role == "mainline_public"
+    assert routes[0].attempt_evidence == "coverage_status"
 
 
 def test_governance_materializes_attempts_from_route_plan_without_artifact_sources():

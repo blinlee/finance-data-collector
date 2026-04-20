@@ -34,7 +34,7 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     quickstart = Path("references/quickstart.md").read_text()
     limitations = Path("references/known-limitations.md").read_text()
 
-    assert "most scaffolded dimensions currently surface `not_attempted_yet`" in quickstart
+    assert "most default-enabled dimensions currently surface `source_gap` with `real_fetch`" in quickstart
     assert (
         "`D15` currently surfaces `source_gap`; for `600519` that comes from an attempted-provider miss, "
         "while other A-share targets can reach the same honesty state because convertible-linkage mapping "
@@ -42,12 +42,14 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     ) in quickstart
     assert "fdc read 600519 rule_packet:technical_analyst --out artifacts" in quickstart
     assert "`D6` currently surfaces `gated_before_enablement`" in quickstart
-    assert "`D4`, `D7`, and `D10` currently surface `not_attempted_yet`" in quickstart
+    assert "`D4`, `D7`, and `D10` currently surface `source_gap`" in quickstart
+    assert "`D16` and `D17` also surface attempted-provider `source_gap` via `fred` and `local_derived`" in quickstart
 
     assert "`D6` fund flow currently surfaces `gated_before_enablement`" in limitations
-    assert "`D4` currently surfaces `not_attempted_yet`" in limitations
-    assert "`D4`, `D7`, `D10` currently surface `not_attempted_yet`" in limitations
-    assert "most scaffold/demo-fixture-backed dimensions currently surface `not_attempted_yet`" in limitations
+    assert "`D4` currently surfaces `source_gap`" in limitations
+    assert "`D4`, `D7`, `D10` currently surface `source_gap`" in limitations
+    assert "most default-enabled mainline dimensions currently surface attempted-provider `source_gap`" in limitations
+    assert "`D16` / `D17` default routes now map to `fred` / `local_derived`" in limitations
 
 
 def test_cli_exposes_required_command_families(runner: CliRunner):
@@ -110,11 +112,11 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert payload["action"] == "status"
-    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "not_attempted_yet"
-    assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "representative_fixture"
-    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == []
-    assert payload["dimension_matrix"]["D1"]["source_providers"] == []
-    assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == ["akshare"]
+    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "source_gap"
+    assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
+    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["akshare"]
+    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["akshare"]
+    assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
     assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
     assert payload["dimension_matrix"]["D13"]["ref"] is None
@@ -190,11 +192,11 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     payload = json.loads(result.stdout)
     assert payload["artifact_id"] == "D1.quote_snapshot"
     assert "preview" in payload
-    assert payload["preview"]["coverage_status"] == "not_attempted_yet"
-    assert payload["preview"]["runtime_mode"] == "representative_fixture"
-    assert payload["preview"]["attempted_providers"] == []
-    assert payload["preview"]["source_providers"] == []
-    assert payload["preview"]["fixture_source_providers"] == ["akshare"]
+    assert payload["preview"]["coverage_status"] == "source_gap"
+    assert payload["preview"]["runtime_mode"] == "real_fetch"
+    assert payload["preview"]["attempted_providers"] == ["akshare"]
+    assert payload["preview"]["source_providers"] == ["akshare"]
+    assert payload["preview"]["fixture_source_providers"] == []
     assert payload["preview"]["data_keys"] == ["quote_snapshot", "trading_session"]
     assert "data" not in payload
 
@@ -239,8 +241,8 @@ def test_cli_dimension_lookup_uses_artifact_index_without_shared_snapshot(runner
 
     assert read_payload["dimension_id"] == "D1"
     assert read_payload["ref"] == locate_payload["ref"]
-    assert read_payload["preview"]["coverage_status"] == "not_attempted_yet"
+    assert read_payload["preview"]["coverage_status"] == "source_gap"
 
     assert explain_payload["dimension_id"] == "D1"
     assert explain_payload["ref"] == locate_payload["ref"]
-    assert explain_payload["runtime_state"] == "not_attempted_yet"
+    assert explain_payload["runtime_state"] == "source_gap"
