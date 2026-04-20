@@ -7,10 +7,10 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
 D14_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -54,9 +54,9 @@ def build_d14(
 ) -> StructuredDimensionArtifact:
     projected = {
         "target_market": target_context.market.value,
-        "benchmark_snapshot": mapping_or_empty(benchmark_snapshot),
-        "breadth_snapshot": mapping_or_empty(breadth_snapshot),
-        "relative_strength": mapping_or_empty(relative_strength),
+        "benchmark_snapshot": clean_public_mapping(benchmark_snapshot),
+        "breadth_snapshot": clean_public_mapping(breadth_snapshot),
+        "relative_strength": clean_public_mapping(relative_strength),
     }
     has_payload = bool(
         projected["benchmark_snapshot"] or projected["breadth_snapshot"] or projected["relative_strength"]
@@ -76,6 +76,6 @@ def build_d14(
         coverage_status=coverage_status,
         source_providers=D14_PUBLIC_ADAPTER.source_providers,
         data=projected,
-        derived_metrics=derived_metrics,
+        derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
     )

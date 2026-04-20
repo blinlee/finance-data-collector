@@ -7,10 +7,26 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import clean_public_mapping
+
+
+_QUOTE_MEASUREMENT_FIELDS = {
+    "last_price",
+    "open",
+    "high",
+    "low",
+    "prev_close",
+    "volume",
+    "amount",
+    "turnover",
+    "turnover_ratio",
+    "amplitude",
+    "pct_change",
+    "change_amount",
+}
 
 
 D1_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -38,7 +54,10 @@ def build_d1(
     as_of: datetime | None = None,
     snapshot: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
-    quote_snapshot = mapping_or_empty(snapshot)
+    quote_snapshot = clean_public_mapping(snapshot)
+    if not any(field in quote_snapshot for field in _QUOTE_MEASUREMENT_FIELDS):
+        quote_snapshot = {}
+
     coverage_status = CoverageStatus.AVAILABLE if quote_snapshot else CoverageStatus.SOURCE_GAP
     missing_reasons = []
     if coverage_status is CoverageStatus.SOURCE_GAP:

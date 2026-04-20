@@ -7,10 +7,10 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import clean_public_mapping
 
 
 D8_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -53,9 +53,9 @@ def build_d8(
     derived_metrics: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
     projected = {
-        "heat_snapshot": mapping_or_empty(heat_snapshot),
-        "breadth_snapshot": mapping_or_empty(breadth_snapshot),
-        "sentiment_proxies": mapping_or_empty(sentiment_proxies),
+        "heat_snapshot": clean_public_mapping(heat_snapshot),
+        "breadth_snapshot": clean_public_mapping(breadth_snapshot),
+        "sentiment_proxies": clean_public_mapping(sentiment_proxies),
     }
     coverage_status = CoverageStatus.AVAILABLE if any(projected.values()) else CoverageStatus.SOURCE_GAP
     missing_reasons = []
@@ -72,6 +72,6 @@ def build_d8(
         coverage_status=coverage_status,
         source_providers=D8_PUBLIC_ADAPTER.source_providers,
         data=projected,
-        derived_metrics=derived_metrics,
+        derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
     )

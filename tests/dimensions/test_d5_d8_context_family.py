@@ -10,6 +10,7 @@ from finance_data_collector.dimensions.d5_industry_board_concept import D5_PUBLI
 from finance_data_collector.dimensions.d6_fund_flow import D6_PUBLIC_ADAPTER, build_d6, build_d6_from_public
 from finance_data_collector.dimensions.d7_market_structure import D7_PUBLIC_ADAPTER, build_d7, build_d7_from_public
 from finance_data_collector.dimensions.d8_market_heat import D8_PUBLIC_ADAPTER, build_d8, build_d8_from_public
+from finance_data_collector.dimensions.d14_index_benchmark import build_d14
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
 
 
@@ -405,4 +406,103 @@ def test_d8_malformed_payload_degrades_to_honest_source_gap(
         "heat_snapshot": {},
         "breadth_snapshot": {},
         "sentiment_proxies": {},
+    }
+
+
+@pytest.mark.parametrize(
+    ("builder", "target_fixture", "payload", "expected_data", "expected_reason"),
+    [
+        (
+            build_d5,
+            "fake_a_share_equity",
+            {
+                "context": {
+                    "industry": {"level_2": "Representative industry"},
+                    "board": {"name": "demo placeholder board"},
+                    "concepts": ["sample/demo concept"],
+                    "peers": [{"display_name": "Representative peer"}],
+                }
+            },
+            {
+                "industry": {},
+                "board": {},
+                "concepts": [],
+                "peers": [],
+            },
+            "public industry/context route did not return usable data",
+        ),
+        (
+            build_d8,
+            "fake_index_target",
+            {
+                "heat_snapshot": {"turnover_ratio": "Representative turnover"},
+                "breadth_snapshot": {"advancers": "sample/demo breadth"},
+                "sentiment_proxies": {"margin_balance_change": "demo placeholder sentiment"},
+            },
+            {
+                "heat_snapshot": {},
+                "breadth_snapshot": {},
+                "sentiment_proxies": {},
+            },
+            "public market heat route did not return usable data",
+        ),
+        (
+            build_d14,
+            "fake_index_target",
+            {
+                "benchmark_snapshot": {"benchmark_symbol": "Representative benchmark"},
+                "breadth_snapshot": {"advancers": "sample/demo breadth"},
+                "relative_strength": {"vs_benchmark_20d": "demo placeholder strength"},
+            },
+            {
+                "target_market": "cn_a",
+                "benchmark_snapshot": {},
+                "breadth_snapshot": {},
+                "relative_strength": {},
+            },
+            "public internal benchmark route did not return usable data",
+        ),
+    ],
+)
+def test_d5_d8_d14_representative_literals_degrade_to_honest_source_gap(
+    request: pytest.FixtureRequest,
+    as_of: datetime,
+    builder,
+    target_fixture: str,
+    payload: dict[str, object],
+    expected_data: dict[str, object],
+    expected_reason: str,
+):
+    target = request.getfixturevalue(target_fixture)
+    artifact = builder(target, run_id="run_demo_001", as_of=as_of, **payload)
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == [expected_reason]
+    assert artifact.data == expected_data
+
+
+def test_d5_keeps_real_context_but_prunes_representative_literals(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d5(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        context={
+            "industry": {"level_2": "Liquor", "note": "Representative note"},
+            "concepts": ["Consumer upgrade", "sample/demo concept"],
+            "peers": [
+                {"symbol": "SZ000858", "display_name": "Wuliangye"},
+                {"display_name": "Representative peer"},
+            ],
+        },
+    )
+
+    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.data == {
+        "industry": {"level_2": "Liquor"},
+        "board": {},
+        "concepts": ["Consumer upgrade"],
+        "peers": [{"symbol": "SZ000858", "display_name": "Wuliangye"}],
     }

@@ -115,6 +115,23 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert explain_payload["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
     assert "intentionally deferred" in explain_payload["message"]
 
+    for dimension_id in ["D1", "D2", "D3", "D4", "D5", "D8", "D14"]:
+        payload = json.loads(
+            Path(tmp_path, f"runs/{run_payload['run_id']}/dimensions/{dimension_id}_" + {
+                "D1": "quote_snapshot",
+                "D2": "price_window",
+                "D3": "fundamentals",
+                "D4": "valuation_ratios",
+                "D5": "industry_board_concept",
+                "D8": "market_heat",
+                "D14": "index_benchmark",
+            }[dimension_id] + ".json").read_text(encoding="utf-8")
+        )
+        serialized = json.dumps(payload, ensure_ascii=False).lower()
+        assert "representative" not in serialized
+        assert "sample/demo" not in serialized
+        assert "demo placeholder" not in serialized
+
     registry = SharedCanonicalIdentityRegistry.model_validate_json(
         Path(tmp_path, run_payload["shared_registry_ref"]).read_text(encoding="utf-8")
     )

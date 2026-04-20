@@ -7,12 +7,14 @@ from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
-    list_of_mappings_or_empty,
-    list_of_non_empty_strings_or_empty,
-    mapping_or_empty,
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import (
+    clean_public_mapping,
+    clean_public_mapping_list,
+    clean_public_string_list,
+)
 
 
 D5_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -42,10 +44,10 @@ def build_d5_from_public(
 
 def _project_d5_context(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        "industry": mapping_or_empty(payload.get("industry")),
-        "board": mapping_or_empty(payload.get("board")),
-        "concepts": list_of_non_empty_strings_or_empty(payload.get("concepts")),
-        "peers": list_of_mappings_or_empty(payload.get("peers")),
+        "industry": clean_public_mapping(payload.get("industry")),
+        "board": clean_public_mapping(payload.get("board")),
+        "concepts": clean_public_string_list(payload.get("concepts")),
+        "peers": clean_public_mapping_list(payload.get("peers")),
     }
 
 
@@ -57,7 +59,7 @@ def build_d5(
     context: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
-    projected_context = _project_d5_context(mapping_or_empty(context))
+    projected_context = _project_d5_context(clean_public_mapping(context))
     has_projected_content = any(
         (
             projected_context["industry"],
@@ -81,6 +83,6 @@ def build_d5(
         coverage_status=coverage_status,
         source_providers=D5_PUBLIC_ADAPTER.source_providers,
         data=projected_context,
-        derived_metrics=derived_metrics,
+        derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
     )
