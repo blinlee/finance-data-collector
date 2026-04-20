@@ -206,6 +206,70 @@ def test_d10_source_gap_keeps_attempted_provider_trace(
     assert [source["provider_id"] for source in sidecar_payload["sources"]] == ["wind_public_backup"]
 
 
+@pytest.mark.parametrize(
+    ("builder", "kwargs", "expected_missing_reason"),
+    [
+        (
+            build_d9,
+            {
+                "entries": [
+                    {
+                        "event_id": "evt-demo-001",
+                        "date": "2026-04-19",
+                        "event_type": "announcement",
+                        "title": "Representative filing headline",
+                        "source": "sample/demo source",
+                        "summary": "demo placeholder summary should not survive as retained news",
+                    }
+                ]
+            },
+            "news/event digest route did not return usable items",
+        ),
+        (
+            build_d10,
+            {
+                "entries": [
+                    {
+                        "report_id": "rpt-demo-001",
+                        "date": "2026-04-18",
+                        "institution": "Representative broker",
+                        "rating": "buy",
+                        "title": "Representative rating report",
+                        "source": "sample/demo portal",
+                        "summary": "demo placeholder excerpt should not survive as retained research",
+                    }
+                ]
+            },
+            "research/rating digest route did not return usable items",
+        ),
+    ],
+)
+def test_d9_d10_representative_literals_degrade_to_honest_source_gap(
+    builder,
+    kwargs: dict[str, object],
+    expected_missing_reason: str,
+    fake_hk_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = builder(
+        fake_hk_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        **kwargs,
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
+    assert sidecar.entries == []
+    assert sidecar.missing_reasons == [expected_missing_reason]
+
+    digest_text = digest_path.read_text(encoding="utf-8").lower()
+    assert "representative" not in digest_text
+    assert "sample/demo" not in digest_text
+    assert "demo placeholder" not in digest_text
+
+
 def test_d11_remains_topic_first_with_source_breakdown_and_llm_digest(
     fake_a_share_equity: TargetContext,
     as_of: datetime,
@@ -296,9 +360,10 @@ def test_d11_clamps_negative_source_breakdown_counts_to_zero(
         ],
     )
 
-    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
     assert sidecar.source_breakdown[0].item_count == 0
     assert sidecar.source_breakdown[0].effective_item_count == 0
+    assert sidecar.missing_reasons == ["sentiment digest route did not return usable coverage"]
 
     sidecar_path = tmp_path / sidecar.metadata.path
     sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
@@ -307,6 +372,59 @@ def test_d11_clamps_negative_source_breakdown_counts_to_zero(
 
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "- jin10_flash (macro_news): 0/0 effective items" in digest_text
+
+
+def test_d11_representative_topics_and_zero_effective_coverage_degrade_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d11(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        coverage_window="72h rolling",
+        source_breakdown=[
+            {
+                "source": "jin10_flash",
+                "type": "macro_news",
+                "item_count": 8,
+                "effective_item_count": 0,
+            }
+        ],
+        top_topics=[
+            {
+                "topic": "Representative sentiment topic",
+                "topic_scope": "target_linked",
+                "stance": "bullish",
+                "mention_count": 8,
+                "llm_digest": "demo placeholder topic digest",
+            }
+        ],
+        representative_items=[
+            {
+                "entry_id": "sent-demo-001",
+                "title": "sample/demo sentiment item",
+                "source": "jin10_flash",
+                "topic": "Representative sentiment topic",
+                "topic_scope": "target_linked",
+                "stance": "bullish",
+                "summary": "demo placeholder summary",
+            }
+        ],
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
+    assert sidecar.source_breakdown[0].item_count == 8
+    assert sidecar.source_breakdown[0].effective_item_count == 0
+    assert sidecar.top_topics == []
+    assert sidecar.entries == []
+    assert sidecar.missing_reasons == ["sentiment digest route did not return usable coverage"]
+
+    digest_text = digest_path.read_text(encoding="utf-8").lower()
+    assert "sample/demo" not in digest_text
+    assert "demo placeholder" not in digest_text
 
 
 def test_digest_source_breakdown_rejects_negative_counts():

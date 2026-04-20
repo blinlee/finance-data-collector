@@ -19,6 +19,7 @@ from finance_data_collector.dimensions.base import (
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.jin10 import clean_jin10_string_list, clean_jin10_text
 
 
 CANONICAL_DIGEST_FILENAME = "D16_external_macro_geopolitical_context.md"
@@ -26,10 +27,11 @@ CANONICAL_SIDECAR_FILENAME = "D16_external_macro_events_index.json"
 
 
 def _string_or_none(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip()
-    return normalized or None
+    return clean_jin10_text(value)
+
+
+def _normalize_string_list(value: Any) -> list[str]:
+    return clean_jin10_string_list(value)
 
 
 def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list:
@@ -49,8 +51,8 @@ def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list
                 region=_string_or_none(item.get("region")),
                 category=_string_or_none(item.get("category")),
                 summary=_string_or_none(item.get("summary")),
-                impact_channels=item.get("impact_channels"),
-                affected_markets=item.get("affected_markets"),
+                impact_channels=_normalize_string_list(item.get("impact_channels")),
+                affected_markets=_normalize_string_list(item.get("affected_markets")),
                 evidence_refs=item.get("evidence_refs"),
                 derived_metrics=item.get("derived_metrics"),
                 reserve_metric_keys=["global_risk_bias", "urgency_score"],
@@ -59,11 +61,15 @@ def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list
     return normalized
 
 
-def _collect_source_providers(entries: Sequence[Mapping[str, Any]] | None) -> list[str]:
+def _entry_source_providers(entries: Sequence[Any] | None) -> list[str]:
     providers: list[str] = []
     seen: set[str] = set()
     for item in entries or ():
-        provider_id = _string_or_none(item.get("provider_id")) or _string_or_none(item.get("source"))
+        provider_id = None
+        if isinstance(item, Mapping):
+            provider_id = _string_or_none(item.get("provider_id")) or _string_or_none(item.get("source"))
+        else:
+            provider_id = _string_or_none(getattr(item, "source", None))
         if provider_id is None or provider_id in seen:
             continue
         seen.add(provider_id)
@@ -93,10 +99,10 @@ def build_d16(
         raise TypeError(msg)
 
     normalized_entries = _normalize_event_entries(macro_bundle.get("events"))
-    macro_releases = list_of_non_empty_strings_or_empty(macro_bundle.get("macro_releases"))
-    policy_risk_events = list_of_non_empty_strings_or_empty(macro_bundle.get("policy_risk_events"))
-    holiday_context = list_of_non_empty_strings_or_empty(macro_bundle.get("holiday_context"))
-    background_explainers = list_of_non_empty_strings_or_empty(macro_bundle.get("background_explainers"))
+    macro_releases = _normalize_string_list(macro_bundle.get("macro_releases"))
+    policy_risk_events = _normalize_string_list(macro_bundle.get("policy_risk_events"))
+    holiday_context = _normalize_string_list(macro_bundle.get("holiday_context"))
+    background_explainers = _normalize_string_list(macro_bundle.get("background_explainers"))
 
     coverage_status = (
         CoverageStatus.AVAILABLE
@@ -123,7 +129,7 @@ def build_d16(
         as_of=as_of,
         coverage_status=coverage_status,
         source_providers=merge_provider_ids(
-            _collect_source_providers(macro_bundle.get("events")),
+            _entry_source_providers(normalized_entries),
             macro_bundle.get("attempted_providers"),
         ),
         entries=normalized_entries,

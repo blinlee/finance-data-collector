@@ -189,3 +189,44 @@ def test_d16_source_gap_keeps_attempted_provider_trace(
     sidecar_path = tmp_path / sidecar.metadata.path
     sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
     assert [source["provider_id"] for source in sidecar_payload["sources"]] == ["fred_public_backup"]
+
+
+def test_d16_representative_literals_degrade_to_honest_source_gap(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d16(
+        {
+            "target_context": fake_target_context,
+            "events": [
+                {
+                    "event_id": "macro-demo-001",
+                    "event_time": "2026-04-19T02:00:00+00:00",
+                    "region": "US",
+                    "category": "macro_release",
+                    "title": "Representative macro release",
+                    "source": "jin10_flash",
+                    "summary": "demo placeholder summary",
+                }
+            ],
+            "macro_releases": ["sample/demo release note"],
+            "policy_risk_events": ["demo placeholder policy note"],
+            "holiday_context": ["Representative holiday context"],
+            "background_explainers": ["Representative explainer"],
+            "derived_metrics": {"global_risk_bias": "mixed"},
+        },
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
+    assert sidecar.entries == []
+    assert sidecar.missing_reasons == ["external macro/policy route did not return usable context"]
+    assert sidecar.derived_metrics == {"global_risk_bias": "mixed", "urgency_score": None}
+
+    digest_text = digest_path.read_text(encoding="utf-8").lower()
+    assert "representative" not in digest_text
+    assert "sample/demo" not in digest_text
+    assert "demo placeholder" not in digest_text

@@ -19,6 +19,7 @@ from finance_data_collector.dimensions.base import (
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.jin10 import clean_jin10_text
 
 
 CANONICAL_DIGEST_FILENAME = "D11_sentiment_digest.md"
@@ -26,10 +27,7 @@ CANONICAL_SIDECAR_FILENAME = "D11_sentiment_scores.json"
 
 
 def _string_or_none(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip()
-    return normalized or None
+    return clean_jin10_text(value)
 
 
 def _int_or_default(value: Any, default: int = 0) -> int:
@@ -82,7 +80,7 @@ def _normalize_topics(value: Sequence[Mapping[str, Any]] | None) -> list[DigestT
     return normalized
 
 
-def _normalize_representative_items(value: Sequence[Mapping[str, Any]] | None) -> list:
+def _normalize_digest_items(value: Sequence[Mapping[str, Any]] | None) -> list:
     normalized = []
     for idx, item in enumerate(list_of_mappings_or_empty(value), start=1):
         title = _string_or_none(item.get("title"))
@@ -138,12 +136,13 @@ def build_d11(
 ) -> tuple[Path, DigestDimensionSidecar]:
     normalized_breakdown = _normalize_source_breakdown(source_breakdown)
     normalized_topics = _normalize_topics(top_topics)
-    normalized_items = _normalize_representative_items(representative_items)
+    normalized_items = _normalize_digest_items(representative_items)
     linked_event_ids = list_of_non_empty_strings_or_empty(linked_d9_event_ids)
+    has_effective_source_coverage = any(item.effective_item_count > 0 for item in normalized_breakdown)
 
     coverage_status = (
         CoverageStatus.AVAILABLE
-        if normalized_breakdown or normalized_topics or normalized_items
+        if normalized_topics or normalized_items or has_effective_source_coverage
         else CoverageStatus.SOURCE_GAP
     )
     missing_reasons = []

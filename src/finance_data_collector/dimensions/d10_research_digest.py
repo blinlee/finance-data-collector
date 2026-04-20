@@ -17,6 +17,7 @@ from finance_data_collector.dimensions.base import (
 )
 from finance_data_collector.enums import AssetType, CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.jin10 import clean_jin10_text
 
 
 CANONICAL_DIGEST_FILENAME = "D10_research_digest.md"
@@ -24,17 +25,18 @@ CANONICAL_SIDECAR_FILENAME = "D10_research_index.json"
 
 
 def _string_or_none(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip()
-    return normalized or None
+    return clean_jin10_text(value)
 
 
-def _collect_source_providers(entries: Sequence[Mapping[str, Any]] | None) -> list[str]:
+def _entry_source_providers(entries: Sequence[Any] | None) -> list[str]:
     providers: list[str] = []
     seen: set[str] = set()
     for item in entries or ():
-        provider_id = _string_or_none(item.get("provider_id")) or _string_or_none(item.get("source"))
+        provider_id = None
+        if isinstance(item, Mapping):
+            provider_id = _string_or_none(item.get("provider_id")) or _string_or_none(item.get("source"))
+        else:
+            provider_id = _string_or_none(getattr(item, "source", None))
         if provider_id is None or provider_id in seen:
             continue
         seen.add(provider_id)
@@ -138,7 +140,7 @@ def build_d10(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=merge_provider_ids(_collect_source_providers(entries), attempted_providers),
+        source_providers=merge_provider_ids(_entry_source_providers(normalized_entries), attempted_providers),
         entries=normalized_entries,
         derived_metrics=top_level_metrics,
         missing_reasons=missing_reasons,

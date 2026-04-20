@@ -5,6 +5,7 @@ from typing import Any
 
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.common import ContractModel
+from finance_data_collector.providers.ah_public import has_placeholder_literal
 from finance_data_collector.providers.base import ActivationPolicy
 from finance_data_collector.providers.governance import provider_governance_details
 
@@ -71,8 +72,10 @@ def _list_of_mappings(value: Any) -> list[dict[str, Any]]:
 def _string_or_none(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    normalized = value.strip()
-    return normalized or None
+    normalized = " ".join(value.strip().split())
+    if not normalized or has_placeholder_literal(normalized):
+        return None
+    return normalized
 
 
 def _number_or_none(value: Any) -> float | int | None:
@@ -81,6 +84,16 @@ def _number_or_none(value: Any) -> float | int | None:
     if isinstance(value, (int, float)):
         return value
     return None
+
+
+def _value_has_payload(value: Any) -> bool:
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, str):
+        return _string_or_none(value) is not None
+    return False
 
 
 def _identity_slice(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -97,9 +110,19 @@ def _ensure_metric_reserve(value: Mapping[str, Any] | None, *, reserve_keys: Seq
     return reserved
 
 
+def _price_like_payload(value: Any) -> dict[str, Any]:
+    price_like = _ensure_metric_reserve(_mapping_or_empty(value), reserve_keys=PRICE_LIKE_WINDOW_KEYS)
+    if not any(_number_or_none(price_like.get(key)) is not None for key in PRICE_LIKE_WINDOW_KEYS):
+        return {}
+    return price_like
+
+
 def _normalize_equity_indices(entries: Any) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for item in _list_of_mappings(entries):
+        price_like = _price_like_payload(item.get("price_like"))
+        if not price_like:
+            continue
         payload = _identity_slice(item)
         payload["target_market"] = _string_or_none(item.get("target_market")) or "global"
         region = _string_or_none(item.get("region"))
@@ -108,22 +131,37 @@ def _normalize_equity_indices(entries: Any) -> list[dict[str, Any]]:
         provider = _string_or_none(item.get("provider"))
         if provider is not None:
             payload["provider"] = provider
-        payload["price_like"] = _ensure_metric_reserve(
-            _mapping_or_empty(item.get("price_like")),
-            reserve_keys=PRICE_LIKE_WINDOW_KEYS,
-        )
+        payload["price_like"] = price_like
         normalized.append(payload)
     return normalized
 
 
-def _normalize_entries(entries: Any, *, metric_fields: Sequence[str]) -> list[dict[str, Any]]:
+def _normalize_entries(
+    entries: Any,
+    *,
+    metric_fields: Sequence[str],
+    required_metric_fields: Sequence[str],
+) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for item in _list_of_mappings(entries):
         payload = _identity_slice(item)
+        has_required_metric = False
         for field in metric_fields:
             value = item.get(field)
-            if isinstance(value, (str, int, float, bool)):
-                payload[field] = value
+            cleaned_value: Any | None
+            if isinstance(value, str):
+                cleaned_value = _string_or_none(value)
+            elif isinstance(value, (int, float, bool)):
+                cleaned_value = value
+            else:
+                cleaned_value = None
+            if cleaned_value is None:
+                continue
+            payload[field] = cleaned_value
+            if field in required_metric_fields and _value_has_payload(cleaned_value):
+                has_required_metric = True
+        if not has_required_metric:
+            continue
         provider = _string_or_none(item.get("provider"))
         if provider is not None:
             payload["provider"] = provider
@@ -131,8 +169,17 @@ def _normalize_entries(entries: Any, *, metric_fields: Sequence[str]) -> list[di
     return normalized
 
 
-def _normalize_single_entry(entry: Any, *, metric_fields: Sequence[str]) -> dict[str, Any]:
-    normalized_entries = _normalize_entries([entry], metric_fields=metric_fields)
+def _normalize_single_entry(
+    entry: Any,
+    *,
+    metric_fields: Sequence[str],
+    required_metric_fields: Sequence[str],
+) -> dict[str, Any]:
+    normalized_entries = _normalize_entries(
+        [entry],
+        metric_fields=metric_fields,
+        required_metric_fields=required_metric_fields,
+    )
     if not normalized_entries:
         return {}
     return normalized_entries[0]
@@ -148,11 +195,13 @@ def _normalize_volatility_block(block: Any) -> dict[str, Any]:
         normalized["vix"] = _normalize_single_entry(
             payload["vix"],
             metric_fields=("last", "change_pct"),
+            required_metric_fields=("last", "change_pct"),
         )
     if payload.get("vix_backup"):
         normalized["vix_backup"] = _normalize_single_entry(
             payload["vix_backup"],
             metric_fields=("last", "change_pct"),
+            required_metric_fields=("last", "change_pct"),
         )
     return normalized
 
@@ -165,7 +214,11 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
     }
     dxy_payload = _mapping_or_empty(payload.get("dxy"))
     if dxy_payload:
-        dxy = _normalize_single_entry(dxy_payload, metric_fields=("last", "change_pct"))
+        dxy = _normalize_single_entry(
+            dxy_payload,
+            metric_fields=("last", "change_pct"),
+            required_metric_fields=("last", "change_pct"),
+        )
         if dxy:
             dxy["is_proxy"] = bool(dxy_payload.get("is_proxy", False))
             normalized["dxy"] = dxy
@@ -174,6 +227,7 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
         proxy = _normalize_single_entry(
             proxy_payload,
             metric_fields=("last", "change_pct", "series"),
+            required_metric_fields=("last", "change_pct"),
         )
         if proxy:
             proxy["is_proxy"] = bool(proxy_payload.get("is_proxy", True))
@@ -192,6 +246,7 @@ def _normalize_rates_block(block: Any) -> dict[str, Any]:
             normalized[key] = _normalize_single_entry(
                 payload[key],
                 metric_fields=("series", "last", "unit"),
+                required_metric_fields=("last",),
             )
     return normalized
 
@@ -321,6 +376,7 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
     index_futures = _normalize_entries(
         global_inputs.get("index_futures"),
         metric_fields=("region", "last", "change_pct"),
+        required_metric_fields=("last", "change_pct"),
     )
     volatility = _normalize_volatility_block(global_inputs.get("volatility"))
     fx = _normalize_fx_block(global_inputs.get("fx"))
@@ -328,10 +384,12 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
     commodities = _normalize_entries(
         global_inputs.get("commodities"),
         metric_fields=("category", "last", "change_pct", "history_status"),
+        required_metric_fields=("last", "change_pct"),
     )
     etf_flows = _normalize_entries(
         global_inputs.get("etf_flows"),
         metric_fields=("metric", "latest_value", "change_1d", "as_of_date"),
+        required_metric_fields=("latest_value", "change_1d"),
     )
     relative_value_factors = _derive_relative_value_factors(rates=rates, commodities=commodities)
 

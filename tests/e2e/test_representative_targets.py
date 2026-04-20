@@ -136,6 +136,38 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
         assert "demo data" not in serialized
         assert "仅供演示" not in serialized
 
+    for dimension_id, filename in {
+        "D9": "D9_news_events_index.json",
+        "D10": "D10_research_index.json",
+        "D11": "D11_sentiment_scores.json",
+        "D16": "D16_external_macro_events_index.json",
+    }.items():
+        payload = json.loads(
+            Path(tmp_path, f"runs/{run_payload['run_id']}/dimensions/{filename}").read_text(encoding="utf-8")
+        )
+        serialized = json.dumps(payload, ensure_ascii=False).lower()
+        assert payload["coverage_status"] == "source_gap"
+        assert serialized.count("representative") == 0
+        assert "sample/demo" not in serialized
+        assert "demo placeholder" not in serialized
+
+    d17_payload = json.loads(
+        Path(tmp_path, f"runs/{run_payload['run_id']}/dimensions/D17_global_regime_factor_board.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert d17_payload["coverage_status"] == "source_gap"
+    assert set(d17_payload["data"].keys()) >= {
+        "equity_indices",
+        "index_futures",
+        "volatility",
+        "fx",
+        "rates",
+        "commodities",
+        "etf_flows",
+        "relative_value_factors",
+    }
+
     registry = SharedCanonicalIdentityRegistry.model_validate_json(
         Path(tmp_path, run_payload["shared_registry_ref"]).read_text(encoding="utf-8")
     )

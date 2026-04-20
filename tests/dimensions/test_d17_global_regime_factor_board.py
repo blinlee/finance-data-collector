@@ -314,6 +314,130 @@ def test_d17_stays_source_gap_when_only_local_derived_metadata_exists(
     }
 
 
+def test_d17_representative_metadata_degrades_to_honest_partials_but_keeps_frozen_8_block_floor(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d17(
+        {
+            "target_context": fake_target_context,
+            "equity_indices": [
+                {
+                    "canonical_id": "index.us.sp500",
+                    "symbol": "^GSPC",
+                    "display_name": "S&P 500",
+                    "provider": "yfinance",
+                    "price_like": {"latest_value": 5188.0},
+                }
+            ],
+            "index_futures": [
+                {
+                    "canonical_id": "futures.us.es_continuous",
+                    "symbol": "ES=F",
+                    "display_name": "Representative futures block",
+                    "provider": "akshare",
+                }
+            ],
+            "volatility": {
+                "vix": {
+                    "canonical_id": "vol.us.vix",
+                    "symbol": "^VIX",
+                    "display_name": "Representative volatility block",
+                    "provider": "yfinance",
+                }
+            },
+            "fx": {
+                "dxy": {
+                    "canonical_id": "fx.us.dxy",
+                    "symbol": "DXY",
+                    "display_name": "US Dollar Index",
+                    "last": 104.6,
+                    "provider": "akshare",
+                },
+                "broad_usd_proxy": {
+                    "canonical_id": "fx.us.usd_proxy",
+                    "symbol": "DTWEXBGS",
+                    "display_name": "sample/demo usd proxy",
+                    "provider": "fred",
+                },
+            },
+            "rates": {
+                "us2y": {
+                    "canonical_id": "rate.us.2y",
+                    "symbol": "UST2Y",
+                    "display_name": "US 2Y Treasury Yield",
+                    "last": 4.71,
+                    "provider": "fred",
+                },
+                "us10y": {
+                    "canonical_id": "rate.us.10y",
+                    "symbol": "UST10Y",
+                    "display_name": "US 10Y Treasury Yield",
+                    "last": 4.32,
+                    "provider": "fred",
+                },
+            },
+            "commodities": [
+                {
+                    "canonical_id": "commodity.xauusd.futures",
+                    "symbol": "GC=F",
+                    "display_name": "Gold",
+                    "last": 2388.2,
+                    "provider": "akshare",
+                },
+                {
+                    "canonical_id": "commodity.xagusd.futures",
+                    "symbol": "SI=F",
+                    "display_name": "Silver",
+                    "last": 29.9,
+                    "provider": "akshare",
+                },
+                {
+                    "canonical_id": "commodity.brent.futures",
+                    "symbol": "BZ=F",
+                    "display_name": "Brent",
+                    "last": 84.6,
+                    "provider": "akshare",
+                },
+                {
+                    "canonical_id": "commodity.wti.futures",
+                    "symbol": "CL=F",
+                    "display_name": "WTI",
+                    "last": 81.3,
+                    "provider": "akshare",
+                    "history_status": "partial",
+                },
+            ],
+            "etf_flows": [
+                {
+                    "canonical_id": "etf.us.gld",
+                    "symbol": "GLD",
+                    "display_name": "Representative ETF flow",
+                    "provider": "jin10_etf_flows",
+                }
+            ],
+        },
+        run_id="run_demo_001",
+        as_of=as_of,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert set(artifact.data) >= {
+        "equity_indices",
+        "index_futures",
+        "volatility",
+        "fx",
+        "rates",
+        "commodities",
+        "etf_flows",
+        "relative_value_factors",
+    }
+    assert artifact.data["index_futures"] == []
+    assert artifact.data["volatility"] == {"vix": {}, "vix_backup": {}}
+    assert artifact.data["fx"]["broad_usd_proxy"] == {}
+    assert artifact.data["etf_flows"] == []
+
+
 @pytest.mark.parametrize(
     ("block_name", "block_value", "expected_block"),
     [
