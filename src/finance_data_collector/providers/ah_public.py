@@ -18,43 +18,31 @@ _DIRECT_PLACEHOLDER_LITERAL_RE = re.compile(
     re.IGNORECASE,
 )
 _PLACEHOLDER_TOKEN_SPLIT_RE = re.compile(r"[\s/_-]+")
-_REPRESENTATIVE_PLACEHOLDER_TOKENS = {
-    "benchmark",
-    "block",
-    "book",
-    "broker",
-    "close",
-    "color",
-    "context",
-    "data",
-    "etf",
-    "event",
-    "explainer",
-    "filing",
-    "flow",
-    "futures",
-    "headline",
-    "holiday",
-    "industry",
-    "macro",
-    "metadata",
-    "narrative",
-    "note",
-    "order",
-    "peer",
-    "pe",
-    "price",
-    "quote",
-    "rating",
-    "release",
-    "report",
-    "sector",
-    "sentiment",
-    "snapshot",
-    "topic",
-    "turnover",
-    "volatility",
-    "window",
+_REPRESENTATIVE_PLACEHOLDER_LITERALS = {
+    "representative",
+    "representative benchmark",
+    "representative broker",
+    "representative close",
+    "representative event metadata",
+    "representative etf flow",
+    "representative explainer",
+    "representative filing headline",
+    "representative fund flow",
+    "representative futures block",
+    "representative holiday context",
+    "representative industry",
+    "representative macro release",
+    "representative note",
+    "representative order book",
+    "representative pe",
+    "representative peer",
+    "representative quote color",
+    "representative quote snapshot",
+    "representative rating report",
+    "representative sector",
+    "representative sentiment topic",
+    "representative turnover",
+    "representative volatility block",
 }
 _DEMO_CONTEXT_TOKENS = {
     "benchmark",
@@ -148,12 +136,12 @@ def has_placeholder_literal(value: Any) -> bool:
     if _DIRECT_PLACEHOLDER_LITERAL_RE.search(normalized):
         return True
 
-    tokens = [token for token in _PLACEHOLDER_TOKEN_SPLIT_RE.split(normalized.lower()) if token]
-    token_set = set(tokens)
-    if tokens and tokens[0] == "representative" and (
-        len(tokens) == 1 or bool(token_set & _REPRESENTATIVE_PLACEHOLDER_TOKENS)
-    ):
+    normalized_lower = normalized.lower()
+    if normalized_lower in _REPRESENTATIVE_PLACEHOLDER_LITERALS:
         return True
+
+    tokens = [token for token in _PLACEHOLDER_TOKEN_SPLIT_RE.split(normalized_lower) if token]
+    token_set = set(tokens)
     if "placeholder" in token_set:
         return True
     if {"sample", "demo"} <= token_set:

@@ -479,10 +479,20 @@ def test_d11_zero_effective_source_breakdown_overrides_real_looking_topics_and_i
     assert "Tariff rhetoric intensifies" not in digest_text
 
 
-def test_clean_jin10_text_keeps_legitimate_representative_news_titles():
-    assert clean_jin10_text("U.S. Representative proposes tariff bill") == (
-        "U.S. Representative proposes tariff bill"
-    )
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "U.S. Representative proposes tariff bill",
+        "Representative Smith questions oil price spike",
+        "Representative Smith warns tech sector faces pressure",
+    ],
+)
+def test_clean_jin10_text_keeps_legitimate_representative_news_titles(headline: str):
+    assert clean_jin10_text(headline) == headline
+
+
+def test_clean_jin10_text_rejects_explicit_representative_placeholder_scaffold():
+    assert clean_jin10_text("Representative filing headline") is None
 
 
 def test_digest_source_breakdown_rejects_negative_counts():
