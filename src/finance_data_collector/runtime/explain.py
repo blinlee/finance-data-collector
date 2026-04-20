@@ -27,12 +27,22 @@ def _reason_for_status(status: CoverageStatus) -> str:
 
 
 def _not_applicable_message(missing_reasons: list[str] | None = None) -> str:
-    reasons = missing_reasons or []
+    reasons = [reason.strip() for reason in (missing_reasons or []) if reason and reason.strip()]
     if any("convertible bond mapping is not available for this target" in reason for reason in reasons):
         return (
             "not_applicable: target is CN A-share, but convertible bond mapping is unavailable "
             "for this name, so convertible linkage cannot run in P1"
         )
+    if any(
+        "commodity-special semantics are not part of the current A/H runtime scope" in reason
+        for reason in reasons
+    ):
+        return (
+            "not_applicable: commodity-special semantics are outside the current frozen v2 "
+            "A/H runtime scope, so D13 remains intentionally closed in P1"
+        )
+    if reasons:
+        return f"not_applicable: {reasons[0].rstrip('.')}"
     return "not_applicable: the requested target class does not match this dimension's applicability rules"
 
 

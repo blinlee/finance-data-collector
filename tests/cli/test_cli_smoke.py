@@ -34,7 +34,12 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     quickstart = Path("references/quickstart.md").read_text()
     limitations = Path("references/known-limitations.md").read_text()
 
+    assert "artifact_count` (currently `17`, including the persisted D13 `not_applicable` artifact)" in quickstart
     assert "most default-enabled dimensions currently surface `source_gap` with `real_fetch`" in quickstart
+    assert (
+        "`D13` persists as a `not_applicable` artifact with a real ref/path, because commodity-special semantics "
+        "are outside the current frozen v2 A/H runtime scope"
+    ) in quickstart
     assert (
         "`D15` follows a split contract: mapped CN A-share names can surface `source_gap` or `available`, "
         "while unmapped CN A-share names (including `600519` in the current fixture set) surface `not_applicable` "
@@ -44,7 +49,15 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     assert "`D6` currently surfaces `gated_before_enablement`" in quickstart
     assert "`D4`, `D7`, and `D10` currently surface `source_gap`" in quickstart
     assert "`D16` and `D17` also surface attempted-provider `source_gap` via `fred` and `local_derived`" in quickstart
+    assert "deferred_runtime" not in quickstart
+    assert "planned_ref" not in quickstart
+    assert "planned_path" not in quickstart
+    assert "artifact_count` (currently `16`" not in quickstart
 
+    assert "`D13` (`commodity_special`) stays in the dimension matrix as `runtime_state = not_applicable`." in limitations
+    assert "`run` returns `artifact_count = 17`, including D13" in limitations
+    assert "dimensions/D13_commodity_special.json" in limitations
+    assert "commodity-special semantics are outside the current frozen v2 A/H runtime scope" in limitations
     assert "`D6` fund flow currently surfaces `gated_before_enablement`" in limitations
     assert "`D4` currently surfaces `source_gap`" in limitations
     assert "`D4`, `D7`, `D10` currently surface `source_gap`" in limitations
@@ -54,6 +67,10 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
         "unmapped CN A-share names surface `not_applicable`"
     ) in limitations
     assert "`D16` / `D17` default routes now map to `fred` / `local_derived`" in limitations
+    assert "deferred_runtime" not in limitations
+    assert "planned_ref" not in limitations
+    assert "planned_path" not in limitations
+    assert "no actual D13 artifact file is written" not in limitations
 
 
 def test_cli_exposes_required_command_families(runner: CliRunner):
@@ -104,7 +121,7 @@ def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_pa
     assert "shared_snapshot" not in payload
 
 
-def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tmp_path):
+def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner, tmp_path):
     run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)
 
@@ -125,12 +142,17 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "real_fetch"
     assert payload["dimension_matrix"]["D13"]["ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D13"]["path"] == "dimensions/D13_commodity_special.json"
+    assert payload["dimension_matrix"]["D13"]["missing_reasons"] == [
+        "commodity-special semantics are not part of the current A/H runtime scope in the frozen v2 contract"
+    ]
+    assert "commodity-special semantics" in payload["dimension_matrix"]["D13"]["message"]
+    assert "does not match this dimension's applicability rules" not in payload["dimension_matrix"]["D13"]["message"]
     assert payload["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
     assert payload["dimension_matrix"]["D15"]["attempted_providers"] == []
     assert payload["dimension_matrix"]["D15"]["source_providers"] == []
 
 
-def test_cli_deferred_dimension_keeps_planned_metadata_off_real_locators(runner: CliRunner, tmp_path):
+def test_cli_persisted_d13_artifact_surfaces_true_scope_limit_message(runner: CliRunner, tmp_path):
     run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)
 
@@ -152,9 +174,16 @@ def test_cli_deferred_dimension_keeps_planned_metadata_off_real_locators(runner:
     assert read_payload["ref"] == locate_payload["ref"]
     assert read_payload["preview"]["runtime_state"] == "not_applicable"
     assert read_payload["preview"]["coverage_status"] == "not_applicable"
+    assert read_payload["preview"]["missing_reasons"] == [
+        "commodity-special semantics are not part of the current A/H runtime scope in the frozen v2 contract"
+    ]
 
     assert explain_payload["ref"] == locate_payload["ref"]
     assert explain_payload["runtime_state"] == "not_applicable"
+    assert "commodity-special semantics" in explain_payload["message"]
+    assert "frozen v2" in explain_payload["message"]
+    assert "D13" in explain_payload["message"]
+    assert "does not match this dimension's applicability rules" not in explain_payload["message"]
 
 
 
@@ -199,8 +228,9 @@ def test_cli_explain_distinguishes_unmapped_cn_a_d15_from_generic_target_class_m
     assert "CN A-share" in cn_a_message
     assert "does not match this dimension's applicability rules" not in cn_a_message
 
-    assert "requested target class" in hk_message
+    assert "convertible linkage semantics are not established for this target in P1" in hk_message
     assert "convertible bond mapping is unavailable" not in hk_message
+    assert "requested target class" not in hk_message
 
 
 def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliRunner, tmp_path):

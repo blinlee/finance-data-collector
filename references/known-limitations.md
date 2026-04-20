@@ -48,15 +48,16 @@ Implications:
 - do not describe `shared_canonical_identity_registry` as if it lives only under one `run_id`
 - do not assume deleting or missing `shared_snapshot` breaks dimension lookup; dimension lookup is driven by the run-local `artifact_index`
 
-## 4. D13 is visible but intentionally deferred
+## 4. D13 is visible as a persisted scope-limit artifact
 
-`D13` (`commodity_special`) stays in the dimension matrix with `runtime_state = deferred_runtime`.
+`D13` (`commodity_special`) stays in the dimension matrix as `runtime_state = not_applicable`.
 
 Current behavior:
 
-- `status` shows `planned_ref` and `planned_path`
-- `locate` / `read` / `explain` acknowledge the deferred slot
-- no actual D13 artifact file is written
+- `run` returns `artifact_count = 17`, including D13
+- `status` shows a real `ref` / `path` for `dimensions/D13_commodity_special.json`
+- `locate` / `read` / `explain` resolve the persisted D13 artifact directly
+- surfaced wording should keep the real closure reason visible: commodity-special semantics are outside the current frozen v2 A/H runtime scope
 
 This is intentional for P1.
 
@@ -122,6 +123,7 @@ Representative limits by target family:
   - `D4`, `D7`, `D10` currently surface `source_gap`
 - **A-share equity**
   - most default-enabled mainline dimensions currently surface attempted-provider `source_gap`
+  - `D13` persists as `not_applicable`; keep operator wording on the frozen v2 A/H runtime scope limit rather than a generic target-class mismatch
   - `D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; unmapped CN A-share names surface `not_applicable`
   - when `D15` is `not_applicable` because mapping is unavailable, keep operator wording on the mapping limitation rather than a generic target-class mismatch
   - `D16` / `D17` default routes now map to `fred` / `local_derived`, not a demo fixture

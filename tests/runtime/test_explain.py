@@ -141,6 +141,23 @@ def test_explain_runtime_state_for_unmapped_cn_a_d15_not_applicable_mentions_map
     assert "does not match this dimension's applicability rules" not in message
 
 
+def test_explain_runtime_state_for_d13_not_applicable_mentions_frozen_v2_scope_limit():
+    message = explain_runtime_state(
+        runtime_state="not_applicable",
+        coverage_status=CoverageStatus.NOT_APPLICABLE,
+        attempted_providers=[],
+        provider_attempts=[],
+        missing_reasons=[
+            "commodity-special semantics are not part of the current A/H runtime scope in the frozen v2 contract"
+        ],
+    )
+
+    assert "commodity-special semantics" in message
+    assert "frozen v2" in message
+    assert "D13" in message
+    assert "does not match this dimension's applicability rules" not in message
+
+
 def test_explain_runtime_state_for_nonmatching_target_keeps_generic_not_applicable_wording():
     message = explain_runtime_state(
         runtime_state="not_applicable",

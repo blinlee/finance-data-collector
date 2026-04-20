@@ -50,7 +50,7 @@ What you get back:
 - `artifact_index_ref`
 - `shared_snapshot_ref`
 - `artifact_refs`
-- `artifact_count` (currently `16` because D13 is deferred at runtime)
+- `artifact_count` (currently `17`, including the persisted D13 `not_applicable` artifact)
 
 ### Inspect the run envelope
 
@@ -93,7 +93,7 @@ fdc explain 600519 D13 --out artifacts
 Representative expectations:
 
 - most default-enabled dimensions currently surface `source_gap` with `real_fetch`
-- `D13` is `deferred_runtime`
+- `D13` persists as a `not_applicable` artifact with a real ref/path, because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 - `D15` follows a split contract: mapped CN A-share names can surface `source_gap` or `available`, while unmapped CN A-share names (including `600519` in the current fixture set) surface `not_applicable` because convertible bond mapping is unavailable
 - `D16` and `D17` also surface attempted-provider `source_gap` via `fred` and `local_derived`
 
@@ -110,7 +110,7 @@ Representative expectations:
 - `D6` currently surfaces `gated_before_enablement`
 - `D10` currently surfaces `source_gap`
 - `D7` and `D15` are `not_applicable`
-- `D13` remains `deferred_runtime`
+- `D13` persists as `not_applicable` because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 
 ## CN index (`SH000300`, `CSI300`)
 
@@ -124,7 +124,7 @@ Representative expectations:
 
 - `D3`, `D6`, `D7`, `D10`, and `D15` are `not_applicable`
 - `D4` currently surfaces `source_gap`
-- `D13` remains `deferred_runtime`
+- `D13` persists as `not_applicable` because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 
 ## CN ETF (`510300`, `SH510300`)
 
@@ -138,7 +138,7 @@ Representative expectations:
 
 - `D4`, `D7`, and `D10` currently surface `source_gap`
 - `D15` is `not_applicable`
-- `D13` remains `deferred_runtime`
+- `D13` persists as `not_applicable` because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 - ETF flow fallback context can mention a governance-gated route without auto-enabling it
 
 ## 5. Rule packet generation
