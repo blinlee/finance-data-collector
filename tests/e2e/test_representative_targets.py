@@ -65,7 +65,7 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert resolve_payload["target_scope_id"] == run_payload["target_scope_id"]
     assert resolve_payload["target_scope_id"].startswith("scope_")
     assert resolve_payload["target_scope_id"] != run_payload["run_id"]
-    assert run_payload["artifact_count"] == 16
+    assert run_payload["artifact_count"] == 17
     assert run_payload["shared_registry_ref"] == "shared/shared_canonical_identity_registry.json"
     assert status_payload["run_id"] == run_payload["run_id"]
     assert scoped_status_payload["run_id"] == run_payload["run_id"]
@@ -98,23 +98,19 @@ def test_a_share_equity_cli_mainline(tmp_path, runner: CliRunner):
     assert dimension_matrix["D17"]["attempted_providers"] == ["local_derived"]
     assert dimension_matrix["D17"]["source_providers"] == ["local_derived"]
     assert dimension_matrix["D13"]["applicability_code"] == "D"
-    assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
-    assert dimension_matrix["D13"]["ref"] is None
-    assert dimension_matrix["D13"]["path"] is None
-    assert dimension_matrix["D13"]["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
-    assert dimension_matrix["D13"]["planned_path"] == "dimensions/D13_commodity_special.json"
+    assert dimension_matrix["D13"]["runtime_state"] == "not_applicable"
+    assert dimension_matrix["D13"]["ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
+    assert dimension_matrix["D13"]["path"] == "dimensions/D13_commodity_special.json"
 
-    assert deferred_locate_payload["runtime_state"] == "deferred_runtime"
-    assert deferred_locate_payload["ref"] is None
-    assert deferred_locate_payload["path"] is None
-    assert deferred_locate_payload["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
-    assert deferred_read_payload["preview"]["runtime_state"] == "deferred_runtime"
-    assert deferred_read_payload["preview"]["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
+    assert deferred_locate_payload["runtime_state"] == "not_applicable"
+    assert deferred_locate_payload["ref"] == dimension_matrix["D13"]["ref"]
+    assert deferred_locate_payload["path"].endswith("D13_commodity_special.json")
+    assert deferred_read_payload["preview"]["runtime_state"] == "not_applicable"
+    assert deferred_read_payload["preview"]["coverage_status"] == "not_applicable"
 
-    assert explain_payload["runtime_state"] == "deferred_runtime"
-    assert explain_payload["ref"] is None
-    assert explain_payload["planned_ref"] == dimension_matrix["D13"]["planned_ref"]
-    assert "intentionally deferred" in explain_payload["message"]
+    assert explain_payload["runtime_state"] == "not_applicable"
+    assert explain_payload["ref"] == dimension_matrix["D13"]["ref"]
+    assert "not_applicable" in explain_payload["message"]
 
     for dimension_id in ["D1", "D2", "D3", "D4", "D5", "D8", "D14"]:
         payload = json.loads(
@@ -282,7 +278,7 @@ def test_hk_equity_index_etf_acceptance_matrix(
         not_applicable=expected_not_applicable,
     )
     assert dimension_matrix["D13"]["applicability_code"] == "D"
-    assert dimension_matrix["D13"]["runtime_state"] == "deferred_runtime"
+    assert dimension_matrix["D13"]["runtime_state"] == "not_applicable"
     assert dimension_matrix["D16"]["attempted_providers"] == ["fred"]
     assert dimension_matrix["D17"]["attempted_providers"] == ["local_derived"]
     if target == "00700.HK":

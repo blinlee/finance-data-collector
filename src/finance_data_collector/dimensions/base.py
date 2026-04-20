@@ -490,6 +490,37 @@ def build_structured_artifact(
     )
 
 
+
+def build_not_applicable_structured_artifact(
+    *,
+    dimension_id: str,
+    slug: str,
+    title: str,
+    target_context: TargetContext,
+    run_id: str,
+    data: Mapping[str, Any] | None = None,
+    derived_metrics: Mapping[str, Any] | None = None,
+    as_of: datetime | None = None,
+    generated_at: datetime | None = None,
+    missing_reasons: Sequence[str] | None = None,
+    uncertainty_flags: Sequence[str] | None = None,
+) -> StructuredDimensionArtifact:
+    return build_structured_artifact(
+        dimension_id=dimension_id,
+        slug=slug,
+        title=title,
+        target_context=target_context,
+        run_id=run_id,
+        coverage_status=CoverageStatus.NOT_APPLICABLE,
+        data=data,
+        derived_metrics=derived_metrics,
+        as_of=as_of,
+        generated_at=generated_at,
+        missing_reasons=missing_reasons,
+        uncertainty_flags=uncertainty_flags,
+    )
+
+
 def ensure_derived_metrics_reserve(
     value: Mapping[str, Any] | None,
     *,

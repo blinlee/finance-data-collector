@@ -23,7 +23,7 @@ def test_run_collection_preserves_required_runtime_order_and_returns_lightweight
     assert result["request_ref"] == f"runs/{result['run_id']}/request.json"
     assert result["artifact_index_ref"] == f"runs/{result['run_id']}/artifact_index.json"
     assert result["shared_snapshot_ref"] == f"runs/{result['run_id']}/shared_snapshot.json"
-    assert result["artifact_count"] == 16
+    assert result["artifact_count"] == 17
     assert len(result["artifact_refs"]) == result["artifact_count"]
     assert "request" not in result
     assert "shared_snapshot" not in result
@@ -32,7 +32,7 @@ def test_run_collection_preserves_required_runtime_order_and_returns_lightweight
     assert (tmp_path / result["shared_snapshot_ref"]).exists()
 
     status = status_for_run(result["run_id"], root=tmp_path)
-    assert status["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
+    assert status["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert status["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
     assert status["dimension_matrix"]["D15"]["attempted_providers"] == []
     assert status["dimension_matrix"]["D15"]["source_providers"] == []
@@ -48,6 +48,12 @@ def test_run_collection_can_optionally_cut_a_rule_packet(tmp_path):
     assert packet["input_refs"]["request"] == result["request_ref"]
     assert packet["input_refs"]["shared_snapshot"] == result["shared_snapshot_ref"]
     assert len(packet["input_refs"]["artifacts"]) == result["artifact_count"]
+    assert packet["dimension_states"]["D1"] == "source_gap"
+    assert packet["dimension_states"]["D13"] == "not_applicable"
+    assert {artifact["artifact_id"] for artifact in packet["input_refs"]["artifacts"]} >= {
+        "D1.quote_snapshot",
+        "D13.commodity_special",
+    }
 
 
 def test_run_collection_keeps_unknown_cn_a_convertible_mapping_as_not_applicable(tmp_path):
@@ -94,42 +100,35 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
     assert explanation["attempted_providers"] == []
     assert "gated_before_enablement" in explanation["message"]
 
-    deferred_location = locate_artifact(tmp_path, result["run_id"], "D13")
-    assert deferred_location["artifact_id"] == "D13.commodity_special"
-    assert deferred_location["exists"] is False
-    assert deferred_location["runtime_state"] == "deferred_runtime"
-    assert deferred_location["ref"] is None
-    assert deferred_location["path"] is None
-    assert deferred_location["planned_ref"] == f"runs/{result['run_id']}/dimensions/D13_commodity_special.json"
-    assert deferred_location["planned_path"] == "dimensions/D13_commodity_special.json"
+    d13_location = locate_artifact(tmp_path, result["run_id"], "D13")
+    assert d13_location["artifact_id"] == "D13.commodity_special"
+    assert d13_location["exists"] is True
+    assert d13_location["runtime_state"] == "not_applicable"
+    assert d13_location["ref"] == f"runs/{result['run_id']}/dimensions/D13_commodity_special.json"
+    assert d13_location["path"].endswith("D13_commodity_special.json")
 
     status = status_for_run(result["run_id"], root=tmp_path)
     d10_status = status["dimension_matrix"]["D10"]
     assert d10_status["runtime_state"] == "source_gap"
     assert d10_status["runtime_mode"] == "real_fetch"
     assert d10_status["attempted_providers"] == ["akshare"]
-    deferred_status = status["dimension_matrix"]["D13"]
-    assert deferred_status["runtime_state"] == "deferred_runtime"
-    assert deferred_status["ref"] is None
-    assert deferred_status["path"] is None
-    assert deferred_status["planned_ref"] == deferred_location["planned_ref"]
-    assert deferred_status["planned_path"] == "dimensions/D13_commodity_special.json"
+    d13_status = status["dimension_matrix"]["D13"]
+    assert d13_status["runtime_state"] == "not_applicable"
+    assert d13_status["ref"] == d13_location["ref"]
+    assert d13_status["path"] == "dimensions/D13_commodity_special.json"
 
-    deferred_preview = read_artifact(tmp_path, result["run_id"], "D13")
-    assert deferred_preview["ref"] is None
-    assert deferred_preview["preview"]["runtime_state"] == "deferred_runtime"
-    assert deferred_preview["preview"]["runtime_mode"] == "deferred_runtime"
-    assert deferred_preview["preview"]["planned_ref"] == deferred_location["planned_ref"]
-    assert deferred_preview["preview"]["planned_path"] == deferred_status["planned_path"]
-    assert "intentionally deferred" in deferred_preview["preview"]["message"]
+    d13_preview = read_artifact(tmp_path, result["run_id"], "D13")
+    assert d13_preview["ref"] == d13_location["ref"]
+    assert d13_preview["preview"]["coverage_status"] == "not_applicable"
+    assert d13_preview["preview"]["runtime_state"] == "not_applicable"
+    assert d13_preview["preview"]["runtime_mode"] == "real_fetch"
+    assert d13_preview["preview"]["attempted_providers"] == []
 
-    deferred_explanation = explain_artifact(tmp_path, result["run_id"], "D13")
-    assert deferred_explanation["runtime_state"] == "deferred_runtime"
-    assert deferred_explanation["runtime_mode"] == "deferred_runtime"
-    assert deferred_explanation["ref"] is None
-    assert deferred_explanation["planned_ref"] == deferred_location["planned_ref"]
-    assert deferred_explanation["planned_path"] == deferred_status["planned_path"]
-    assert "intentionally deferred" in deferred_explanation["message"]
+    d13_explanation = explain_artifact(tmp_path, result["run_id"], "D13")
+    assert d13_explanation["runtime_state"] == "not_applicable"
+    assert d13_explanation["runtime_mode"] == "real_fetch"
+    assert d13_explanation["ref"] == d13_location["ref"]
+    assert "not_applicable" in d13_explanation["message"]
 
 
 def test_runtime_helpers_remain_readable_for_legacy_dimension_entries_without_runtime_mode(tmp_path):
@@ -145,7 +144,7 @@ def test_runtime_helpers_remain_readable_for_legacy_dimension_entries_without_ru
     status = status_for_run(result["run_id"], root=tmp_path)
     assert status["dimension_matrix"]["D15"]["runtime_mode"] == "real_fetch"
     assert status["dimension_matrix"]["D10"]["runtime_mode"] == "real_fetch"
-    assert status["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
+    assert status["dimension_matrix"]["D13"]["runtime_mode"] == "real_fetch"
 
     location = locate_artifact(tmp_path, result["run_id"], "D10")
     preview = read_artifact(tmp_path, result["run_id"], "D10")
@@ -155,13 +154,13 @@ def test_runtime_helpers_remain_readable_for_legacy_dimension_entries_without_ru
     assert preview["preview"]["runtime_mode"] == "real_fetch"
     assert explanation["runtime_mode"] == "real_fetch"
 
-    deferred_location = locate_artifact(tmp_path, result["run_id"], "D13")
-    deferred_preview = read_artifact(tmp_path, result["run_id"], "D13")
-    deferred_explanation = explain_artifact(tmp_path, result["run_id"], "D13")
+    d13_location = locate_artifact(tmp_path, result["run_id"], "D13")
+    d13_preview = read_artifact(tmp_path, result["run_id"], "D13")
+    d13_explanation = explain_artifact(tmp_path, result["run_id"], "D13")
 
-    assert deferred_location["runtime_mode"] == "deferred_runtime"
-    assert deferred_preview["preview"]["runtime_mode"] == "deferred_runtime"
-    assert deferred_explanation["runtime_mode"] == "deferred_runtime"
+    assert d13_location["runtime_mode"] == "real_fetch"
+    assert d13_preview["preview"]["runtime_mode"] == "real_fetch"
+    assert d13_explanation["runtime_mode"] == "real_fetch"
 
 
 def test_shared_snapshot_and_registry_previews_surface_identity_registry_ref(tmp_path):
@@ -650,10 +649,28 @@ def test_runtime_helpers_fall_back_to_shared_snapshot_dimension_matrix_when_arti
 
     assert status["dimension_matrix"]["D1"]["artifact_id"] == "D1.quote_snapshot"
     assert status["dimension_matrix"]["D1"]["ref"] == location["ref"]
-    assert status["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
-    assert status["dimension_matrix"]["D13"]["planned_ref"] == (
+    assert status["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
+    assert status["dimension_matrix"]["D13"]["ref"] == (
         f"runs/{result['run_id']}/dimensions/D13_commodity_special.json"
     )
+
+
+def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_explicit(tmp_path):
+    result = run_collection("600519", root=tmp_path, include_packet=True, packet_master_id="technical_analyst")
+
+    snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
+    packet = json.loads((tmp_path / result["packet_ref"]).read_text(encoding="utf-8"))
+
+    assert snapshot["coverage"]["dimensions"]["D13"] == "not_applicable"
+    assert snapshot["metadata"]["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
+    assert snapshot["metadata"]["dimension_matrix"]["D13"]["ref"] == (
+        f"runs/{result['run_id']}/dimensions/D13_commodity_special.json"
+    )
+    assert any(ref["dimension_id"] == "D13" for ref in snapshot["metadata"]["dimension_artifacts"])
+
+    assert packet["dimension_states"]["D13"] == "not_applicable"
+    assert packet["dimension_states"]["D6"] == "source_gap"
+    assert packet["dimension_states"]["D1"] == "source_gap"
 
 
 def test_locate_read_and_explain_dimension_use_artifact_index_without_shared_snapshot(tmp_path):

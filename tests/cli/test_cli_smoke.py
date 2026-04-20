@@ -97,7 +97,7 @@ def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_pa
     assert payload["run_id"].startswith("run_")
     assert payload["target_scope_id"].startswith("scope_")
     assert payload["target_scope_id"] != payload["run_id"]
-    assert payload["artifact_count"] == 16
+    assert payload["artifact_count"] == 17
     assert len(payload["artifact_refs"]) == payload["artifact_count"]
     assert payload["packet_ref"] is None
     assert "request" not in payload
@@ -121,12 +121,10 @@ def test_cli_status_surfaces_matrix_and_deferred_dimension(runner: CliRunner, tm
     assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["akshare"]
     assert payload["dimension_matrix"]["D1"]["source_providers"] == ["akshare"]
     assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
-    assert payload["dimension_matrix"]["D13"]["runtime_state"] == "deferred_runtime"
-    assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
-    assert payload["dimension_matrix"]["D13"]["ref"] is None
-    assert payload["dimension_matrix"]["D13"]["path"] is None
-    assert payload["dimension_matrix"]["D13"]["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
-    assert payload["dimension_matrix"]["D13"]["planned_path"] == "dimensions/D13_commodity_special.json"
+    assert payload["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
+    assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "real_fetch"
+    assert payload["dimension_matrix"]["D13"]["ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
+    assert payload["dimension_matrix"]["D13"]["path"] == "dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
     assert payload["dimension_matrix"]["D15"]["attempted_providers"] == []
     assert payload["dimension_matrix"]["D15"]["source_providers"] == []
@@ -148,20 +146,15 @@ def test_cli_deferred_dimension_keeps_planned_metadata_off_real_locators(runner:
     read_payload = json.loads(read_result.stdout)
     explain_payload = json.loads(explain_result.stdout)
 
-    assert locate_payload["ref"] is None
-    assert locate_payload["path"] is None
-    assert locate_payload["planned_ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
-    assert locate_payload["planned_path"] == "dimensions/D13_commodity_special.json"
+    assert locate_payload["ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
+    assert locate_payload["path"].endswith("D13_commodity_special.json")
 
-    assert read_payload["ref"] is None
-    assert read_payload["preview"]["runtime_state"] == "deferred_runtime"
-    assert read_payload["preview"]["planned_ref"] == locate_payload["planned_ref"]
-    assert read_payload["preview"]["planned_path"] == "dimensions/D13_commodity_special.json"
+    assert read_payload["ref"] == locate_payload["ref"]
+    assert read_payload["preview"]["runtime_state"] == "not_applicable"
+    assert read_payload["preview"]["coverage_status"] == "not_applicable"
 
-    assert explain_payload["ref"] is None
-    assert explain_payload["runtime_state"] == "deferred_runtime"
-    assert explain_payload["planned_ref"] == locate_payload["planned_ref"]
-    assert explain_payload["planned_path"] == "dimensions/D13_commodity_special.json"
+    assert explain_payload["ref"] == locate_payload["ref"]
+    assert explain_payload["runtime_state"] == "not_applicable"
 
 
 

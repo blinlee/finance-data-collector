@@ -24,6 +24,7 @@ from finance_data_collector.dimensions.d6_fund_flow import build_d6
 from finance_data_collector.dimensions.d7_market_structure import build_d7
 from finance_data_collector.dimensions.d8_market_heat import build_d8
 from finance_data_collector.dimensions.d9_news_digest import build_d9
+from finance_data_collector.dimensions.base import build_not_applicable_structured_artifact
 from finance_data_collector.enums import (
     ArtifactFormat,
     AssetType,
@@ -60,6 +61,8 @@ from finance_data_collector.providers.registry import resolve_runtime_routes
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
 from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_runtime_state, explain_status
+from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
+from finance_data_collector.runtime.shared_snapshot import dataset_coverage_from_dimensions
 from finance_data_collector.runtime.paths import (
     ArtifactLocation,
     RuntimeLayout,
@@ -177,14 +180,6 @@ _APPLICABILITY_MATRIX = {
     },
 }
 
-_DEFERRED_DIMENSIONS = {
-    "D13": {
-        "artifact_id": "D13.commodity_special",
-        "title": "Commodity Special",
-        "filename": "dimensions/D13_commodity_special.json",
-        "format": ArtifactFormat.JSON,
-    }
-}
 
 _DIGEST_DIMENSIONS = {"D9", "D10", "D11", "D16"}
 _TARGET_SCOPE_PREFIX = "scope_"
@@ -856,33 +851,27 @@ def _digest_dimension_record(
     )
 
 
-def _deferred_dimension_record(layout: RuntimeLayout, dimension_id: str, *, applicability_code: str) -> DimensionRecord:
-    deferred = _DEFERRED_DIMENSIONS[dimension_id]
-    root_ref = _root_ref(layout, deferred["filename"])
-    return DimensionRecord(
-        dimension_id=dimension_id,
-        artifact_id=deferred["artifact_id"],
-        title=deferred["title"],
-        format=deferred["format"],
-        run_relative_path=deferred["filename"],
-        root_ref=root_ref,
-        absolute_path=layout.run_dir / deferred["filename"],
-        coverage_status=None,
-        runtime_mode=RuntimeMode.DEFERRED_RUNTIME,
-        runtime_state="deferred_runtime",
-        delivery_class=_DELIVERY_MATRIX[dimension_id],
-        applicability_code=applicability_code,
-        source_providers=[],
-        fixture_source_providers=[],
-        attempted_providers=[],
-        provider_attempts=[],
-        missing_reasons=["runtime builder intentionally deferred in P1"],
-        uncertainty_flags=[],
-        message=(
-            "deferred_runtime: the D13 commodity-special contract slot remains visible, "
-            "but its runtime builder is intentionally deferred in P1"
-        ),
-        included_in_shared_snapshot=False,
+def _build_d13_artifact(
+    target_context: TargetContext,
+    *,
+    run_id: str,
+    as_of: datetime,
+) -> Any:
+    return build_not_applicable_structured_artifact(
+        dimension_id="D13",
+        slug="commodity_special",
+        title="Commodity Special",
+        target_context=target_context,
+        run_id=run_id,
+        as_of=as_of,
+        data={
+            "commodity_snapshot": {},
+            "special_contracts": {},
+            "linked_signals": {},
+        },
+        missing_reasons=[
+            "commodity-special semantics are not part of the current A/H runtime scope in the frozen v2 contract"
+        ],
     )
 
 
@@ -1032,19 +1021,10 @@ def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any
     return {record.dimension_id: _dimension_matrix_entry(record) for record in records}
 
 
+
 def _dataset_coverage_from_dimensions(*dimension_statuses: str | None) -> CoverageStatus:
-    statuses = {status for status in dimension_statuses if status is not None}
-    if CoverageStatus.RUNTIME_FAILED.value in statuses:
-        return CoverageStatus.RUNTIME_FAILED
-    if CoverageStatus.SOURCE_GAP.value in statuses:
-        return CoverageStatus.SOURCE_GAP
-    if CoverageStatus.AVAILABLE.value in statuses:
-        if statuses - {CoverageStatus.AVAILABLE.value, CoverageStatus.NOT_APPLICABLE.value}:
-            return CoverageStatus.SOURCE_GAP
-        return CoverageStatus.AVAILABLE
-    if statuses and statuses == {CoverageStatus.NOT_APPLICABLE.value}:
-        return CoverageStatus.NOT_APPLICABLE
-    return CoverageStatus.SOURCE_GAP
+    return dataset_coverage_from_dimensions(*dimension_statuses)
+
 
 
 def _shared_snapshot_sections(
@@ -1223,13 +1203,13 @@ def _build_shared_snapshot(
     )
 
     datasets = {
-        "market_data": _dataset_coverage_from_dimensions(
+        "market_data": dataset_coverage_from_dimensions(
             *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D1", "D2", "D8", "D17"])
         ),
-        "financial_data": _dataset_coverage_from_dimensions(
+        "financial_data": dataset_coverage_from_dimensions(
             *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D3", "D4", "D5", "D6", "D7", "D12", "D14", "D15"])
         ),
-        "news_or_sentiment": _dataset_coverage_from_dimensions(
+        "news_or_sentiment": dataset_coverage_from_dimensions(
             *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D9", "D10", "D11", "D16"])
         ),
     }
@@ -1280,6 +1260,7 @@ def _build_rule_packet(
     packet_master_id: str,
     records: list[DimensionRecord],
 ) -> RulePacket:
+    truth = build_rule_packet_truth(records)
     return RulePacket(
         schema_version=SCHEMA_VERSION,
         master_id=packet_master_id,
@@ -1292,8 +1273,9 @@ def _build_rule_packet(
         ),
         sub_analyses={},
         key_metrics={},
-        uncertainty_flags=["packet_builder_not_yet_integrated"],
-        missing_data_flags=[],
+        dimension_states=truth["dimension_states"],
+        uncertainty_flags=truth["uncertainty_flags"],
+        missing_data_flags=truth["missing_data_flags"],
     )
 
 
@@ -1415,7 +1397,7 @@ def _build_dimension_records(
 
     add_structured(build_d12(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    records.append(_deferred_dimension_record(layout, "D13", applicability_code=applicability["D13"]))
+    add_structured(_build_d13_artifact(target_context, run_id=layout.run_id, as_of=generated_at))
 
     add_structured(build_d14(target_context, run_id=layout.run_id, as_of=generated_at))
 
@@ -1480,7 +1462,7 @@ def run_collection(
         include_packet=include_packet,
         packet_master_id=packet_master_id,
     )
-    built_records = [record for record in records if record.coverage_status is not None]
+    built_records = list(records)
     stage_order.append("build")
 
     artifact_index = _build_artifact_index(
@@ -1772,6 +1754,7 @@ def _rule_packet_preview(payload: dict[str, Any]) -> dict[str, Any]:
         "master_id": payload["master_id"],
         "run_scope_ref": payload.get("run_scope_ref"),
         "input_refs": payload["input_refs"],
+        "dimension_states": payload.get("dimension_states", {}),
         "uncertainty_flags": payload.get("uncertainty_flags", []),
         "missing_data_flags": payload.get("missing_data_flags", []),
     }
@@ -1782,6 +1765,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
         return {
             "title": entry["title"],
             "coverage_status": entry["coverage_status"],
+            "runtime_state": entry.get("runtime_state"),
             "runtime_mode": entry.get("runtime_mode"),
             "missing_reasons": entry.get("missing_reasons", []),
             "uncertainty_flags": entry.get("uncertainty_flags", []),
@@ -1794,6 +1778,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
     return {
         "title": entry["title"],
         "coverage_status": entry["coverage_status"],
+        "runtime_state": entry.get("runtime_state"),
         "runtime_mode": entry.get("runtime_mode"),
         "missing_reasons": entry.get("missing_reasons", []),
         "uncertainty_flags": entry.get("uncertainty_flags", []),

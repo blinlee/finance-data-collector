@@ -11,6 +11,7 @@ from finance_data_collector.runtime.orchestrator import locate_artifact, run_col
     [
         ("CSI300", "D4", StructuredDimensionArtifact),
         ("600519", "D10", DigestDimensionSidecar),
+        ("600519", "D13", StructuredDimensionArtifact),
     ],
 )
 def test_persisted_dimension_artifacts_remain_valid_against_declared_contracts(
@@ -28,3 +29,6 @@ def test_persisted_dimension_artifacts_remain_valid_against_declared_contracts(
     assert artifact.metadata.dimension_id == artifact_id
     assert artifact.runtime_mode is not None
     assert artifact.runtime_state is not None
+    if artifact_id == "D13":
+        assert artifact.coverage_status.value == "not_applicable"
+        assert artifact.runtime_state == "not_applicable"

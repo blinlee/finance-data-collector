@@ -30,6 +30,7 @@ class RulePacket(ContractModel):
     input_refs: RulePacketInputRefs
     sub_analyses: dict[str, Any] = Field(default_factory=dict)
     key_metrics: dict[str, Any] = Field(default_factory=dict)
+    dimension_states: dict[str, str] = Field(default_factory=dict)
     uncertainty_flags: list[str] = Field(default_factory=list)
     missing_data_flags: list[str] = Field(default_factory=list)
 
@@ -46,4 +47,8 @@ class RulePacket(ContractModel):
         if self.time_range is None and self.run_scope_ref is None:
             msg = "rule packet requires either time_range or run_scope_ref"
             raise ValueError(msg)
+        for dimension_id, runtime_state in self.dimension_states.items():
+            if not dimension_id or not runtime_state:
+                msg = "rule packet dimension_states must use non-blank dimension ids and runtime states"
+                raise ValueError(msg)
         return self
