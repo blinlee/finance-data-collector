@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from finance_data_collector.providers.ah_public import build_ah_public_route, build_demo_fixture_route
+from finance_data_collector.providers.ah_public import build_ah_public_route
 from finance_data_collector.providers.base import (
     ActivationPolicy,
     ProviderMeta,
@@ -115,124 +115,31 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
 }
 
 
-_DEFAULT_PUBLIC_DIMENSIONS = frozenset({
-    "D1",
-    "D2",
-    "D3",
-    "D4",
-    "D5",
-    "D6",
-    "D7",
-    "D8",
-    "D10",
-    "D12",
-    "D14",
-    "D15",
-})
+_DEFAULT_MAINLINE_DIMENSIONS = frozenset(
+    {
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5",
+        "D6",
+        "D7",
+        "D8",
+        "D9",
+        "D10",
+        "D11",
+        "D12",
+        "D14",
+        "D15",
+        "D16",
+        "D17",
+    }
+)
 
-_DEMO_FIXTURE_ROUTE_DETAILS: dict[tuple[str, str], str] = {
-    ("D9", "a_share_equity"): (
-        "representative news/event digest items are retained only as fallback demo fixtures "
-        "until the mainline digest route is actually attempted"
-    ),
-    ("D9", "hk_equity"): (
-        "representative news/event digest items are retained only as fallback demo fixtures "
-        "until the mainline digest route is actually attempted"
-    ),
-    ("D9", "index"): (
-        "representative news/event digest items are retained only as fallback demo fixtures "
-        "until the mainline digest route is actually attempted"
-    ),
-    ("D9", "etf"): (
-        "representative news/event digest items are retained only as fallback demo fixtures "
-        "until the mainline digest route is actually attempted"
-    ),
-    ("D10", "a_share_equity"): (
-        "representative research digest items are retained only as fallback demo fixtures "
-        "until the mainline research route is actually attempted"
-    ),
-    ("D10", "etf"): (
-        "representative research digest items are retained only as fallback demo fixtures "
-        "until the mainline research route is actually attempted"
-    ),
-    ("D11", "a_share_equity"): (
-        "representative sentiment samples are retained only as fallback demo fixtures "
-        "until the sentiment route is actually attempted"
-    ),
-    ("D11", "hk_equity"): (
-        "representative sentiment samples are retained only as fallback demo fixtures "
-        "until the sentiment route is actually attempted"
-    ),
-    ("D11", "index"): (
-        "representative sentiment samples are retained only as fallback demo fixtures "
-        "until the sentiment route is actually attempted"
-    ),
-    ("D11", "etf"): (
-        "representative sentiment samples are retained only as fallback demo fixtures "
-        "until the sentiment route is actually attempted"
-    ),
-    ("D16", "a_share_equity"): (
-        "representative macro/policy context is retained only as fallback demo fixtures "
-        "until the external-context route is actually attempted"
-    ),
-    ("D16", "hk_equity"): (
-        "representative macro/policy context is retained only as fallback demo fixtures "
-        "until the external-context route is actually attempted"
-    ),
-    ("D16", "index"): (
-        "representative macro/policy context is retained only as fallback demo fixtures "
-        "until the external-context route is actually attempted"
-    ),
-    ("D16", "etf"): (
-        "representative macro/policy context is retained only as fallback demo fixtures "
-        "until the external-context route is actually attempted"
-    ),
-    ("D17", "a_share_equity"): (
-        "representative global-regime inputs are retained only as fallback demo fixtures "
-        "until the global-regime route is actually attempted"
-    ),
-    ("D17", "hk_equity"): (
-        "representative global-regime inputs are retained only as fallback demo fixtures "
-        "until the global-regime route is actually attempted"
-    ),
-    ("D17", "index"): (
-        "representative global-regime inputs are retained only as fallback demo fixtures "
-        "until the global-regime route is actually attempted"
-    ),
-    ("D17", "etf"): (
-        "representative global-regime inputs are retained only as fallback demo fixtures "
-        "until the global-regime route is actually attempted"
-    ),
+_DEFAULT_ROUTE_PROVIDER_BY_DIMENSION = {
+    "D16": "fred",
+    "D17": "local_derived",
 }
-
-_REPRESENTATIVE_STRUCTURED_ROUTE_SUBJECTS = {
-    "D1": "quote snapshot",
-    "D2": "price window",
-    "D3": "fundamentals",
-    "D4": "valuation ratio",
-    "D5": "industry/context",
-    "D6": "fund-flow",
-    "D7": "market-structure",
-    "D8": "market-heat",
-    "D10": "research",
-    "D12": "event/rule metadata",
-    "D14": "index benchmark",
-}
-
-_REPRESENTATIVE_STRUCTURED_DIMENSIONS_BY_TARGET = {
-    "a_share_equity": ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D12", "D14"),
-    "hk_equity": ("D1", "D2", "D3", "D4", "D5", "D8", "D10", "D12", "D14"),
-    "index": ("D1", "D2", "D4", "D5", "D8", "D12", "D14"),
-    "etf": ("D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D10", "D12", "D14"),
-}
-
-for target_class, dimension_ids in _REPRESENTATIVE_STRUCTURED_DIMENSIONS_BY_TARGET.items():
-    for dimension_id in dimension_ids:
-        subject = _REPRESENTATIVE_STRUCTURED_ROUTE_SUBJECTS[dimension_id]
-        _DEMO_FIXTURE_ROUTE_DETAILS[(dimension_id, target_class)] = (
-            f"representative {subject} payloads are retained only as fallback demo fixtures "
-            f"until the mainline {subject} route is actually attempted"
-        )
 
 _ROUTE_OVERRIDES: dict[tuple[str, str], list[ProviderRuntimeRoute]] = {
     ("D6", "hk_equity"): [
@@ -246,15 +153,6 @@ _ROUTE_OVERRIDES: dict[tuple[str, str], list[ProviderRuntimeRoute]] = {
         )
     ],
 }
-
-for (dimension_id, target_class), detail in _DEMO_FIXTURE_ROUTE_DETAILS.items():
-    _ROUTE_OVERRIDES[(dimension_id, target_class)] = [
-        build_demo_fixture_route(
-            dimension_id=dimension_id,
-            target_class=target_class,
-            detail=detail,
-        )
-    ]
 
 
 def provider_meta(provider_id: str) -> ProviderMeta:
@@ -270,11 +168,13 @@ def resolve_runtime_routes(dimension_id: str, target_class: str) -> list[Provide
     if routes is not None:
         return [route.model_copy(deep=True) for route in routes]
 
-    if dimension_id in _DEFAULT_PUBLIC_DIMENSIONS:
+    if dimension_id in _DEFAULT_MAINLINE_DIMENSIONS:
+        provider = _DEFAULT_ROUTE_PROVIDER_BY_DIMENSION.get(dimension_id, "akshare")
         return [
             build_ah_public_route(
                 dimension_id=dimension_id,
                 target_class=target_class,
+                provider=provider,
             )
         ]
 

@@ -190,13 +190,7 @@ _TARGET_SCOPE_PREFIX = "scope_"
 _LEGACY_RUN_PREFIX = "run_"
 _SHARED_REGISTRY_ARTIFACT_ID = "shared_canonical_identity_registry"
 _SHARED_REGISTRY_ARTIFACT_ALIASES = {_SHARED_REGISTRY_ARTIFACT_ID, "shared_registry"}
-_REPRESENTATIVE_CONVERTIBLE_MAPPINGS: dict[str, dict[str, Any]] = {
-    "600519": {
-        "bond_code": "110059",
-        "bond_symbol": "SH110059",
-        "bond_name": "茅台转债",
-    }
-}
+_REPRESENTATIVE_CONVERTIBLE_MAPPINGS: dict[str, dict[str, Any]] = {}
 
 
 class RuntimeProviderRegistry:
@@ -1270,240 +1264,35 @@ def _build_rule_packet(
 
 
 def _representative_basics(target_context: TargetContext) -> dict[str, Any]:
-    if target_context.asset_type is AssetType.FUND:
-        return {
-            "fund_manager": "ChinaAMC",
-            "tracking_index": "CSI 300",
-            "aum": 123000000000,
-        }
-    return {
-        "industry": "Consumer Staples" if target_context.market is Market.HK else "Liquor",
-        "listing_board": target_context.exchange or "Main Board",
-        "employees": 35000 if target_context.market is Market.CN_A else 108000,
-    }
+    return {}
 
 
 def _representative_context(target_context: TargetContext) -> dict[str, Any]:
-    return {
-        "industry": {"level_1": "Consumer", "level_2": "Platform" if target_context.market is Market.HK else "Liquor"},
-        "board": {"name": target_context.exchange or "Primary"},
-        "concepts": ["Benchmark constituent", "High liquidity"],
-        "peers": [{"symbol": target_context.symbol, "display_name": target_context.display_name}],
-    }
+    return {}
 
 
 def _representative_d9_entries(target_context: TargetContext) -> list[dict[str, Any]]:
-    return [
-        {
-            "event_id": f"{target_context.symbol.lower()}-evt-001",
-            "date": "2026-04-19",
-            "event_type": "announcement",
-            "title": f"{target_context.symbol} retained in representative runtime sample",
-            "source": "Market filing",
-            "provider_id": "akshare",
-            "summary": "Representative event retained to prove digest-first runtime persistence.",
-            "evidence_refs": [f"evidence/{target_context.symbol.lower()}-event-001.json"],
-        }
-    ]
+    return []
 
 
 def _representative_d10_entries(target_context: TargetContext) -> list[dict[str, Any]]:
-    return [
-        {
-            "report_id": f"{target_context.symbol.lower()}-rpt-001",
-            "date": "2026-04-18",
-            "institution": "Representative Broker",
-            "rating": "buy",
-            "rating_action": "maintain",
-            "title": f"Representative coverage for {target_context.symbol}",
-            "source": "Broker portal",
-            "provider_id": "akshare",
-            "summary": "Representative research item retained to prove digest-first coverage.",
-            "evidence_refs": [f"research/{target_context.symbol.lower()}-coverage.pdf"],
-        }
-    ]
+    return []
 
 
 def _representative_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     return {
         "target_context": target_context,
-        "overview": "Representative macro bundle retained to prove external-context delivery.",
-        "events": [
-            {
-                "event_id": f"macro-{target_context.symbol.lower()}-001",
-                "event_time": "2026-04-19T02:00:00+00:00",
-                "region": "Global",
-                "category": "macro_release",
-                "title": "Representative macro release",
-                "source": "Macro tape",
-                "provider_id": "fred",
-                "summary": "Representative macro event retained for runtime acceptance.",
-                "impact_channels": ["rates", "fx"],
-                "affected_markets": [target_context.market.value],
-            }
-        ],
-        "macro_releases": ["Representative macro release note retained."],
-        "policy_risk_events": ["Representative policy risk note retained."],
-        "holiday_context": ["No representative holiday mismatch retained."],
-        "background_explainers": ["Representative macro explainer retained."],
-        "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.42},
+        "events": [],
+        "macro_releases": [],
+        "policy_risk_events": [],
+        "holiday_context": [],
+        "background_explainers": [],
+        "derived_metrics": {},
     }
 
 
 def _representative_global_inputs(target_context: TargetContext) -> dict[str, Any]:
-    return {
-        "target_context": target_context,
-        "equity_indices": [
-            {
-                "canonical_id": "index.us.sp500",
-                "symbol": "^GSPC",
-                "display_name": "S&P 500",
-                "target_market": "us",
-                "region": "US",
-                "provider": "yfinance",
-                "price_like": {"latest_value": 5188.0, "change_5d": -0.82, "change_20d": 1.74},
-            },
-            {
-                "canonical_id": "index.cn.csi300",
-                "symbol": "SH000300",
-                "display_name": "CSI 300",
-                "target_market": "cn",
-                "region": "CN",
-                "provider": "akshare",
-                "price_like": {"latest_value": 3642.2},
-            },
-            {
-                "canonical_id": "index.hk.hsi",
-                "symbol": "^HSI",
-                "display_name": "Hang Seng Index",
-                "target_market": "hk",
-                "region": "HK",
-                "provider": "yfinance",
-                "price_like": {"latest_value": 17140.3},
-            },
-        ],
-        "index_futures": [
-            {
-                "canonical_id": "futures.us.es_continuous",
-                "symbol": "ES=F",
-                "display_name": "E-mini S&P 500",
-                "region": "US",
-                "last": 5231.25,
-                "change_pct": -0.64,
-                "provider": "akshare",
-            }
-        ],
-        "volatility": {
-            "vix": {
-                "canonical_id": "vol.us.vix",
-                "symbol": "^VIX",
-                "display_name": "CBOE Volatility Index",
-                "last": 18.2,
-                "change_pct": 1.4,
-                "provider": "yfinance",
-            },
-            "vix_backup": {
-                "canonical_id": "vol.us.vix.backup",
-                "symbol": "VIX",
-                "display_name": "VIX backup candidate",
-                "last": 18.1,
-                "provider": "finance_data_reader",
-            },
-        },
-        "fx": {
-            "dxy": {
-                "canonical_id": "fx.us.dxy",
-                "symbol": "DXY",
-                "display_name": "US Dollar Index",
-                "last": 104.6,
-                "change_pct": 0.21,
-                "provider": "akshare",
-            },
-            "broad_usd_proxy": {
-                "canonical_id": "fx.us.broad_usd_proxy",
-                "symbol": "DTWEXBGS",
-                "display_name": "Broad USD Index Proxy",
-                "series": "DTWEXBGS",
-                "last": 123.4,
-                "change_pct": 0.08,
-                "is_proxy": True,
-                "provider": "fred",
-            },
-        },
-        "rates": {
-            "us2y": {
-                "canonical_id": "rate.us.2y",
-                "symbol": "UST2Y",
-                "display_name": "US 2Y Treasury Yield",
-                "series": "DGS2",
-                "last": 4.71,
-                "unit": "pct",
-                "provider": "fred",
-            },
-            "us10y": {
-                "canonical_id": "rate.us.10y",
-                "symbol": "UST10Y",
-                "display_name": "US 10Y Treasury Yield",
-                "series": "DGS10",
-                "last": 4.32,
-                "unit": "pct",
-                "provider": "fred",
-            },
-        },
-        "commodities": [
-            {
-                "canonical_id": "commodity.xauusd.futures",
-                "symbol": "GC=F",
-                "display_name": "Gold",
-                "category": "precious_metal",
-                "last": 2388.2,
-                "change_pct": 0.45,
-                "provider": "akshare",
-            },
-            {
-                "canonical_id": "commodity.xagusd.futures",
-                "symbol": "SI=F",
-                "display_name": "Silver",
-                "category": "precious_metal",
-                "last": 29.9,
-                "change_pct": 0.61,
-                "provider": "akshare",
-            },
-            {
-                "canonical_id": "commodity.brent.futures",
-                "symbol": "BZ=F",
-                "display_name": "Brent",
-                "category": "energy",
-                "last": 84.6,
-                "change_pct": -0.37,
-                "provider": "akshare",
-            },
-            {
-                "canonical_id": "commodity.wti.futures",
-                "symbol": "CL=F",
-                "display_name": "WTI",
-                "category": "energy",
-                "last": 81.3,
-                "change_pct": -0.41,
-                "provider": "akshare",
-                "history_status": "partial",
-            },
-        ],
-        "etf_flows": [
-            {
-                "canonical_id": "etf.us.gld",
-                "symbol": "GLD",
-                "display_name": "SPDR Gold Shares",
-                "metric": "holdings_ton",
-                "latest_value": 874.3,
-                "change_1d": -1.2,
-                "as_of_date": "2026-04-17",
-                "provider": "jin10_etf_flows",
-            }
-        ],
-        "derived_metrics": {"global_risk_mode": "mixed", "asia_open_pressure": "watch_usd_and_rates"},
-        "uncertainty_flags": ["cross_market_linkage_requires_human_synthesis"],
-    }
+    return {"target_context": target_context}
 
 
 def _build_dimension_records(
@@ -1540,32 +1329,13 @@ def _build_dimension_records(
         records.append(record)
         payloads[record.dimension_id] = _persist_dimension_payload(record, sidecar.model_dump(mode="json"))
 
-    add_structured(
-        build_d1(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            snapshot={"last_price": 100.0, "open": 99.5, "high": 101.2, "low": 98.9},
-        )
-    )
-    add_structured(
-        build_d2(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            recent_bars=[{"date": "2026-04-18", "close": 100.0, "volume": 1200}],
-            history_bars=[{"date": "2026-03-31", "close": 96.4, "volume": 980}],
-            derived_metrics={"recent_bar_count": 1},
-        )
-    )
+    add_structured(build_d1(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(build_d2(target_context, run_id=layout.run_id, as_of=generated_at))
 
     d3_basics = None if target_class == "index" else _representative_basics(target_context)
     add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at, basics=d3_basics))
 
-    d4_ratios = None
-    if target_class in {"a_share_equity", "hk_equity"}:
-        d4_ratios = {"pe_ttm": 28.5, "pb": 4.1}
-    add_structured(build_d4(target_context, run_id=layout.run_id, as_of=generated_at, ratios=d4_ratios))
+    add_structured(build_d4(target_context, run_id=layout.run_id, as_of=generated_at))
 
     add_structured(
         build_d5(
@@ -1573,38 +1343,14 @@ def _build_dimension_records(
             run_id=layout.run_id,
             as_of=generated_at,
             context=_representative_context(target_context),
-            derived_metrics={"peer_count": 1},
         )
     )
 
-    d6_kwargs: dict[str, Any] = {}
-    if target_class in {"a_share_equity", "etf"}:
-        d6_kwargs = {
-            "flow_snapshot": {"main_force_net_inflow": 98000000},
-            "period_flows": {"5d": 123000000},
-        }
-    add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at, **d6_kwargs))
+    add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    d7_kwargs: dict[str, Any] = {}
-    if target_class == "a_share_equity":
-        d7_kwargs = {
-            "order_book": {"bid_1": 99.9, "ask_1": 100.0},
-            "auction_snapshot": {"phase": "continuous"},
-            "microstructure_signals": {"spread_bps": 0.8},
-        }
-    add_structured(build_d7(target_context, run_id=layout.run_id, as_of=generated_at, **d7_kwargs))
+    add_structured(build_d7(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(
-        build_d8(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            heat_snapshot={"turnover_ratio": 0.03},
-            breadth_snapshot={"advancers": 2800, "decliners": 1700},
-            sentiment_proxies={"margin_balance_change": 1200000000},
-            derived_metrics={"advance_decline_ratio": 1.65},
-        )
-    )
+    add_structured(build_d8(target_context, run_id=layout.run_id, as_of=generated_at))
 
     _, d9_sidecar = build_d9(
         target_context,
@@ -1612,10 +1358,6 @@ def _build_dimension_records(
         output_dir=layout.run_dir,
         as_of=generated_at,
         entries=_representative_d9_entries(target_context),
-        overview=(
-            "Representative fixture mode: retained items below are sample/demo placeholders and must not be "
-            "read as live fetched news coverage for this run."
-        ),
     )
     add_digest(d9_sidecar)
 
@@ -1626,10 +1368,6 @@ def _build_dimension_records(
         output_dir=layout.run_dir,
         as_of=generated_at,
         entries=d10_entries,
-        overview=(
-            "Representative fixture mode: retained research items below are sample/demo placeholders and must "
-            "not be read as live fetched analyst coverage for this run."
-        ),
     )
     add_digest(d10_sidecar)
 
@@ -1638,56 +1376,14 @@ def _build_dimension_records(
         run_id=layout.run_id,
         output_dir=layout.run_dir,
         as_of=generated_at,
-        coverage_window="72h rolling",
-        source_breakdown=[{"source": "akshare", "type": "news", "item_count": 4, "effective_item_count": 2}],
-        overview=(
-            "Representative fixture mode: topic summaries and representative items below are sample/demo "
-            "placeholders and must not be read as live fetched sentiment coverage for this run."
-        ),
-        top_topics=[
-            {
-                "topic": f"Representative narrative for {target_context.symbol}",
-                "topic_scope": "target_linked",
-                "stance": "neutral_or_mixed",
-                "mention_count": 6,
-                "llm_digest": "Representative topic retained for runtime coverage.",
-            }
-        ],
-        representative_items=[
-            {
-                "entry_id": f"sent-{target_context.symbol.lower()}-001",
-                "title": f"Representative sentiment item for {target_context.symbol}",
-                "source": "akshare",
-                "topic": f"Representative narrative for {target_context.symbol}",
-                "topic_scope": "target_linked",
-                "summary": "Representative sentiment item retained.",
-            }
-        ],
     )
     add_digest(d11_sidecar)
 
-    add_structured(
-        build_d12(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            event_metadata={"earnings_window": "2026Q1"},
-            rule_metadata={"lot_size": 100},
-        )
-    )
+    add_structured(build_d12(target_context, run_id=layout.run_id, as_of=generated_at))
 
     records.append(_deferred_dimension_record(layout, "D13", applicability_code=applicability["D13"]))
 
-    add_structured(
-        build_d14(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            benchmark_snapshot={"benchmark_symbol": "SH000300"},
-            breadth_snapshot={"advancers": 2800},
-            relative_strength={"relative_return_20d": 0.02},
-        )
-    )
+    add_structured(build_d14(target_context, run_id=layout.run_id, as_of=generated_at))
 
     add_structured(
         build_d15(

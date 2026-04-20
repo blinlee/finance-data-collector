@@ -105,9 +105,9 @@ def test_runtime_helpers_surface_dimension_state_without_dumping_full_artifacts(
 
     status = status_for_run(result["run_id"], root=tmp_path)
     d10_status = status["dimension_matrix"]["D10"]
-    assert d10_status["runtime_state"] == "not_attempted_yet"
-    assert d10_status["runtime_mode"] == "representative_fixture"
-    assert d10_status["attempted_providers"] == []
+    assert d10_status["runtime_state"] == "source_gap"
+    assert d10_status["runtime_mode"] == "real_fetch"
+    assert d10_status["attempted_providers"] == ["akshare"]
     deferred_status = status["dimension_matrix"]["D13"]
     assert deferred_status["runtime_state"] == "deferred_runtime"
     assert deferred_status["ref"] is None
@@ -144,16 +144,16 @@ def test_runtime_helpers_remain_readable_for_legacy_dimension_entries_without_ru
 
     status = status_for_run(result["run_id"], root=tmp_path)
     assert status["dimension_matrix"]["D15"]["runtime_mode"] == "real_fetch"
-    assert status["dimension_matrix"]["D10"]["runtime_mode"] == "representative_fixture"
+    assert status["dimension_matrix"]["D10"]["runtime_mode"] == "real_fetch"
     assert status["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
 
     location = locate_artifact(tmp_path, result["run_id"], "D10")
     preview = read_artifact(tmp_path, result["run_id"], "D10")
     explanation = explain_artifact(tmp_path, result["run_id"], "D10")
 
-    assert location["runtime_mode"] == "representative_fixture"
-    assert preview["preview"]["runtime_mode"] == "representative_fixture"
-    assert explanation["runtime_mode"] == "representative_fixture"
+    assert location["runtime_mode"] == "real_fetch"
+    assert preview["preview"]["runtime_mode"] == "real_fetch"
+    assert explanation["runtime_mode"] == "real_fetch"
 
     deferred_location = locate_artifact(tmp_path, result["run_id"], "D13")
     deferred_preview = read_artifact(tmp_path, result["run_id"], "D13")
@@ -274,96 +274,103 @@ def test_runtime_helpers_resolve_generic_rule_packet_to_latest_execution_for_tar
     assert latest_location["ref"] != first["packet_ref"]
 
 
-def test_runtime_dimension_matrix_marks_demo_fixture_routes_as_not_attempted_yet(tmp_path):
+def test_runtime_dimension_matrix_marks_default_ah_routes_as_attempted_source_gap_when_no_data_returns(tmp_path):
     result = run_collection("600519", root=tmp_path)
 
     status = status_for_run(result["run_id"], root=tmp_path)
 
-    expected_fixture_sources = {
+    expected_attempts = {
         "D9": ["akshare"],
         "D10": ["akshare"],
         "D11": ["akshare"],
         "D16": ["fred"],
-        "D17": ["yfinance", "akshare", "finance_data_reader", "fred", "jin10_etf_flows", "local_derived"],
+        "D17": ["local_derived"],
+    }
+    expected_sources = {
+        "D9": [],
+        "D10": [],
+        "D11": [],
+        "D16": [],
+        "D17": ["local_derived"],
     }
 
     for dimension_id in ["D9", "D10", "D11", "D16", "D17"]:
         dimension_status = status["dimension_matrix"][dimension_id]
-        assert dimension_status["coverage_status"] == "not_attempted_yet"
-        assert dimension_status["runtime_state"] == "not_attempted_yet"
-        assert dimension_status["runtime_mode"] == "representative_fixture"
-        assert dimension_status["source_providers"] == []
-        assert dimension_status["fixture_source_providers"] == expected_fixture_sources[dimension_id]
-        assert dimension_status["attempted_providers"] == []
-        assert any(attempt["outcome"] == "demo_fixture" for attempt in dimension_status["provider_attempts"])
+        assert dimension_status["coverage_status"] == "source_gap"
+        assert dimension_status["runtime_state"] == "source_gap"
+        assert dimension_status["runtime_mode"] == "real_fetch"
+        assert dimension_status["source_providers"] == expected_sources[dimension_id]
+        assert dimension_status["fixture_source_providers"] == []
+        assert dimension_status["attempted_providers"] == expected_attempts[dimension_id]
+        assert any(attempt["outcome"] == "insufficient" for attempt in dimension_status["provider_attempts"])
 
 
-def test_runtime_surfaces_not_attempted_coverage_without_source_gap_leakage(tmp_path):
+def test_runtime_surfaces_source_gap_truth_when_default_route_runs_without_data(tmp_path):
     result = run_collection("CSI300", root=tmp_path)
 
     status = status_for_run(result["run_id"], root=tmp_path)
     d4_status = status["dimension_matrix"]["D4"]
     preview = read_artifact(tmp_path, result["run_id"], "D4")
 
-    assert d4_status["runtime_state"] == "not_attempted_yet"
-    assert d4_status["runtime_mode"] == "representative_fixture"
-    assert d4_status["coverage_status"] == "not_attempted_yet"
-    assert d4_status["source_providers"] == []
-    assert d4_status["fixture_source_providers"] == ["akshare"]
-    assert status["coverage_summary"]["dimensions"]["D4"] == "not_attempted_yet"
-    assert preview["preview"]["coverage_status"] == "not_attempted_yet"
-    assert preview["preview"]["attempted_providers"] == []
-    assert any(attempt["outcome"] == "demo_fixture" for attempt in d4_status["provider_attempts"])
+    assert d4_status["runtime_state"] == "source_gap"
+    assert d4_status["runtime_mode"] == "real_fetch"
+    assert d4_status["coverage_status"] == "source_gap"
+    assert d4_status["source_providers"] == ["akshare"]
+    assert d4_status["fixture_source_providers"] == []
+    assert status["coverage_summary"]["dimensions"]["D4"] == "source_gap"
+    assert preview["preview"]["coverage_status"] == "source_gap"
+    assert preview["preview"]["attempted_providers"] == ["akshare"]
+    assert any(attempt["outcome"] == "insufficient" for attempt in d4_status["provider_attempts"])
 
 
-def test_shared_snapshot_preview_keeps_not_attempted_routes_internally_consistent(tmp_path):
+def test_shared_snapshot_preview_keeps_attempted_source_gap_routes_internally_consistent(tmp_path):
     result = run_collection("600519", root=tmp_path)
 
     snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
     persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
 
     section_paths = {
-        "D9": ("news_or_sentiment", "news_digest"),
-        "D10": ("news_or_sentiment", "research_digest"),
-        "D11": ("news_or_sentiment", "sentiment_digest"),
-        "D16": ("news_or_sentiment", "external_context"),
-        "D17": ("market_data", "global_regime"),
+        "D9": ("news_or_sentiment", "news_digest", []),
+        "D10": ("news_or_sentiment", "research_digest", []),
+        "D11": ("news_or_sentiment", "sentiment_digest", []),
+        "D16": ("news_or_sentiment", "external_context", []),
+        "D17": ("market_data", "global_regime", ["local_derived"]),
     }
 
-    for dimension_id, (section_name, entry_name) in section_paths.items():
+    for dimension_id, (section_name, entry_name, expected_sources) in section_paths.items():
         matrix_entry = snapshot_preview["preview"]["dimension_matrix"][dimension_id]
         dimension_preview = read_artifact(tmp_path, result["run_id"], dimension_id)
 
-        assert dimension_preview["preview"]["coverage_status"] == "not_attempted_yet"
-        assert dimension_preview["preview"]["runtime_mode"] == "representative_fixture"
-        assert dimension_preview["preview"]["source_providers"] == []
-        assert dimension_preview["preview"]["fixture_source_providers"]
-        assert snapshot_preview["preview"]["coverage"]["dimensions"][dimension_id] == "not_attempted_yet"
-        assert persisted_snapshot["coverage"]["dimensions"][dimension_id] == "not_attempted_yet"
-        assert persisted_snapshot[section_name][entry_name]["coverage_status"] == "not_attempted_yet"
-        assert persisted_snapshot[section_name][entry_name]["runtime_mode"] == "representative_fixture"
-        assert persisted_snapshot["data_sources"]["dimensions"][dimension_id] == []
-        assert persisted_snapshot["data_sources"]["fixture_dimensions"][dimension_id]
+        assert dimension_preview["preview"]["coverage_status"] == "source_gap"
+        assert dimension_preview["preview"]["runtime_mode"] == "real_fetch"
+        assert dimension_preview["preview"]["source_providers"] == expected_sources
+        assert dimension_preview["preview"]["fixture_source_providers"] == []
+        assert snapshot_preview["preview"]["coverage"]["dimensions"][dimension_id] == "source_gap"
+        assert persisted_snapshot["coverage"]["dimensions"][dimension_id] == "source_gap"
+        assert persisted_snapshot[section_name][entry_name]["coverage_status"] == "source_gap"
+        assert persisted_snapshot[section_name][entry_name]["runtime_mode"] == "real_fetch"
+        assert persisted_snapshot["data_sources"]["dimensions"][dimension_id] == expected_sources
+        assert persisted_snapshot["data_sources"]["fixture_dimensions"] == {}
         assert snapshot_preview["preview"]["coverage"]["dimensions"][dimension_id] == matrix_entry["coverage_status"]
-        assert matrix_entry["runtime_state"] == "not_attempted_yet"
+        assert matrix_entry["runtime_state"] == "source_gap"
 
 
-def test_shared_snapshot_preview_preserves_not_attempted_truth_for_scaffold_routes(tmp_path):
+def test_shared_snapshot_preview_preserves_attempted_source_gap_truth_for_default_routes(tmp_path):
     result = run_collection("600519", root=tmp_path)
 
     snapshot_preview = read_artifact(tmp_path, result["run_id"], "shared_snapshot")
     persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
     d12_matrix_entry = snapshot_preview["preview"]["dimension_matrix"]["D12"]
 
-    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D12"] == "not_attempted_yet"
-    assert persisted_snapshot["coverage"]["dimensions"]["D12"] == "not_attempted_yet"
-    assert persisted_snapshot["financial_data"]["event_rule_metadata"]["coverage_status"] == "not_attempted_yet"
-    assert persisted_snapshot["financial_data"]["event_rule_metadata"]["runtime_mode"] == "representative_fixture"
-    assert d12_matrix_entry["coverage_status"] == "not_attempted_yet"
-    assert d12_matrix_entry["runtime_state"] == "not_attempted_yet"
-    assert d12_matrix_entry["attempted_providers"] == []
-    assert d12_matrix_entry["source_providers"] == []
-    assert d12_matrix_entry["fixture_source_providers"] == ["akshare"]
+    assert snapshot_preview["preview"]["coverage"]["dimensions"]["D12"] == "source_gap"
+    assert persisted_snapshot["coverage"]["dimensions"]["D12"] == "source_gap"
+    assert persisted_snapshot["financial_data"]["event_rule_metadata"]["coverage_status"] == "source_gap"
+    assert persisted_snapshot["financial_data"]["event_rule_metadata"]["runtime_mode"] == "real_fetch"
+    assert d12_matrix_entry["coverage_status"] == "source_gap"
+    assert d12_matrix_entry["runtime_state"] == "source_gap"
+    assert d12_matrix_entry["attempted_providers"] == ["akshare"]
+    assert d12_matrix_entry["source_providers"] == ["akshare"]
+    assert d12_matrix_entry["fixture_source_providers"] == []
 
 
 def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
@@ -421,8 +428,8 @@ def test_runtime_dimension_matrix_surfaces_gated_before_enablement_without_sourc
 def test_artifact_index_surfaces_runtime_truth_for_non_executed_routes(tmp_path):
     expectations = [
         ("00700.HK", "D6.fund_flow", "gated_before_enablement"),
-        ("CSI300", "D4.valuation_ratios", "not_attempted_yet"),
-        ("510300", "D7.market_structure", "not_attempted_yet"),
+        ("CSI300", "D4.valuation_ratios", "source_gap"),
+        ("510300", "D7.market_structure", "source_gap"),
     ]
 
     for target, artifact_id, expected_status in expectations:
@@ -450,18 +457,18 @@ def test_artifact_index_surfaces_runtime_truth_for_non_executed_routes(tmp_path)
         (
             "CSI300",
             "D4",
-            "not_attempted_yet",
+            "source_gap",
             [],
         ),
         (
             "510300",
             "D7",
-            "not_attempted_yet",
+            "source_gap",
             [("financial_data", "market_structure", "missing_reasons")],
         ),
     ],
 )
-def test_non_executed_dimension_payloads_and_previews_drop_raw_source_gap_metadata(
+def test_dimension_payloads_and_previews_preserve_runtime_truth_metadata(
     tmp_path,
     target: str,
     dimension_id: str,
@@ -476,28 +483,34 @@ def test_non_executed_dimension_payloads_and_previews_drop_raw_source_gap_metada
     persisted_snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
 
     assert preview["preview"]["coverage_status"] == expected_status
-    assert preview["preview"]["missing_reasons"] == []
-    assert preview["preview"]["uncertainty_flags"] == []
 
     assert persisted_dimension["coverage_status"] == expected_status
     assert persisted_dimension["state"]["coverage_status"] == expected_status
-    assert persisted_dimension["state"]["missing_reasons"] == []
-    assert persisted_dimension["state"]["uncertainty_flags"] == []
-    assert persisted_dimension["runtime_state"] in {"not_attempted_yet", "gated_before_enablement"}
-    assert persisted_dimension["runtime_mode"] in {"representative_fixture", "real_fetch"}
-    assert persisted_dimension["source_providers"] == []
-    assert persisted_dimension["attempted_providers"] == []
+    assert persisted_dimension["runtime_state"] in {"source_gap", "gated_before_enablement"}
+    assert persisted_dimension["runtime_mode"] == "real_fetch"
     assert persisted_dimension["provider_attempts"]
 
+    if expected_status == "source_gap":
+        assert preview["preview"]["missing_reasons"]
+        assert persisted_dimension["state"]["missing_reasons"]
+        assert persisted_dimension["attempted_providers"]
+    else:
+        assert preview["preview"]["missing_reasons"] == []
+        assert persisted_dimension["state"]["missing_reasons"] == []
+        assert persisted_dimension["attempted_providers"] == []
+
     for section_name, entry_name, field_name in snapshot_checks:
-        assert persisted_snapshot[section_name][entry_name][field_name] == []
+        if expected_status == "source_gap":
+            assert persisted_snapshot[section_name][entry_name][field_name]
+        else:
+            assert persisted_snapshot[section_name][entry_name][field_name] == []
 
 
 @pytest.mark.parametrize(
     ("target", "dimension_id"),
     [("600519", "D1"), ("600519", "D12"), ("600519", "D14"), ("CSI300", "D4")],
 )
-def test_runtime_dimension_matrix_keeps_scaffold_dimensions_honest_about_non_execution(
+def test_runtime_dimension_matrix_keeps_default_routes_honest_about_attempted_source_gap(
     tmp_path,
     target: str,
     dimension_id: str,
@@ -507,18 +520,56 @@ def test_runtime_dimension_matrix_keeps_scaffold_dimensions_honest_about_non_exe
     status = status_for_run(result["run_id"], root=tmp_path)
     dimension_status = status["dimension_matrix"][dimension_id]
 
-    assert dimension_status["runtime_state"] == "not_attempted_yet"
-    assert dimension_status["runtime_mode"] == "representative_fixture"
-    assert dimension_status["coverage_status"] == "not_attempted_yet"
-    assert dimension_status["attempted_providers"] == []
-    assert dimension_status["source_providers"] == []
-    assert dimension_status["fixture_source_providers"] == ["akshare"]
+    assert dimension_status["runtime_state"] == "source_gap"
+    assert dimension_status["runtime_mode"] == "real_fetch"
+    assert dimension_status["coverage_status"] == "source_gap"
+    assert dimension_status["attempted_providers"] == ["akshare"]
+    assert dimension_status["source_providers"] == ["akshare"]
+    assert dimension_status["fixture_source_providers"] == []
     assert any(
-        attempt["provider"] == "representative_fixture"
-        and attempt["attempted"] is False
-        and attempt["outcome"] == "demo_fixture"
+        attempt["provider"] == "akshare"
+        and attempt["attempted"] is True
+        and attempt["outcome"] == "insufficient"
         for attempt in dimension_status["provider_attempts"]
     )
+
+
+def test_default_ah_runtime_does_not_persist_representative_placeholder_bodies(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)
+
+    for dimension_id in [
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5",
+        "D6",
+        "D7",
+        "D8",
+        "D9",
+        "D10",
+        "D11",
+        "D12",
+        "D14",
+        "D15",
+        "D16",
+        "D17",
+    ]:
+        location = locate_artifact(tmp_path, result["run_id"], dimension_id)
+        payload = json.loads(Path(location["path"]).read_text(encoding="utf-8"))
+        serialized = json.dumps(payload, ensure_ascii=False).lower()
+        dimension_status = status["dimension_matrix"][dimension_id]
+
+        assert "representative" not in serialized
+        assert "sample/demo" not in serialized
+        assert "demo placeholder" not in serialized
+        assert "representative_fixture" not in json.dumps(dimension_status, ensure_ascii=False)
+
+    d15_payload = json.loads(
+        Path(locate_artifact(tmp_path, result["run_id"], "D15")["path"]).read_text(encoding="utf-8")
+    )
+    assert d15_payload["data"]["convertible_mapping"] == {}
 
 
 def test_runtime_helpers_fall_back_to_shared_snapshot_dimension_matrix_when_artifact_index_has_no_dimensions(tmp_path):
@@ -540,11 +591,11 @@ def test_runtime_helpers_fall_back_to_shared_snapshot_dimension_matrix_when_arti
 
     assert preview["dimension_id"] == "D1"
     assert preview["ref"] == location["ref"]
-    assert preview["preview"]["coverage_status"] == "not_attempted_yet"
+    assert preview["preview"]["coverage_status"] == "source_gap"
 
     assert explanation["dimension_id"] == "D1"
     assert explanation["ref"] == location["ref"]
-    assert explanation["runtime_state"] == "not_attempted_yet"
+    assert explanation["runtime_state"] == "source_gap"
 
     assert status["dimension_matrix"]["D1"]["artifact_id"] == "D1.quote_snapshot"
     assert status["dimension_matrix"]["D1"]["ref"] == location["ref"]
@@ -569,8 +620,8 @@ def test_locate_read_and_explain_dimension_use_artifact_index_without_shared_sna
 
     assert preview["dimension_id"] == "D1"
     assert preview["ref"] == location["ref"]
-    assert preview["preview"]["coverage_status"] == "not_attempted_yet"
+    assert preview["preview"]["coverage_status"] == "source_gap"
 
     assert explanation["dimension_id"] == "D1"
     assert explanation["ref"] == location["ref"]
-    assert explanation["runtime_state"] == "not_attempted_yet"
+    assert explanation["runtime_state"] == "source_gap"
