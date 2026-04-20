@@ -158,7 +158,17 @@ Notes:
 - generic `rule_packet` lookup becomes ambiguous if multiple packet ids exist for the same run
 - use `rule_packet:<master_id>` for explicit drill-down
 
-## 6. Where files land
+## 6. Focused verification gate
+
+Use the same interpreter that installed the repo so the acceptance command does not depend on a separate shell shim:
+
+```bash
+python -m pytest -q tests/runtime/test_orchestrator.py tests/e2e/test_representative_targets.py tests/e2e/test_external_truth_validation.py
+```
+
+This gate should collect the runtime + representative + external-truth checks together, not return `No tests collected`.
+
+## 7. Where files land
 
 A typical run writes under:
 

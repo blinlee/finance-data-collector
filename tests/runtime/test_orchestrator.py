@@ -13,6 +13,7 @@ from finance_data_collector.runtime.orchestrator import (
     run_collection,
     status_for_run,
 )
+from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
 REAL_FETCH_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D14", "D16", "D17")
@@ -124,13 +125,33 @@ def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_executi
     assert truth.runtime_mode == runtime_orchestrator.RuntimeMode.DEFERRED_RUNTIME
     assert truth.source_providers == []
     assert truth.fixture_source_providers == []
-    assert [attempt.provider for attempt in truth.provider_attempts] == ["akshare"]
-    assert truth.provider_attempts[0].attempted is False
-    assert truth.provider_attempts[0].outcome == "not_attempted"
+    assert [attempt.provider for attempt in truth.provider_attempts] == ["eastmoney_public", "tencent_quote"]
+    assert all(attempt.attempted is False for attempt in truth.provider_attempts)
+    assert all(attempt.outcome == "not_attempted" for attempt in truth.provider_attempts)
     assert runtime_orchestrator.derive_runtime_state(
         runtime_orchestrator.CoverageStatus.AVAILABLE,
         truth.provider_attempts,
     ) == "not_attempted_yet"
+
+
+def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
+    packet = build_rule_packet_truth(
+        records=[],
+        payloads={
+            "D17": {
+                "data": {
+                    "commodities": [
+                        {"display_name": "Gold Futures", "last": 2388.2},
+                        {"display_name": "Silver Futures", "last": 29.9},
+                    ]
+                },
+                "derived_metrics": {"global_risk_mode": "mixed"},
+            }
+        },
+    )
+
+    assert packet["key_metrics"]["gold"] == 2388.2
+    assert packet["key_metrics"]["global_risk_mode"] == "mixed"
 
 
 def test_shared_snapshot_builder_sees_persisted_registry_for_current_run(tmp_path, monkeypatch):

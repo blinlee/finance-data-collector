@@ -176,9 +176,16 @@ _DEFAULT_MAINLINE_DIMENSIONS = frozenset(
     }
 )
 
-_DEFAULT_ROUTE_PROVIDER_BY_DIMENSION = {
-    "D16": "fred",
-    "D17": "local_derived",
+_DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION: dict[str, tuple[str, ...]] = {
+    "D1": ("eastmoney_public", "tencent_quote"),
+    "D2": ("tencent_quote",),
+    "D3": ("eastmoney_public",),
+    "D4": ("eastmoney_public", "tencent_quote"),
+    "D5": ("eastmoney_public",),
+    "D8": ("eastmoney_public", "tencent_quote"),
+    "D14": ("tencent_quote",),
+    "D16": ("cnbc_quote", "stooq_public"),
+    "D17": ("cnbc_quote", "stooq_public", "tencent_quote", "local_derived"),
 }
 
 _ROUTE_OVERRIDES: dict[tuple[str, str], list[ProviderRuntimeRoute]] = {
@@ -209,13 +216,14 @@ def resolve_runtime_routes(dimension_id: str, target_class: str) -> list[Provide
         return [route.model_copy(deep=True) for route in routes]
 
     if dimension_id in _DEFAULT_MAINLINE_DIMENSIONS:
-        provider = _DEFAULT_ROUTE_PROVIDER_BY_DIMENSION.get(dimension_id, "akshare")
+        providers = _DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION.get(dimension_id, ("akshare",))
         return [
             build_ah_public_route(
                 dimension_id=dimension_id,
                 target_class=target_class,
                 provider=provider,
             )
+            for provider in providers
         ]
 
     return []

@@ -19,36 +19,37 @@ def test_source_gap_requires_attempted_route_evidence():
     assert derive_runtime_state(CoverageStatus.SOURCE_GAP, attempts) == CoverageStatus.SOURCE_GAP.value
 
 
-def test_default_runtime_route_is_attempted_when_research_digest_returns_no_data(tmp_path):
+def test_default_runtime_route_keeps_research_digest_deferred_until_the_route_is_actually_restored(tmp_path):
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D10"]
 
-    assert status["coverage_status"] == "source_gap"
-    assert status["runtime_state"] == "source_gap"
-    assert status["attempted_providers"] == ["akshare"]
-    assert any(attempt["outcome"] == "insufficient" for attempt in status["provider_attempts"])
-    assert all(attempt["attempted"] for attempt in status["provider_attempts"])
+    assert status["coverage_status"] == "not_attempted_yet"
+    assert status["runtime_state"] == "not_attempted_yet"
+    assert status["source_providers"] == []
+    assert status["attempted_providers"] == []
+    assert all(attempt["outcome"] == "not_attempted" for attempt in status["provider_attempts"])
+    assert all(attempt["attempted"] is False for attempt in status["provider_attempts"])
 
 
-def test_default_runtime_route_is_not_reported_as_available_for_etf_digest_without_data(tmp_path):
+def test_default_runtime_route_is_not_reported_as_available_for_etf_digest_without_execution(tmp_path):
     result = run_collection("510300", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D10"]
 
-    assert status["runtime_state"] == "source_gap"
-    assert status["coverage_status"] == "source_gap"
-    assert status["attempted_providers"] == ["akshare"]
-    assert any(attempt["outcome"] == "insufficient" for attempt in status["provider_attempts"])
+    assert status["runtime_state"] == "not_attempted_yet"
+    assert status["coverage_status"] == "not_attempted_yet"
+    assert status["attempted_providers"] == []
+    assert all(attempt["outcome"] == "not_attempted" for attempt in status["provider_attempts"])
 
 
 def test_runtime_route_plan_for_default_dimensions_is_mainline_public_truth():
     routes = resolve_runtime_routes("D1", "a_share_equity")
     attempts = build_provider_attempts_from_routes(routes, coverage_status=CoverageStatus.AVAILABLE)
 
-    assert [route.provider for route in routes] == ["akshare"]
-    assert routes[0].attempt_evidence == "coverage_status"
-    assert attempts[0].provider == "akshare"
-    assert attempts[0].attempted is True
-    assert attempts[0].outcome == "available"
+    assert [route.provider for route in routes] == ["eastmoney_public", "tencent_quote"]
+    assert all(route.attempt_evidence == "coverage_status" for route in routes)
+    assert [attempt.provider for attempt in attempts] == ["eastmoney_public", "tencent_quote"]
+    assert all(attempt.attempted is True for attempt in attempts)
+    assert all(attempt.outcome == "available" for attempt in attempts)
 
 
 def test_runtime_route_plan_can_surface_gated_before_enablement_without_attempted_source_gap():
@@ -63,39 +64,40 @@ def test_runtime_route_plan_can_surface_gated_before_enablement_without_attempte
     assert derive_runtime_state(CoverageStatus.SOURCE_GAP, attempts) == "gated_before_enablement"
 
 
-def test_attempted_route_evidence_is_derived_from_route_plan_not_scaffold_sources(tmp_path):
+def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_execution(tmp_path):
     result = run_collection("CSI300", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D4"]
 
-    assert status["coverage_status"] == "source_gap"
-    assert status["runtime_state"] == "source_gap"
-    assert status["source_providers"] == ["akshare"]
+    assert status["coverage_status"] == "not_attempted_yet"
+    assert status["runtime_state"] == "not_attempted_yet"
+    assert status["source_providers"] == []
     assert status["fixture_source_providers"] == []
-    assert status["attempted_providers"] == ["akshare"]
-    assert any(attempt["provider"] == "akshare" for attempt in status["provider_attempts"])
+    assert status["attempted_providers"] == []
+    assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["eastmoney_public", "tencent_quote"]
+    assert all(attempt["attempted"] is False for attempt in status["provider_attempts"])
 
 
 @pytest.mark.parametrize(
-    ("dimension_id", "target_class", "expected_provider"),
+    ("dimension_id", "target_class", "expected_providers"),
     [
-        ("D1", "a_share_equity", "akshare"),
-        ("D9", "a_share_equity", "akshare"),
-        ("D11", "hk_equity", "akshare"),
-        ("D16", "hk_equity", "fred"),
-        ("D17", "a_share_equity", "local_derived"),
+        ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote"]),
+        ("D9", "a_share_equity", ["akshare"]),
+        ("D11", "hk_equity", ["akshare"]),
+        ("D16", "hk_equity", ["cnbc_quote", "stooq_public"]),
+        ("D17", "a_share_equity", ["cnbc_quote", "stooq_public", "tencent_quote", "local_derived"]),
     ],
 )
 def test_default_ah_runtime_routes_do_not_fall_back_to_demo_fixtures(
     dimension_id: str,
     target_class: str,
-    expected_provider: str,
+    expected_providers: list[str],
 ):
     routes = resolve_runtime_routes(dimension_id, target_class)
     attempts = build_provider_attempts_from_routes(routes, coverage_status=CoverageStatus.SOURCE_GAP)
 
-    assert [route.provider for route in routes] == [expected_provider]
+    assert [route.provider for route in routes] == expected_providers
     assert all(route.attempt_evidence == "coverage_status" for route in routes)
     assert all(route.route_role == "mainline_public" for route in routes)
-    assert all(attempt.provider == expected_provider for attempt in attempts)
+    assert [attempt.provider for attempt in attempts] == expected_providers
     assert all(attempt.attempted is True for attempt in attempts)
     assert all(attempt.outcome == "insufficient" for attempt in attempts)

@@ -1,14 +1,21 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from finance_data_collector.runtime.handoff import dimension_states, missing_data_flags, uncertainty_flags
 
 
-def _deep_get(payload: Mapping[str, Any] | None, *path: str) -> Any:
+def _deep_get(payload: Mapping[str, Any] | None, *path: str | int) -> Any:
     current: Any = payload or {}
     for key in path:
+        if isinstance(key, int):
+            if not isinstance(current, Sequence) or isinstance(current, (str, bytes, bytearray)):
+                return None
+            if key < 0 or key >= len(current):
+                return None
+            current = current[key]
+            continue
         if not isinstance(current, Mapping):
             return None
         current = current.get(key)
@@ -46,7 +53,7 @@ def build_rule_packet_truth(
             "us10y": _deep_get(payloads.get("D17"), "data", "rates", "us10y", "last"),
             "us2y": _deep_get(payloads.get("D17"), "data", "rates", "us2y", "last"),
             "dxy": _deep_get(payloads.get("D17"), "data", "fx", "dxy", "last"),
-            "gold": _deep_get(payloads.get("D17"), "data", "commodities", 0),
+            "gold": _deep_get(payloads.get("D17"), "data", "commodities", 0, "last"),
         }
     )
 

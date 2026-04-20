@@ -178,13 +178,19 @@ Notes:
 Run the full test suite:
 
 ```bash
-pytest -q
+python -m pytest -q
+```
+
+Focused runtime acceptance gate (recommended for the restored A/H spine):
+
+```bash
+python -m pytest -q tests/runtime/test_orchestrator.py tests/e2e/test_representative_targets.py tests/e2e/test_external_truth_validation.py
 ```
 
 Useful focused smoke checks:
 
 ```bash
-pytest tests/cli/test_cli_smoke.py -q
+python -m pytest -q tests/cli/test_cli_smoke.py
 fdc --help
 ```
 
