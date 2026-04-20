@@ -2,7 +2,7 @@
 
 Artifact-centered A/H P1 finance data collector baseline.
 
-This repository ships a thin Typer CLI over a local artifact runtime. It normalizes a small supported target set, builds the representative 17-dimension run envelope, writes artifacts to disk, and exposes compact control-plane commands for inspection and drill-down.
+This repository ships a thin Typer CLI over a local artifact runtime. It normalizes a small supported target set, restores the default A/H core path onto real public providers, writes the 17-dimension run envelope to disk, and exposes compact control-plane commands for inspection and drill-down.
 
 Each `run` creates a fresh per-execution `run_id`. The stable target handle is `target_scope_id`, and target-based `status` / `locate` / `read` / `explain` calls resolve to the latest run for that scope unless you pass an explicit historical `run_id`.
 
@@ -28,8 +28,9 @@ Important honesty notes:
 
 - D13 persists as a real `not_applicable` artifact with surfaced `delivery_class = conditional_must_implement`
 - representative runs currently return `artifact_count = 17`, including the persisted D13 artifact
+- A/H default runs now restore real-fetch coverage for the core path (`D1`, `D2`, `D3`, `D4`, `D5`, `D8`, `D14`, `D16`, `D17`) instead of treating `source_gap` as the baseline success case
 - digest-first dimensions (`D9`, `D10`, `D11`, `D16`) persist Markdown + JSON sidecar pairs
-- gated / partial / degraded providers stay visible in runtime metadata instead of being silently promoted
+- non-restored routes surface `not_attempted_yet`, `gated_before_enablement`, or `not_applicable` honestly instead of being silently promoted
 - `shared/shared_canonical_identity_registry.json` is a shared cross-run registry, not a per-run duplicate
 - dimension drill-down is artifact-index-first; `shared_snapshot` is a compact overview, not the source of truth for locators
 
@@ -95,6 +96,13 @@ Typical response fields:
 - `target_scope_id` is stable for the normalized target, for example `scope_cn_equity_600519`.
 - `status 600519`, `status scope_cn_equity_600519`, and the equivalent `locate` / `read` / `explain` forms resolve to the latest run for that target scope.
 - If you need historical inspection, pass the explicit `run_id` instead of the raw target.
+
+
+Representative A/H acceptance today:
+
+- `fdc status 600519` should show `real_fetch + available` for `D1/D2/D3/D4/D5/D8/D14/D16/D17`
+- `fdc status 00700.HK` should show the same core real-fetch path, while keeping `D6 = gated_before_enablement` and `D7/D15 = not_applicable`
+- generated rule packets now backfill `key_metrics` and `sub_analyses` from real runtime outputs
 
 ### Check run status
 
