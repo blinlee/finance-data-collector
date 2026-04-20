@@ -88,7 +88,7 @@ def _number_or_none(value: Any) -> float | int | None:
 
 def _value_has_payload(value: Any) -> bool:
     if isinstance(value, bool):
-        return True
+        return False
     if isinstance(value, (int, float)):
         return True
     if isinstance(value, str):
@@ -151,7 +151,9 @@ def _normalize_entries(
             cleaned_value: Any | None
             if isinstance(value, str):
                 cleaned_value = _string_or_none(value)
-            elif isinstance(value, (int, float, bool)):
+            elif isinstance(value, bool):
+                cleaned_value = None
+            elif isinstance(value, (int, float)):
                 cleaned_value = value
             else:
                 cleaned_value = None

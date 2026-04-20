@@ -14,10 +14,48 @@ from finance_data_collector.providers.base import (
 
 
 _DIRECT_PLACEHOLDER_LITERAL_RE = re.compile(
-    r"(?:\brepresentative\b|\bfor[\s/_-]*demo\b|示例|样例|仅供演示)",
+    r"(?:\bfor[\s/_-]*demo\b|示例|样例|仅供演示)",
     re.IGNORECASE,
 )
 _PLACEHOLDER_TOKEN_SPLIT_RE = re.compile(r"[\s/_-]+")
+_REPRESENTATIVE_PLACEHOLDER_TOKENS = {
+    "benchmark",
+    "block",
+    "book",
+    "broker",
+    "close",
+    "color",
+    "context",
+    "data",
+    "etf",
+    "event",
+    "explainer",
+    "filing",
+    "flow",
+    "futures",
+    "headline",
+    "holiday",
+    "industry",
+    "macro",
+    "metadata",
+    "narrative",
+    "note",
+    "order",
+    "peer",
+    "pe",
+    "price",
+    "quote",
+    "rating",
+    "release",
+    "report",
+    "sector",
+    "sentiment",
+    "snapshot",
+    "topic",
+    "turnover",
+    "volatility",
+    "window",
+}
 _DEMO_CONTEXT_TOKENS = {
     "benchmark",
     "board",
@@ -112,6 +150,10 @@ def has_placeholder_literal(value: Any) -> bool:
 
     tokens = [token for token in _PLACEHOLDER_TOKEN_SPLIT_RE.split(normalized.lower()) if token]
     token_set = set(tokens)
+    if tokens and tokens[0] == "representative" and (
+        len(tokens) == 1 or bool(token_set & _REPRESENTATIVE_PLACEHOLDER_TOKENS)
+    ):
+        return True
     if "placeholder" in token_set:
         return True
     if {"sample", "demo"} <= token_set:

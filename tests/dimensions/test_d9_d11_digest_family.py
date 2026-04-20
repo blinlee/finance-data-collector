@@ -11,6 +11,7 @@ from finance_data_collector.dimensions.d10_research_digest import build_d10
 from finance_data_collector.dimensions.d11_sentiment_digest import build_d11
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.jin10 import clean_jin10_text
 
 
 @pytest.fixture
@@ -425,6 +426,63 @@ def test_d11_representative_topics_and_zero_effective_coverage_degrade_to_honest
     digest_text = digest_path.read_text(encoding="utf-8").lower()
     assert "sample/demo" not in digest_text
     assert "demo placeholder" not in digest_text
+
+
+def test_d11_zero_effective_source_breakdown_overrides_real_looking_topics_and_items(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d11(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        coverage_window="72h rolling",
+        source_breakdown=[
+            {
+                "source": "jin10_flash",
+                "type": "macro_news",
+                "item_count": 8,
+                "effective_item_count": 0,
+            }
+        ],
+        top_topics=[
+            {
+                "topic": "Tariff rhetoric intensifies",
+                "topic_scope": "market_wide",
+                "stance": "bearish",
+                "mention_count": 6,
+                "llm_digest": "Trade headlines turned more cautious after overnight comments.",
+            }
+        ],
+        representative_items=[
+            {
+                "entry_id": "sent-002",
+                "title": "U.S. Representative proposes tariff bill",
+                "source": "jin10_flash",
+                "topic": "Tariff rhetoric intensifies",
+                "topic_scope": "market_wide",
+                "stance": "bearish",
+                "summary": "Markets weighed a tougher trade stance despite thin usable source coverage.",
+            }
+        ],
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
+    assert sidecar.top_topics == []
+    assert sidecar.entries == []
+    assert sidecar.missing_reasons == ["sentiment digest route did not return usable coverage"]
+
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "U.S. Representative proposes tariff bill" not in digest_text
+    assert "Tariff rhetoric intensifies" not in digest_text
+
+
+def test_clean_jin10_text_keeps_legitimate_representative_news_titles():
+    assert clean_jin10_text("U.S. Representative proposes tariff bill") == (
+        "U.S. Representative proposes tariff bill"
+    )
 
 
 def test_digest_source_breakdown_rejects_negative_counts():

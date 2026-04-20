@@ -473,3 +473,43 @@ def test_d17_degrades_malformed_nested_blocks_to_empty_payload(
 
     assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
     assert artifact.data[block_name] == expected_block
+
+
+def test_d17_bool_metric_values_do_not_count_as_payload(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d17(
+        {
+            "target_context": fake_target_context,
+            "fx": {
+                "dxy": {
+                    "canonical_id": "fx.us.dxy",
+                    "symbol": "DXY",
+                    "display_name": "US Dollar Index",
+                    "last": False,
+                    "change_pct": True,
+                    "provider": "akshare",
+                }
+            },
+            "commodities": [
+                {
+                    "canonical_id": "commodity.xauusd.futures",
+                    "symbol": "GC=F",
+                    "display_name": "Gold",
+                    "last": False,
+                    "change_pct": True,
+                    "provider": "akshare",
+                }
+            ],
+        },
+        run_id="run_demo_001",
+        as_of=as_of,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["global regime board did not return usable payload"]
+    assert artifact.data["fx"] == {"dxy": {}, "broad_usd_proxy": {}}
+    assert artifact.data["commodities"] == []
+

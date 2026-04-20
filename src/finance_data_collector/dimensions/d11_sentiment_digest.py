@@ -140,9 +140,18 @@ def build_d11(
     linked_event_ids = list_of_non_empty_strings_or_empty(linked_d9_event_ids)
     has_effective_source_coverage = any(item.effective_item_count > 0 for item in normalized_breakdown)
 
+    if normalized_breakdown and not has_effective_source_coverage:
+        normalized_topics = []
+        normalized_items = []
+
+    if normalized_breakdown:
+        has_usable_sentiment_coverage = has_effective_source_coverage
+    else:
+        has_usable_sentiment_coverage = bool(normalized_topics or normalized_items)
+
     coverage_status = (
         CoverageStatus.AVAILABLE
-        if normalized_topics or normalized_items or has_effective_source_coverage
+        if has_usable_sentiment_coverage
         else CoverageStatus.SOURCE_GAP
     )
     missing_reasons = []
