@@ -197,13 +197,13 @@ def _normalize_volatility_block(block: Any) -> dict[str, Any]:
         normalized["vix"] = _normalize_single_entry(
             payload["vix"],
             metric_fields=("last", "change_pct"),
-            required_metric_fields=("last", "change_pct"),
+            required_metric_fields=("last",),
         )
     if payload.get("vix_backup"):
         normalized["vix_backup"] = _normalize_single_entry(
             payload["vix_backup"],
             metric_fields=("last", "change_pct"),
-            required_metric_fields=("last", "change_pct"),
+            required_metric_fields=("last",),
         )
     return normalized
 
@@ -219,7 +219,7 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
         dxy = _normalize_single_entry(
             dxy_payload,
             metric_fields=("last", "change_pct"),
-            required_metric_fields=("last", "change_pct"),
+            required_metric_fields=("last",),
         )
         if dxy:
             dxy["is_proxy"] = bool(dxy_payload.get("is_proxy", False))
@@ -229,7 +229,7 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
         proxy = _normalize_single_entry(
             proxy_payload,
             metric_fields=("last", "change_pct", "series"),
-            required_metric_fields=("last", "change_pct"),
+            required_metric_fields=("last",),
         )
         if proxy:
             proxy["is_proxy"] = bool(proxy_payload.get("is_proxy", True))
@@ -373,12 +373,101 @@ def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[st
     return unresolved
 
 
+def _block_coverage_status(block_name: str, payload: Any, *, unresolved_items: Mapping[str, Any]) -> str:
+    if block_name == "equity_indices":
+        entries = payload if isinstance(payload, Sequence) else []
+        if not entries:
+            return CoverageStatus.SOURCE_GAP.value
+        return CoverageStatus.AVAILABLE.value if len(entries) >= 4 else CoverageStatus.PARTIAL.value
+
+    if block_name == "index_futures":
+        entries = payload if isinstance(payload, Sequence) else []
+        if not entries:
+            return CoverageStatus.SOURCE_GAP.value
+        return CoverageStatus.AVAILABLE.value if len(entries) >= 3 else CoverageStatus.PARTIAL.value
+
+    if block_name == "volatility":
+        vix = _mapping_or_empty(payload.get("vix") if isinstance(payload, Mapping) else None)
+        if not vix:
+            return CoverageStatus.SOURCE_GAP.value
+        if _mapping_or_empty(payload.get("vix_backup")):
+            return CoverageStatus.AVAILABLE.value
+        return CoverageStatus.PARTIAL.value
+
+    if block_name == "fx":
+        block = _mapping_or_empty(payload)
+        dxy = _mapping_or_empty(block.get("dxy"))
+        proxy = _mapping_or_empty(block.get("broad_usd_proxy"))
+        if dxy.get("last") is None and proxy.get("last") is None:
+            return CoverageStatus.SOURCE_GAP.value
+        if dxy.get("last") is not None and dxy.get("change_pct") is not None and not dxy.get("is_proxy"):
+            return CoverageStatus.AVAILABLE.value
+        return CoverageStatus.PARTIAL.value
+
+    if block_name == "rates":
+        block = _mapping_or_empty(payload)
+        us2y = _mapping_or_empty(block.get("us2y"))
+        us10y = _mapping_or_empty(block.get("us10y"))
+        if us2y.get("last") is not None and us10y.get("last") is not None:
+            return CoverageStatus.AVAILABLE.value
+        if us2y.get("last") is not None or us10y.get("last") is not None:
+            return CoverageStatus.PARTIAL.value
+        return CoverageStatus.SOURCE_GAP.value
+
+    if block_name == "commodities":
+        entries = payload if isinstance(payload, Sequence) else []
+        if not entries:
+            return CoverageStatus.SOURCE_GAP.value
+        found = {
+            name
+            for name, aliases in {
+                "gold": ("gold", "gc=f"),
+                "silver": ("silver", "si=f"),
+                "brent": ("brent", "bz=f"),
+                "wti": ("wti", "cl=f"),
+            }.items()
+            if _find_entry(entries, names=aliases)
+        }
+        return CoverageStatus.AVAILABLE.value if len(found) == 4 else CoverageStatus.PARTIAL.value
+
+    if block_name == "etf_flows":
+        entries = payload if isinstance(payload, Sequence) else []
+        if entries:
+            return CoverageStatus.AVAILABLE.value if len(entries) >= 2 else CoverageStatus.PARTIAL.value
+        if "jin10_etf_enablement" in unresolved_items:
+            return ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
+        return CoverageStatus.SOURCE_GAP.value
+
+    if block_name == "relative_value_factors":
+        block = _mapping_or_empty(payload)
+        populated = [
+            key for key in ("gold_silver_ratio", "us10y_minus_us2y_bps", "brent_wti_spread")
+            if _number_or_none(block.get(key)) is not None
+        ]
+        if len(populated) >= 3:
+            return CoverageStatus.AVAILABLE.value
+        if populated:
+            return CoverageStatus.PARTIAL.value
+        return CoverageStatus.SOURCE_GAP.value
+
+    return CoverageStatus.AVAILABLE.value if _block_has_payload(payload) else CoverageStatus.SOURCE_GAP.value
+
+
+def _overall_coverage_status(block_coverage: Mapping[str, str]) -> CoverageStatus:
+    statuses = {status for status in block_coverage.values() if status}
+    if not statuses or statuses == {CoverageStatus.SOURCE_GAP.value}:
+        return CoverageStatus.SOURCE_GAP
+    if statuses == {CoverageStatus.AVAILABLE.value}:
+        return CoverageStatus.AVAILABLE
+    return CoverageStatus.PARTIAL
+
+
 def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeBoard:
     equity_indices = _normalize_equity_indices(global_inputs.get("equity_indices"))
     index_futures = _normalize_entries(
         global_inputs.get("index_futures"),
         metric_fields=("region", "last", "change_pct"),
-        required_metric_fields=("last", "change_pct"),
+        required_metric_fields=("last",),
     )
     volatility = _normalize_volatility_block(global_inputs.get("volatility"))
     fx = _normalize_fx_block(global_inputs.get("fx"))
@@ -386,12 +475,12 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
     commodities = _normalize_entries(
         global_inputs.get("commodities"),
         metric_fields=("category", "last", "change_pct", "history_status"),
-        required_metric_fields=("last", "change_pct"),
+        required_metric_fields=("last",),
     )
     etf_flows = _normalize_entries(
         global_inputs.get("etf_flows"),
         metric_fields=("metric", "latest_value", "change_1d", "as_of_date"),
-        required_metric_fields=("latest_value", "change_1d"),
+        required_metric_fields=("latest_value",),
     )
     relative_value_factors = _derive_relative_value_factors(rates=rates, commodities=commodities)
 
@@ -419,26 +508,29 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
         for provider_id in source_providers
     }
     unresolved_items = _build_unresolved_items(commodities)
+    block_coverage = {
+        block_name: _block_coverage_status(block_name, data[block_name], unresolved_items=unresolved_items)
+        for block_name in REQUIRED_BLOCKS
+    }
     data["provider_governance"] = provider_governance
     data["unresolved_items"] = unresolved_items
+    data["block_coverage"] = block_coverage
 
     derived_metrics = _ensure_metric_reserve(
         _mapping_or_empty(global_inputs.get("derived_metrics")),
         reserve_keys=BOARD_DERIVED_METRIC_KEYS,
     )
 
+    coverage_status = _overall_coverage_status(block_coverage)
     missing_reasons: list[str] = []
-    if any(
-        _block_has_payload(
-            data[block_name],
-            ignored_keys=("derived_by",) if block_name == "relative_value_factors" else (),
-        )
-        for block_name in REQUIRED_BLOCKS
-    ):
-        coverage_status = CoverageStatus.AVAILABLE
-    else:
-        coverage_status = CoverageStatus.SOURCE_GAP
+    if coverage_status is CoverageStatus.SOURCE_GAP:
         missing_reasons = ["global regime board did not return usable payload"]
+    elif coverage_status is CoverageStatus.PARTIAL:
+        missing_reasons = [
+            f"{block_name} remains {status} against the frozen D17 floor"
+            for block_name, status in block_coverage.items()
+            if status != CoverageStatus.AVAILABLE.value
+        ]
 
     uncertainty_flags: list[str] = []
     seen_flags: set[str] = set()

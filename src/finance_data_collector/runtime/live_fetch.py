@@ -785,7 +785,7 @@ def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRunt
                 "event_id": f"macro-cross-asset-{target_context.symbol.lower()}",
                 "event_time": dx.get("date") or gold.get("date") or wti.get("date") or vix.get("time") or _now_iso(),
                 "region": "Global",
-                "category": "market_regime",
+                "category": "risk_context",
                 "title": "Cross-asset regime snapshot",
                 "source": "stooq_public",
                 "provider_id": "stooq_public",
@@ -800,14 +800,14 @@ def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRunt
 
     macro_bundle = {
         "target_context": target_context,
-        "overview": "Live external context compiled from public cross-asset and rates feeds.",
+        "overview": "Live external context digest compiled from public macro, rates, and risk-context observations.",
         "events": macro_events,
         "macro_releases": [event["summary"] for event in macro_events if event["category"] == "macro_release"],
         "policy_risk_events": [event["summary"] for event in macro_events if event["category"] != "macro_release"],
         "holiday_context": [],
-        "background_explainers": ["Cross-asset regime snapshot sourced from live public quote feeds."],
+        "background_explainers": ["Risk-context digest sourced from live public macro / cross-asset quote observations."],
         "derived_metrics": {"global_risk_bias": global_inputs["derived_metrics"]["global_risk_mode"], "urgency_score": 0.53},
-        "uncertainty_flags": list(global_inputs["uncertainty_flags"]),
+        "uncertainty_flags": [*list(global_inputs["uncertainty_flags"]), "v2_source_family_partial_alignment"],
     }
 
     cnbc_attempt = ProviderAttempt(

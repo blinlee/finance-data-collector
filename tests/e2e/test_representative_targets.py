@@ -40,14 +40,21 @@ def test_a_share_equity_restores_real_fetch_mainline(tmp_path: Path) -> None:
 
     assert run_payload["ok"] is True
     dimension_matrix = status_payload["dimension_matrix"]
-    for dimension_id in ("D1", "D2", "D3", "D4", "D5", "D8", "D14", "D16", "D17"):
+    for dimension_id in ("D1", "D2", "D3", "D4", "D5", "D8", "D14"):
         dimension = dimension_matrix[dimension_id]
         assert dimension["coverage_status"] == "available"
         assert dimension["runtime_mode"] == "real_fetch"
         assert dimension["attempted_providers"], dimension_id
         assert dimension["provider_attempts"][0]["attempted"] is True
 
-    assert status_payload["coverage_summary"]["datasets"]["market_data"] == "available"
+    for dimension_id in ("D16", "D17"):
+        dimension = dimension_matrix[dimension_id]
+        assert dimension["coverage_status"] == "partial"
+        assert dimension["runtime_state"] == "partial"
+        assert dimension["runtime_mode"] == "real_fetch"
+        assert dimension["attempted_providers"], dimension_id
+
+    assert status_payload["coverage_summary"]["datasets"]["market_data"] == "partial"
     assert dimension_matrix["D6"]["coverage_status"] == "not_attempted_yet"
     assert dimension_matrix["D7"]["coverage_status"] == "not_attempted_yet"
 
@@ -64,16 +71,23 @@ def test_hk_equity_restores_real_fetch_mainline_without_masking_hk_gate(tmp_path
     _, status_payload = _run_and_status(tmp_path, "00700.HK", packet=True)
     dimension_matrix = status_payload["dimension_matrix"]
 
-    for dimension_id in ("D1", "D2", "D3", "D4", "D5", "D8", "D14", "D16", "D17"):
+    for dimension_id in ("D1", "D2", "D3", "D4", "D5", "D8", "D14"):
         dimension = dimension_matrix[dimension_id]
         assert dimension["coverage_status"] == "available"
+        assert dimension["runtime_mode"] == "real_fetch"
+        assert dimension["attempted_providers"], dimension_id
+
+    for dimension_id in ("D16", "D17"):
+        dimension = dimension_matrix[dimension_id]
+        assert dimension["coverage_status"] == "partial"
+        assert dimension["runtime_state"] == "partial"
         assert dimension["runtime_mode"] == "real_fetch"
         assert dimension["attempted_providers"], dimension_id
 
     assert dimension_matrix["D6"]["coverage_status"] == "gated_before_enablement"
     assert dimension_matrix["D6"]["runtime_mode"] == "deferred_runtime"
     assert dimension_matrix["D7"]["coverage_status"] == "not_applicable"
-    assert status_payload["coverage_summary"]["datasets"]["market_data"] == "available"
+    assert status_payload["coverage_summary"]["datasets"]["market_data"] == "partial"
 
 
 @pytest.mark.e2e
@@ -101,5 +115,5 @@ def test_non_equity_targets_do_not_claim_source_gap_as_success(
     for dimension_id in expected_not_applicable:
         assert dimension_matrix[dimension_id]["coverage_status"] == "not_applicable"
 
-    assert dimension_matrix["D16"]["coverage_status"] == "available"
-    assert dimension_matrix["D17"]["coverage_status"] == "available"
+    assert dimension_matrix["D16"]["coverage_status"] == "partial"
+    assert dimension_matrix["D17"]["coverage_status"] == "partial"

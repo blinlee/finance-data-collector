@@ -134,6 +134,19 @@ def build_rule_packet_truth(
 
     return {
         "dimension_states": dimension_states(retained_records),
+        "dimension_coverages": {
+            getattr(record, "dimension_id"): (
+                getattr(getattr(record, "coverage_status"), "value", getattr(record, "coverage_status", None))
+                if getattr(record, "runtime_state") not in {"not_attempted_yet", "gated_before_enablement"}
+                else getattr(record, "runtime_state")
+            )
+            for record in retained_records
+        },
+        "dimension_messages": {
+            getattr(record, "dimension_id"): getattr(record, "message")
+            for record in retained_records
+            if getattr(record, "message", None)
+        },
         "missing_data_flags": missing_data_flags(retained_records),
         "uncertainty_flags": uncertainty_flags(retained_records),
         "key_metrics": key_metrics,

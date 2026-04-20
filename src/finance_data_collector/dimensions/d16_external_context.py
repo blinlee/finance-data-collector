@@ -104,19 +104,35 @@ def build_d16(
     holiday_context = _normalize_string_list(macro_bundle.get("holiday_context"))
     background_explainers = _normalize_string_list(macro_bundle.get("background_explainers"))
 
-    coverage_status = (
-        CoverageStatus.AVAILABLE
-        if normalized_entries or macro_releases or policy_risk_events or holiday_context or background_explainers
-        else CoverageStatus.SOURCE_GAP
-    )
+    section_coverage = {
+        "macro_releases": CoverageStatus.AVAILABLE.value if (macro_releases or any(entry.category == "macro_release" for entry in normalized_entries)) else CoverageStatus.SOURCE_GAP.value,
+        "policy_or_geopolitical": CoverageStatus.AVAILABLE.value if (policy_risk_events or any(entry.category != "macro_release" for entry in normalized_entries)) else CoverageStatus.SOURCE_GAP.value,
+        "holiday_time_context": CoverageStatus.AVAILABLE.value if holiday_context else CoverageStatus.SOURCE_GAP.value,
+        "background_explainers": CoverageStatus.AVAILABLE.value if background_explainers else CoverageStatus.SOURCE_GAP.value,
+    }
+    available_sections = [name for name, status in section_coverage.items() if status == CoverageStatus.AVAILABLE.value]
+    if available_sections and len(available_sections) == len(section_coverage):
+        coverage_status = CoverageStatus.AVAILABLE
+    elif available_sections:
+        coverage_status = CoverageStatus.PARTIAL
+    else:
+        coverage_status = CoverageStatus.SOURCE_GAP
+
     missing_reasons = []
     if coverage_status is CoverageStatus.SOURCE_GAP:
         missing_reasons = ["external macro/policy route did not return usable context"]
+    elif coverage_status is CoverageStatus.PARTIAL:
+        missing_reasons = [
+            f"{section_name} remains source_gap against the frozen D16 digest skeleton"
+            for section_name, status in section_coverage.items()
+            if status != CoverageStatus.AVAILABLE.value
+        ]
 
     top_level_metrics = ensure_derived_metrics_reserve(
         mapping_or_empty(macro_bundle.get("derived_metrics")),
         reserve_keys=["global_risk_bias", "urgency_score"],
     )
+    top_level_metrics["section_coverage"] = section_coverage
 
     sidecar = build_digest_sidecar(
         dimension_id="D16",

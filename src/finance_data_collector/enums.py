@@ -4,6 +4,7 @@ from typing import Literal, TypeAlias
 
 class CoverageStatus(str, Enum):
     AVAILABLE = "available"
+    PARTIAL = "partial"
     NOT_APPLICABLE = "not_applicable"
     SOURCE_GAP = "source_gap"
     RUNTIME_FAILED = "runtime_failed"

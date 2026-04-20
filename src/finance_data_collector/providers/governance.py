@@ -75,6 +75,7 @@ def infer_mainline_execution_from_facts(
         return True
 
     return normalized_status in {
+        CoverageStatus.PARTIAL,
         CoverageStatus.SOURCE_GAP,
         CoverageStatus.RUNTIME_FAILED,
     }
@@ -229,6 +230,14 @@ def derive_runtime_state(
         return "deferred_runtime"
     if ProviderAttemptOutcome.RUNTIME_FAILED.value in attempted_outcomes:
         return CoverageStatus.RUNTIME_FAILED.value
+    if coverage_status is CoverageStatus.PARTIAL and attempted:
+        return CoverageStatus.PARTIAL.value
+    if (
+        coverage_status is CoverageStatus.AVAILABLE
+        and ProviderAttemptOutcome.AVAILABLE.value in attempted_outcomes
+        and ProviderAttemptOutcome.INSUFFICIENT.value in attempted_outcomes
+    ):
+        return CoverageStatus.PARTIAL.value
     if ProviderAttemptOutcome.INSUFFICIENT.value in attempted_outcomes:
         return CoverageStatus.SOURCE_GAP.value
     if coverage_status is CoverageStatus.RUNTIME_FAILED:

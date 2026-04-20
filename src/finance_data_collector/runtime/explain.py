@@ -19,6 +19,8 @@ class StatusExplanation(ContractModel):
 
 
 def _reason_for_status(status: CoverageStatus) -> str:
+    if status is CoverageStatus.PARTIAL:
+        return "usable coverage exists, but the frozen coverage floor is still incomplete"
     if status is CoverageStatus.SOURCE_GAP:
         return "primary source did not provide usable coverage"
     if status is CoverageStatus.RUNTIME_FAILED:
@@ -67,6 +69,15 @@ def status_payload(
             message = f"available via {primary} ({primary_policy})"
         else:
             message = "available"
+    elif status is CoverageStatus.PARTIAL:
+        if primary is not None:
+            primary_policy = provider_meta(primary).activation_policy.value
+            message = (
+                f"partial via {primary} ({primary_policy}): usable coverage exists, "
+                "but the frozen runtime floor remains incomplete"
+            )
+        else:
+            message = "partial: usable coverage exists, but the frozen runtime floor remains incomplete"
     elif status is CoverageStatus.NOT_APPLICABLE:
         message = _not_applicable_message(missing_reasons)
     elif status is CoverageStatus.SOURCE_GAP:
@@ -194,6 +205,18 @@ def explain_runtime_state(
         detail_suffix = f"; evidence: {', '.join(details)}" if details else ""
         return (
             f"source_gap: attempted providers {', '.join(attempted_providers)} did not return usable coverage"
+            f"{detail_suffix}"
+        )
+
+    if runtime_state == CoverageStatus.PARTIAL.value and attempted_providers:
+        details = [
+            f"{attempt.provider}={_enum_value(attempt.outcome)}"
+            for attempt in provider_attempts
+            if attempt.attempted
+        ]
+        detail_suffix = f"; evidence: {', '.join(details)}" if details else ""
+        return (
+            f"partial: attempted providers {', '.join(attempted_providers)} produced usable but incomplete coverage"
             f"{detail_suffix}"
         )
 

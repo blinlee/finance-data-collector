@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Iterable
 
 _NON_AVAILABLE_RUNTIME_STATES = {
+    "partial",
     "source_gap",
     "runtime_failed",
     "gated_before_enablement",

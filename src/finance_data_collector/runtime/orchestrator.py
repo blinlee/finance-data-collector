@@ -1282,6 +1282,8 @@ def _build_rule_packet(
         sub_analyses=truth["sub_analyses"],
         key_metrics=truth["key_metrics"],
         dimension_states=truth["dimension_states"],
+        dimension_coverages=truth["dimension_coverages"],
+        dimension_messages=truth["dimension_messages"],
         uncertainty_flags=truth["uncertainty_flags"],
         missing_data_flags=truth["missing_data_flags"],
     )

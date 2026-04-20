@@ -16,7 +16,8 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D14", "D16", "D17")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D14")
+REAL_FETCH_PARTIAL_DIMENSIONS = ("D16", "D17")
 
 
 def test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload(tmp_path):
@@ -73,9 +74,17 @@ def test_runtime_real_fetch_dimensions_are_provider_backed_for_a_share_equity(tm
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)
 
-    for dimension_id in REAL_FETCH_DIMENSIONS:
+    for dimension_id in REAL_FETCH_AVAILABLE_DIMENSIONS:
         dimension = status["dimension_matrix"][dimension_id]
         assert dimension["coverage_status"] == "available"
+        assert dimension["runtime_mode"] == "real_fetch"
+        assert dimension["attempted_providers"]
+        assert any(attempt["attempted"] for attempt in dimension["provider_attempts"])
+
+    for dimension_id in REAL_FETCH_PARTIAL_DIMENSIONS:
+        dimension = status["dimension_matrix"][dimension_id]
+        assert dimension["coverage_status"] == "partial"
+        assert dimension["runtime_state"] == "partial"
         assert dimension["runtime_mode"] == "real_fetch"
         assert dimension["attempted_providers"]
         assert any(attempt["attempted"] for attempt in dimension["provider_attempts"])
@@ -241,6 +250,9 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["dimension_states"]["D1"] == "available"
     assert packet["dimension_states"]["D12"] == "not_attempted_yet"
+    assert packet["dimension_states"]["D16"] == "partial"
+    assert packet["dimension_coverages"]["D16"] == "partial"
+    assert packet["dimension_coverages"]["D17"] == "partial"
 
 
 @pytest.mark.parametrize(

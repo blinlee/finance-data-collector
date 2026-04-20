@@ -31,6 +31,8 @@ class RulePacket(ContractModel):
     sub_analyses: dict[str, Any] = Field(default_factory=dict)
     key_metrics: dict[str, Any] = Field(default_factory=dict)
     dimension_states: dict[str, str] = Field(default_factory=dict)
+    dimension_coverages: dict[str, str] = Field(default_factory=dict)
+    dimension_messages: dict[str, str] = Field(default_factory=dict)
     uncertainty_flags: list[str] = Field(default_factory=list)
     missing_data_flags: list[str] = Field(default_factory=list)
 
@@ -50,5 +52,9 @@ class RulePacket(ContractModel):
         for dimension_id, runtime_state in self.dimension_states.items():
             if not dimension_id or not runtime_state:
                 msg = "rule packet dimension_states must use non-blank dimension ids and runtime states"
+                raise ValueError(msg)
+        for dimension_id, coverage_status in self.dimension_coverages.items():
+            if not dimension_id or not coverage_status:
+                msg = "rule packet dimension_coverages must use non-blank dimension ids and coverage states"
                 raise ValueError(msg)
         return self
