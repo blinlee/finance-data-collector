@@ -55,12 +55,12 @@ from finance_data_collector.providers.governance import (
     attempted_providers as attempted_provider_ids,
     build_provider_attempts_from_execution,
     derive_runtime_state,
-    infer_mainline_execution_from_facts,
 )
 from finance_data_collector.providers.registry import resolve_runtime_routes
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
 from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_runtime_state, explain_status
+from finance_data_collector.runtime.live_fetch import fetch_ah_runtime_bundle, fetch_external_runtime_bundle
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 from finance_data_collector.runtime.shared_snapshot import dataset_coverage_from_dimensions
 from finance_data_collector.runtime.paths import (
@@ -695,6 +695,19 @@ def _source_provider_ids(sources: list[Any]) -> list[str]:
     return [source.provider_id for source in sources]
 
 
+def _real_fetch_execution_truth(
+    *,
+    source_providers: list[str],
+    provider_attempts: list[ProviderAttempt],
+) -> DimensionExecutionTruth:
+    return DimensionExecutionTruth(
+        source_providers=list(source_providers),
+        fixture_source_providers=[],
+        provider_attempts=list(provider_attempts),
+        runtime_mode=RuntimeMode.REAL_FETCH,
+    )
+
+
 def _dimension_execution_truth(
     *,
     dimension_id: str,
@@ -712,33 +725,25 @@ def _dimension_execution_truth(
 
     routes = _runtime_routes(dimension_id=dimension_id, target_class=target_class)
     evidence = {ProviderAttemptEvidence(route.attempt_evidence) for route in routes}
-    fixture_source_providers: list[str] = []
-    source_providers = list(raw_source_providers)
-    runtime_mode = RuntimeMode.REAL_FETCH
-    non_executed_surface_evidence = {
-        ProviderAttemptEvidence.DEMO_FIXTURE,
-        ProviderAttemptEvidence.GATED_BEFORE_ENABLEMENT,
-    }
-
-    if evidence and evidence <= non_executed_surface_evidence:
-        if evidence == {ProviderAttemptEvidence.DEMO_FIXTURE}:
-            fixture_source_providers = source_providers
-            runtime_mode = RuntimeMode.REPRESENTATIVE_FIXTURE
-        source_providers = []
-
     provider_attempts = build_provider_attempts_from_execution(
         routes,
         coverage_status=coverage_status,
-        mainline_executed=infer_mainline_execution_from_facts(
-            coverage_status=coverage_status,
-            source_providers=raw_source_providers,
-        ),
+        mainline_executed=False,
     )
+
+    if evidence == {ProviderAttemptEvidence.DEMO_FIXTURE}:
+        return DimensionExecutionTruth(
+            source_providers=[],
+            fixture_source_providers=list(raw_source_providers),
+            provider_attempts=provider_attempts,
+            runtime_mode=RuntimeMode.REPRESENTATIVE_FIXTURE,
+        )
+
     return DimensionExecutionTruth(
-        source_providers=source_providers,
-        fixture_source_providers=fixture_source_providers,
+        source_providers=[],
+        fixture_source_providers=[],
         provider_attempts=provider_attempts,
-        runtime_mode=runtime_mode,
+        runtime_mode=RuntimeMode.DEFERRED_RUNTIME,
     )
 
 
@@ -748,11 +753,12 @@ def _structured_dimension_record(
     *,
     target_class: str,
     applicability_code: str,
+    execution_truth: DimensionExecutionTruth | None = None,
 ) -> DimensionRecord:
     root_ref = _root_ref(layout, artifact.metadata.ref)
     absolute_path = layout.run_dir / artifact.metadata.path
     fallback = artifact.fallback
-    truth = _dimension_execution_truth(
+    truth = execution_truth or _dimension_execution_truth(
         dimension_id=artifact.metadata.dimension_id,
         target_class=target_class,
         coverage_status=artifact.coverage_status,
@@ -803,10 +809,11 @@ def _digest_dimension_record(
     *,
     target_class: str,
     applicability_code: str,
+    execution_truth: DimensionExecutionTruth | None = None,
 ) -> DimensionRecord:
     root_ref = _root_ref(layout, sidecar.metadata.ref)
     fallback = sidecar.fallback
-    truth = _dimension_execution_truth(
+    truth = execution_truth or _dimension_execution_truth(
         dimension_id=sidecar.metadata.dimension_id,
         target_class=target_class,
         coverage_status=sidecar.coverage_status,
@@ -1259,8 +1266,9 @@ def _build_rule_packet(
     request: Request,
     packet_master_id: str,
     records: list[DimensionRecord],
+    payloads: dict[str, dict[str, Any]],
 ) -> RulePacket:
-    truth = build_rule_packet_truth(records)
+    truth = build_rule_packet_truth(records, payloads)
     return RulePacket(
         schema_version=SCHEMA_VERSION,
         master_id=packet_master_id,
@@ -1271,8 +1279,8 @@ def _build_rule_packet(
             shared_snapshot=layout.shared_snapshot.ref,
             artifacts=_rule_packet_input_refs(records),
         ),
-        sub_analyses={},
-        key_metrics={},
+        sub_analyses=truth["sub_analyses"],
+        key_metrics=truth["key_metrics"],
         dimension_states=truth["dimension_states"],
         uncertainty_flags=truth["uncertainty_flags"],
         missing_data_flags=truth["missing_data_flags"],
@@ -1325,48 +1333,117 @@ def _build_dimension_records(
     records: list[DimensionRecord] = []
     payloads: dict[str, dict[str, Any]] = {}
 
-    def add_structured(artifact) -> None:
+    ah_bundle = fetch_ah_runtime_bundle(target_context) if target_class in {"a_share_equity", "hk_equity"} else None
+    external_bundle = fetch_external_runtime_bundle(target_context)
+
+    def live_truth(dimension_id: str, *, sources: dict[str, list[str]], attempts: dict[str, list[ProviderAttempt]]) -> DimensionExecutionTruth:
+        return _real_fetch_execution_truth(
+            source_providers=sources.get(dimension_id, []),
+            provider_attempts=attempts.get(dimension_id, []),
+        )
+
+    def add_structured(artifact, *, execution_truth: DimensionExecutionTruth | None = None) -> None:
         record = _structured_dimension_record(
             layout,
             artifact,
             target_class=target_class,
             applicability_code=applicability[artifact.metadata.dimension_id],
+            execution_truth=execution_truth,
         )
         records.append(record)
         payloads[record.dimension_id] = _persist_dimension_payload(record, artifact.model_dump(mode="json"))
 
-    def add_digest(sidecar) -> None:
+    def add_digest(sidecar, *, execution_truth: DimensionExecutionTruth | None = None) -> None:
         record = _digest_dimension_record(
             layout,
             sidecar,
             target_class=target_class,
             applicability_code=applicability[sidecar.metadata.dimension_id],
+            execution_truth=execution_truth,
         )
         records.append(record)
         payloads[record.dimension_id] = _persist_dimension_payload(record, sidecar.model_dump(mode="json"))
 
-    add_structured(build_d1(target_context, run_id=layout.run_id, as_of=generated_at))
-    add_structured(build_d2(target_context, run_id=layout.run_id, as_of=generated_at))
+    if ah_bundle is not None:
+        add_structured(
+            build_d1(
+                target_context,
+                run_id=layout.run_id,
+                as_of=generated_at,
+                snapshot=ah_bundle.quote_snapshot,
+                source_providers=ah_bundle.dimension_sources.get("D1"),
+            ),
+            execution_truth=live_truth("D1", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts),
+        )
+        add_structured(
+            build_d2(
+                target_context,
+                run_id=layout.run_id,
+                as_of=generated_at,
+                recent_bars=ah_bundle.recent_bars,
+                history_bars=ah_bundle.history_bars,
+                derived_metrics=ah_bundle.price_metrics,
+                source_providers=ah_bundle.dimension_sources.get("D2"),
+            ),
+            execution_truth=live_truth("D2", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts),
+        )
+    else:
+        add_structured(build_d1(target_context, run_id=layout.run_id, as_of=generated_at))
+        add_structured(build_d2(target_context, run_id=layout.run_id, as_of=generated_at))
 
     d3_basics = None if target_class == "index" else _representative_basics(target_context)
-    add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at, basics=d3_basics))
+    d3_truth = None
+    if ah_bundle is not None and target_class != "index":
+        d3_basics = ah_bundle.basics
+        d3_truth = live_truth("D3", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts)
+    add_structured(
+        build_d3(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            basics=d3_basics,
+            source_providers=ah_bundle.dimension_sources.get("D3") if ah_bundle is not None and target_class != "index" else None,
+        ),
+        execution_truth=d3_truth,
+    )
 
-    add_structured(build_d4(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(
+        build_d4(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            ratios=ah_bundle.ratios if ah_bundle is not None else None,
+            source_providers=ah_bundle.dimension_sources.get("D4") if ah_bundle is not None else None,
+        ),
+        execution_truth=live_truth("D4", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
+    )
 
     add_structured(
         build_d5(
             target_context,
             run_id=layout.run_id,
             as_of=generated_at,
-            context=_representative_context(target_context),
-        )
+            context=ah_bundle.context if ah_bundle is not None else _representative_context(target_context),
+            source_providers=ah_bundle.dimension_sources.get("D5") if ah_bundle is not None else None,
+        ),
+        execution_truth=live_truth("D5", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
     )
 
     add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at))
 
     add_structured(build_d7(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(build_d8(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(
+        build_d8(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            heat_snapshot=ah_bundle.heat_snapshot if ah_bundle is not None else None,
+            derived_metrics=ah_bundle.heat_metrics if ah_bundle is not None else None,
+            source_providers=ah_bundle.dimension_sources.get("D8") if ah_bundle is not None else None,
+        ),
+        execution_truth=live_truth("D8", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
+    )
 
     _, d9_sidecar = build_d9(
         target_context,
@@ -1399,7 +1476,18 @@ def _build_dimension_records(
 
     add_structured(_build_d13_artifact(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(build_d14(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(
+        build_d14(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            benchmark_snapshot=ah_bundle.benchmark_snapshot if ah_bundle is not None else None,
+            relative_strength=ah_bundle.relative_strength if ah_bundle is not None else None,
+            derived_metrics=ah_bundle.benchmark_metrics if ah_bundle is not None else None,
+            source_providers=ah_bundle.dimension_sources.get("D14") if ah_bundle is not None else None,
+        ),
+        execution_truth=live_truth("D14", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
+    )
 
     add_structured(
         build_d15(
@@ -1411,19 +1499,23 @@ def _build_dimension_records(
     )
 
     _, d16_sidecar = build_d16(
-        _representative_macro_bundle(target_context),
+        external_bundle.macro_bundle,
         run_id=layout.run_id,
         output_dir=layout.run_dir,
         as_of=generated_at,
     )
-    add_digest(d16_sidecar)
+    add_digest(
+        d16_sidecar,
+        execution_truth=live_truth("D16", sources=external_bundle.dimension_sources, attempts=external_bundle.dimension_attempts),
+    )
 
     add_structured(
         build_d17(
-            _representative_global_inputs(target_context),
+            external_bundle.global_inputs,
             run_id=layout.run_id,
             as_of=generated_at,
-        )
+        ),
+        execution_truth=live_truth("D17", sources=external_bundle.dimension_sources, attempts=external_bundle.dimension_attempts),
     )
 
     return records, payloads
@@ -1500,6 +1592,7 @@ def run_collection(
             request=request,
             packet_master_id=packet_master_id,
             records=records,
+            payloads=payloads,
         )
         persist_json(packet_location, packet)
         packet_ref = packet_location.ref

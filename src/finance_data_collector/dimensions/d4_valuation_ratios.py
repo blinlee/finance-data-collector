@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
@@ -45,6 +45,7 @@ def build_d4_from_public(
     as_of: datetime | None = None,
     ratios: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     return build_d4(
         target_context,
@@ -52,6 +53,7 @@ def build_d4_from_public(
         as_of=as_of,
         ratios=ratios,
         derived_metrics=derived_metrics,
+        source_providers=source_providers,
     )
 
 
@@ -62,6 +64,7 @@ def build_d4(
     as_of: datetime | None = None,
     ratios: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     valuation_basis = _VALUATION_BASIS.get(target_context.asset_type)
     if valuation_basis is None:
@@ -93,7 +96,7 @@ def build_d4(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=D4_PUBLIC_ADAPTER.source_providers,
+        source_providers=source_providers or D4_PUBLIC_ADAPTER.source_providers,
         data={
             "valuation_basis": valuation_basis,
             "ratios": ratio_payload,

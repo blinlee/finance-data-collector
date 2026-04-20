@@ -12,6 +12,46 @@ from finance_data_collector.providers.jin10 import build_jin10_gated_route
 
 
 PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
+    "eastmoney_public": ProviderMeta(
+        provider_id="eastmoney_public",
+        family_name="Eastmoney Public Quote API",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.PUBLIC_API,
+        risk_tags=["public_api_risk"],
+        coverage_scope=["cn_equity", "hk_equity", "quote_snapshot", "fundamentals", "valuation"],
+        notes="Default-enabled public quote/profile route for A/H runtime restoration.",
+    ),
+    "tencent_quote": ProviderMeta(
+        provider_id="tencent_quote",
+        family_name="Tencent Public Quote API",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.PUBLIC_API,
+        risk_tags=["public_api_risk"],
+        coverage_scope=["cn_equity", "hk_equity", "price_window", "benchmark"],
+        notes="Default-enabled A/H quote and kline route used for live benchmark and price-window wiring.",
+    ),
+    "cnbc_quote": ProviderMeta(
+        provider_id="cnbc_quote",
+        family_name="CNBC Quote Cache",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.PUBLIC_WEB,
+        risk_tags=["public_web_quote_cache"],
+        coverage_scope=["global_rates", "global_indices", "volatility", "macro_context"],
+        notes="Default-enabled public quote cache for U.S. rates / VIX / S&P500 snapshots.",
+    ),
+    "stooq_public": ProviderMeta(
+        provider_id="stooq_public",
+        family_name="Stooq Public Quotes",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.PUBLIC_WEB,
+        risk_tags=["public_web_quote_risk"],
+        coverage_scope=["global_futures", "commodities", "dxy_proxy", "d17"],
+        notes="Default-enabled public quote route for futures / commodities / DXY snapshots.",
+    ),
     "akshare": ProviderMeta(
         provider_id="akshare",
         family_name="AKShare",

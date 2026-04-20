@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
@@ -51,6 +51,7 @@ def build_d14_from_public(
     breadth_snapshot: Mapping[str, Any] | None = None,
     relative_strength: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     return build_d14(
         target_context,
@@ -60,6 +61,7 @@ def build_d14_from_public(
         breadth_snapshot=breadth_snapshot,
         relative_strength=relative_strength,
         derived_metrics=derived_metrics,
+        source_providers=source_providers,
     )
 
 
@@ -72,6 +74,7 @@ def build_d14(
     breadth_snapshot: Mapping[str, Any] | None = None,
     relative_strength: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     projected = {
         "target_market": target_context.market.value,
@@ -101,7 +104,7 @@ def build_d14(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=D14_PUBLIC_ADAPTER.source_providers,
+        source_providers=source_providers or D14_PUBLIC_ADAPTER.source_providers,
         data=projected,
         derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,

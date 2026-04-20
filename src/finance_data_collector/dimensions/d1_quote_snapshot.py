@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
@@ -43,8 +43,15 @@ def build_d1_from_public(
     run_id: str,
     as_of: datetime | None = None,
     snapshot: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
-    return build_d1(target_context, run_id=run_id, as_of=as_of, snapshot=snapshot)
+    return build_d1(
+        target_context,
+        run_id=run_id,
+        as_of=as_of,
+        snapshot=snapshot,
+        source_providers=source_providers,
+    )
 
 
 def build_d1(
@@ -53,6 +60,7 @@ def build_d1(
     run_id: str,
     as_of: datetime | None = None,
     snapshot: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     quote_snapshot = clean_public_mapping(snapshot)
     if not any(field in quote_snapshot for field in _QUOTE_MEASUREMENT_FIELDS):
@@ -71,7 +79,7 @@ def build_d1(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=D1_PUBLIC_ADAPTER.source_providers,
+        source_providers=source_providers or D1_PUBLIC_ADAPTER.source_providers,
         data={
             "quote_snapshot": quote_snapshot,
             "trading_session": {},

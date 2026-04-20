@@ -46,6 +46,7 @@ def build_d2_from_public(
     recent_bars: Sequence[Mapping[str, Any]] | None = None,
     history_bars: Sequence[Mapping[str, Any]] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     return build_d2(
         target_context,
@@ -54,6 +55,7 @@ def build_d2_from_public(
         recent_bars=recent_bars,
         history_bars=history_bars,
         derived_metrics=derived_metrics,
+        source_providers=source_providers,
     )
 
 
@@ -74,6 +76,7 @@ def build_d2(
     recent_bars: Sequence[Mapping[str, Any]] | None = None,
     history_bars: Sequence[Mapping[str, Any]] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     recent_window_bars = _normalize_bars(recent_bars)
     history_window_bars = _normalize_bars(history_bars)
@@ -92,7 +95,7 @@ def build_d2(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=D2_PUBLIC_ADAPTER.source_providers,
+        source_providers=source_providers or D2_PUBLIC_ADAPTER.source_providers,
         data={
             "recent_window": {"bars": recent_window_bars},
             "history_window": {"bars": history_window_bars},

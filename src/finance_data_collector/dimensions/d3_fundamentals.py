@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
@@ -43,8 +43,15 @@ def build_d3_from_public(
     run_id: str,
     as_of: datetime | None = None,
     basics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
-    return build_d3(target_context, run_id=run_id, as_of=as_of, basics=basics)
+    return build_d3(
+        target_context,
+        run_id=run_id,
+        as_of=as_of,
+        basics=basics,
+        source_providers=source_providers,
+    )
 
 
 def build_d3(
@@ -53,6 +60,7 @@ def build_d3(
     run_id: str,
     as_of: datetime | None = None,
     basics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     payload = clean_public_mapping(basics)
     if not any(field in payload for field in _FUNDAMENTALS_CONTENT_FIELDS):
@@ -103,7 +111,7 @@ def build_d3(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=D3_PUBLIC_ADAPTER.source_providers,
+        source_providers=source_providers or D3_PUBLIC_ADAPTER.source_providers,
         data=data,
         missing_reasons=missing_reasons,
     )

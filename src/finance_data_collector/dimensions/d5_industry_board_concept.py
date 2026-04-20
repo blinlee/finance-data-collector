@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
@@ -32,6 +32,7 @@ def build_d5_from_public(
     as_of: datetime | None = None,
     context: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     return build_d5(
         target_context,
@@ -39,6 +40,7 @@ def build_d5_from_public(
         as_of=as_of,
         context=context,
         derived_metrics=derived_metrics,
+        source_providers=source_providers,
     )
 
 
@@ -58,6 +60,7 @@ def build_d5(
     as_of: datetime | None = None,
     context: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
+    source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     projected_context = _project_d5_context(clean_public_mapping(context))
     has_projected_content = any(
@@ -81,7 +84,7 @@ def build_d5(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=D5_PUBLIC_ADAPTER.source_providers,
+        source_providers=source_providers or D5_PUBLIC_ADAPTER.source_providers,
         data=projected_context,
         derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
