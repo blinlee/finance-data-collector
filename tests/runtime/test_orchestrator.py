@@ -16,8 +16,8 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D14")
-REAL_FETCH_PARTIAL_DIMENSIONS = ("D16", "D17")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D14", "D16")
+REAL_FETCH_PARTIAL_DIMENSIONS = ("D17",)
 
 
 def test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload(tmp_path):
@@ -42,11 +42,15 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     packet = json.loads((tmp_path / result["packet_ref"]).read_text(encoding="utf-8"))
     assert packet["master_id"] == "technical_analyst"
     assert packet["input_refs"]["request"] == result["request_ref"]
+    assert packet["time_range"]["start_date"]
+    assert packet["time_range"]["end_date"]
+    assert any(ref.endswith("D16_external_macro_geopolitical_context.md") for ref in packet["input_refs"]["artifacts"])
     assert packet["dimension_states"]["D1"] == "available"
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["key_metrics"]["last_price"] > 0
     assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] > 0
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
+    assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
 
 
 def test_runtime_helpers_surface_gated_and_not_applicable_states_without_masking_them_as_real_fetch(tmp_path):
@@ -152,7 +156,9 @@ def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
                     "commodities": [
                         {"display_name": "Gold Futures", "last": 2388.2},
                         {"display_name": "Silver Futures", "last": 29.9},
-                    ]
+                    ],
+                    "block_coverage": {"etf_flows": "source_gap"},
+                    "unresolved_items": {},
                 },
                 "derived_metrics": {"global_risk_mode": "mixed"},
             }
@@ -161,13 +167,14 @@ def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
 
     assert packet["key_metrics"]["gold"] == 2388.2
     assert packet["key_metrics"]["global_risk_mode"] == "mixed"
+    assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] == "source_gap"
 
 
 def test_shared_snapshot_builder_sees_persisted_registry_for_current_run(tmp_path, monkeypatch):
     original_builder = runtime_orchestrator._build_shared_snapshot
     observed: dict[str, object] = {}
 
-    def wrapped_builder(layout, *, target_context, records, payloads, generated_at):
+    def wrapped_builder(layout, *, target_context, records, payloads, generated_at, request_as_of=None):
         observed["registry_exists"] = layout.shared_registry.path.exists()
         observed["registry_ref"] = layout.shared_registry.ref
         if layout.shared_registry.path.exists():
@@ -181,6 +188,7 @@ def test_shared_snapshot_builder_sees_persisted_registry_for_current_run(tmp_pat
             records=records,
             payloads=payloads,
             generated_at=generated_at,
+            request_as_of=request_as_of,
         )
 
     monkeypatch.setattr(runtime_orchestrator, "_build_shared_snapshot", wrapped_builder)
@@ -246,13 +254,18 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     packet = json.loads((tmp_path / result["packet_ref"]).read_text(encoding="utf-8"))
 
     assert snapshot["coverage"]["dimensions"]["D13"] == "not_applicable"
+    assert any(ref["dimension_id"] == "D16" and ref["path"].endswith("D16_external_macro_geopolitical_context.md") for ref in snapshot["metadata"]["dimension_artifacts"])
+    assert snapshot["metadata"]["dimension_matrix"]["D16"]["path"].endswith("D16_external_macro_geopolitical_context.md")
     assert snapshot["metadata"]["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["dimension_states"]["D1"] == "available"
     assert packet["dimension_states"]["D12"] == "not_attempted_yet"
-    assert packet["dimension_states"]["D16"] == "partial"
-    assert packet["dimension_coverages"]["D16"] == "partial"
+    assert packet["dimension_states"]["D16"] == "available"
+    assert packet["dimension_coverages"]["D16"] == "available"
     assert packet["dimension_coverages"]["D17"] == "partial"
+    assert packet["sub_analyses"]["macro"]["global_regime"]["etf_flows_status"] != "gated_before_enablement"
+
+    assert snapshot["market_data"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
 
 
 @pytest.mark.parametrize(

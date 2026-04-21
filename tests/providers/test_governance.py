@@ -15,11 +15,16 @@ from finance_data_collector.providers.governance import (
 from finance_data_collector.providers.registry import provider_meta, resolve_runtime_routes
 
 
-def test_gated_provider_cannot_be_treated_as_default_enabled():
+def test_jin10_etf_provider_is_default_enabled_for_formal_d17_use():
     meta = provider_meta("jin10_etf_flows")
+    details = provider_governance_details("jin10_etf_flows")
 
-    assert meta.activation_policy is ActivationPolicy.GATED_BEFORE_ENABLEMENT
-    assert can_auto_activate(meta) is False
+    assert meta.role is ProviderRole.PRIMARY
+    assert meta.activation_policy is ActivationPolicy.DEFAULT_ENABLED
+    assert can_auto_activate(meta) is True
+    assert details["role"] == ProviderRole.PRIMARY.value
+    assert details["activation_policy"] == ActivationPolicy.DEFAULT_ENABLED.value
+    assert details["auto_activate"] is True
 
 
 def test_primary_provider_metadata_stays_visible():
@@ -77,11 +82,6 @@ def test_local_derived_provider_metadata_is_explicit():
             ProviderRole.ENHANCEMENT,
             ActivationPolicy.DEFAULT_DEGRADED,
         ),
-        (
-            "jin10_etf_flows",
-            ProviderRole.GATED,
-            ActivationPolicy.GATED_BEFORE_ENABLEMENT,
-        ),
     ],
 )
 def test_non_mainline_routes_cannot_auto_activate_as_formal_fallback(
@@ -117,10 +117,9 @@ def test_registry_exposes_runtime_route_plan_surface_for_task3_dimensions():
 def test_registry_exposes_mainline_public_route_plan_for_default_dimensions():
     routes = resolve_runtime_routes("D1", "a_share_equity")
 
-    assert len(routes) == 1
-    assert routes[0].provider == "akshare"
-    assert routes[0].route_role == "mainline_public"
-    assert routes[0].attempt_evidence == "coverage_status"
+    assert [route.provider for route in routes] == ["eastmoney_public", "tencent_quote"]
+    assert all(route.route_role == "mainline_public" for route in routes)
+    assert all(route.attempt_evidence == "coverage_status" for route in routes)
 
 
 def test_governance_materializes_attempts_from_route_plan_without_artifact_sources():

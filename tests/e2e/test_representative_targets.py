@@ -47,7 +47,10 @@ def test_a_share_equity_restores_real_fetch_mainline(tmp_path: Path) -> None:
         assert dimension["attempted_providers"], dimension_id
         assert dimension["provider_attempts"][0]["attempted"] is True
 
-    for dimension_id in ("D16", "D17"):
+    assert dimension_matrix["D16"]["coverage_status"] == "available"
+    assert dimension_matrix["D16"]["runtime_state"] == "available"
+
+    for dimension_id in ("D17",):
         dimension = dimension_matrix[dimension_id]
         assert dimension["coverage_status"] == "partial"
         assert dimension["runtime_state"] == "partial"
@@ -77,7 +80,10 @@ def test_hk_equity_restores_real_fetch_mainline_without_masking_hk_gate(tmp_path
         assert dimension["runtime_mode"] == "real_fetch"
         assert dimension["attempted_providers"], dimension_id
 
-    for dimension_id in ("D16", "D17"):
+    assert dimension_matrix["D16"]["coverage_status"] == "available"
+    assert dimension_matrix["D16"]["runtime_state"] == "available"
+
+    for dimension_id in ("D17",):
         dimension = dimension_matrix[dimension_id]
         assert dimension["coverage_status"] == "partial"
         assert dimension["runtime_state"] == "partial"
@@ -115,5 +121,5 @@ def test_non_equity_targets_do_not_claim_source_gap_as_success(
     for dimension_id in expected_not_applicable:
         assert dimension_matrix[dimension_id]["coverage_status"] == "not_applicable"
 
-    assert dimension_matrix["D16"]["coverage_status"] == "partial"
+    assert dimension_matrix["D16"]["coverage_status"] == "available"
     assert dimension_matrix["D17"]["coverage_status"] == "partial"

@@ -228,10 +228,10 @@ def derive_runtime_state(
 
     if coverage_status is None:
         return "deferred_runtime"
-    if ProviderAttemptOutcome.RUNTIME_FAILED.value in attempted_outcomes:
-        return CoverageStatus.RUNTIME_FAILED.value
     if coverage_status is CoverageStatus.PARTIAL and attempted:
         return CoverageStatus.PARTIAL.value
+    if attempted_outcomes == {ProviderAttemptOutcome.RUNTIME_FAILED.value}:
+        return CoverageStatus.RUNTIME_FAILED.value
     if (
         coverage_status is CoverageStatus.AVAILABLE
         and ProviderAttemptOutcome.AVAILABLE.value in attempted_outcomes

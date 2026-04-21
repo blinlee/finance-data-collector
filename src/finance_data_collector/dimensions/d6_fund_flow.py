@@ -11,7 +11,7 @@ from finance_data_collector.dimensions.base import (
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping
-from finance_data_collector.providers.governance import build_fallback_context
+from finance_data_collector.providers.base import ActivationPolicy, FallbackContext, ProviderRole
 
 
 D6_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -85,10 +85,15 @@ def build_d6(
         if target_context.market is Market.HK:
             uncertainty_flags.append("weaker_public_route")
         if target_context.asset_type is AssetType.FUND:
-            fallback = build_fallback_context(
+            fallback = FallbackContext(
                 primary_provider=D6_PUBLIC_ADAPTER.provider_id,
                 fallback_provider="jin10_etf_flows",
-                reason="ETF flow fallback is governance-gated and therefore withheld from the default P1 path",
+                fallback_role=ProviderRole.GATED,
+                fallback_activation_policy=ActivationPolicy.GATED_BEFORE_ENABLEMENT,
+                limitation="route remains governance-gated before formal enablement",
+                reason="ETF flow fallback is dimension-specifically withheld from the default D6 path",
+                risk_tags=["dimension_specific_gate", "provider_scope_mismatch"],
+                fallback_allowed=False,
             )
             uncertainty_flags.append("gated_fallback_withheld")
 

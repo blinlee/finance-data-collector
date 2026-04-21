@@ -25,16 +25,26 @@ class SnapshotArtifactRef(ArtifactRef):
 
 class SharedSnapshotMetadata(ContractModel):
     target_context: TargetContext
+    ticker: str | None = None
     identity_registry_ref: str
+    selected_analysts: list[str] = Field(default_factory=list)
+    snapshot_immutable: bool = True
+    shared_inputs_precomputed: bool = True
+    packet_builders_must_remain_snapshot_only: bool = True
     dimension_artifacts: list[SnapshotArtifactRef] = Field(default_factory=list)
     dimension_matrix: dict[str, dict[str, Any]] = Field(
         default_factory=dict,
         description="summary-plane mirror of dimension runtime state; artifact_index remains authoritative for control-plane lookup",
     )
 
-    @field_validator("identity_registry_ref")
+    @field_validator("ticker", "identity_registry_ref")
     @classmethod
-    def validate_identity_registry_ref(cls, value: str) -> str:
+    def validate_identity_registry_ref(cls, value: str | None, info) -> str | None:
+        if info.field_name == "ticker":
+            if value == "":
+                msg = "ticker must not be blank when provided"
+                raise ValueError(msg)
+            return value
         if not value:
             msg = "identity_registry_ref must not be blank"
             raise ValueError(msg)
@@ -42,6 +52,8 @@ class SharedSnapshotMetadata(ContractModel):
 
 
 class SharedSnapshotCoverage(ContractModel):
+    ticker: str | None = None
+    request_window: str | None = None
     datasets: dict[str, CoverageStatus] = Field(default_factory=dict)
     dimensions: dict[str, CoverageStatus | Literal["not_attempted_yet", "gated_before_enablement"]] = Field(default_factory=dict)
 

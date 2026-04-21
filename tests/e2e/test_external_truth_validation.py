@@ -89,3 +89,78 @@ def test_external_truth_validation_against_tencent_and_freshness_guard(tmp_path:
     assert recent_bars, target
     latest_bar_date = datetime.fromisoformat(recent_bars[-1]["date"])
     assert latest_bar_date >= datetime.now() - timedelta(days=10)
+
+
+def _fred_last(series_id: str) -> tuple[float, str]:
+    import pandas as pd
+
+    df = pd.read_csv(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}")
+    date_col = "DATE" if "DATE" in df.columns else "observation_date"
+    value_col = [column for column in df.columns if column != date_col][0]
+    df[value_col] = pd.to_numeric(df[value_col], errors="coerce")
+    df = df.dropna(subset=[value_col])
+    last = df.iloc[-1]
+    return float(last[value_col]), str(last[date_col])
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("target", ["600519", "00700.HK"])
+def test_d16_external_truth_validation_against_jin10_calendar_and_event_timing(tmp_path: Path, target: str) -> None:
+    from finance_data_collector.providers.jin10 import fetch_jin10_calendar, fetch_jin10_events
+
+    status_payload, (d16_payload,) = _run_and_load_dimensions(tmp_path, target, "D16_external_macro_events_index.json")
+    d16_status = status_payload["dimension_matrix"]["D16"]
+    assert d16_status["runtime_mode"] == "real_fetch"
+    assert d16_status["coverage_status"] == "available"
+    assert d16_payload["source_providers"] == ["jin10_public_macro"]
+
+    entries = d16_payload["entries"]
+    assert entries
+    date_str = datetime.now().date().isoformat()
+    calendar_ids = {f"jin10-calendar-{row['data_id']}" for row in fetch_jin10_calendar(date_str) if row.get("data_id")}
+    event_ids = {f"jin10-event-{row['id']}" for row in fetch_jin10_events(date_str) if row.get("id")}
+    observed_ids = {entry["event_id"] for entry in entries}
+    assert observed_ids & (calendar_ids | event_ids)
+
+    timed_entries = [entry for entry in entries if entry.get("event_time")]
+    assert timed_entries
+    for entry in timed_entries[:5]:
+        event_time = entry["event_time"]
+        if len(event_time) == 10:
+            observed_at = datetime.fromisoformat(event_time)
+        else:
+            observed_at = datetime.fromisoformat(event_time.replace("Z", "+00:00"))
+        assert observed_at.date() >= datetime.now().date() - timedelta(days=10)
+
+
+@pytest.mark.e2e
+def test_d17_external_truth_validation_against_fred_akshare_and_recency(tmp_path: Path) -> None:
+    import akshare as ak
+
+    status_payload, (d17_payload,) = _run_and_load_dimensions(tmp_path, "600519", "D17_global_regime_factor_board.json")
+    d17_status = status_payload["dimension_matrix"]["D17"]
+    assert d17_status["runtime_mode"] == "real_fetch"
+    assert d17_status["coverage_status"] == "partial"
+    assert d17_payload["data"]["block_coverage"]["equity_indices"] == "partial"
+    assert {attempt['provider'] for attempt in d17_payload['provider_attempts']} >= {"yfinance", "fred", "akshare", "jin10_etf_flows"}
+
+    rates = d17_payload["data"]["rates"]
+    us2y, us2y_date = _fred_last("DGS2")
+    us10y, us10y_date = _fred_last("DGS10")
+    assert rates["us2y"]["last"] == pytest.approx(us2y, rel=0.001)
+    assert rates["us10y"]["last"] == pytest.approx(us10y, rel=0.001)
+    assert rates["us2y"]["as_of_date"] == us2y_date
+    assert rates["us10y"]["as_of_date"] == us10y_date
+
+    spot = ak.index_global_spot_em()
+    sp500_row = spot[spot["名称"].astype(str).str.contains("标普", case=False, na=False)].iloc[0]
+    dxy_row = spot[spot["名称"].astype(str).str.contains("美元指数", case=False, na=False)].iloc[0]
+
+    sp500_entry = next(entry for entry in d17_payload["data"]["equity_indices"] if entry["display_name"] == "S&P 500")
+    dxy_entry = d17_payload["data"]["fx"]["dxy"]
+    assert sp500_entry["price_like"]["latest_value"] == pytest.approx(float(sp500_row["最新价"]), rel=0.01)
+    assert dxy_entry["last"] == pytest.approx(float(dxy_row["最新价"]), rel=0.01)
+    assert dxy_entry["change_pct"] == pytest.approx(float(dxy_row["涨跌幅"]), rel=0.05, abs=0.05)
+    assert d17_payload["data"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
+    _assert_recent_iso(sp500_entry["price_like"]["provider_observed_at"], max_age_minutes=90)
+    _assert_recent_iso(dxy_entry["provider_observed_at"], max_age_minutes=90)

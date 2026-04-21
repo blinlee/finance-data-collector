@@ -2,28 +2,89 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import re
 from typing import Any, Mapping, Sequence
 
+from pydantic import Field, field_validator, model_validator
+
 from finance_data_collector.dimensions.base import (
-    DigestDimensionSidecar,
-    build_digest_entry,
-    build_digest_sidecar,
+    ArtifactSource,
+    DigestSidecarMetadata,
+    digest_artifact_naming,
     ensure_derived_metrics_reserve,
     list_of_mappings_or_empty,
     list_of_non_empty_strings_or_empty,
     mapping_or_empty,
     merge_provider_ids,
-    render_digest_entry_markdown,
+    retain_sources,
     write_digest_markdown,
     write_digest_sidecar,
 )
 from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.models.common import ContractModel
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.base import FallbackContext
 from finance_data_collector.providers.jin10 import clean_jin10_string_list, clean_jin10_text
 
-
+SCHEMA_VERSION = "2026-04-19.shared-runtime-v1"
 CANONICAL_DIGEST_FILENAME = "D16_external_macro_geopolitical_context.md"
 CANONICAL_SIDECAR_FILENAME = "D16_external_macro_events_index.json"
+D16_DERIVED_KEYS = ["global_risk_bias", "urgency_score"]
+
+
+class D16SidecarEntry(ContractModel):
+    event_id: str
+    title: str
+    source: str
+    md_anchor: str
+    event_time: str | None = None
+    region: str | None = None
+    category: str | None = None
+    summary: str | None = None
+    impact_channels: list[str] = Field(default_factory=list)
+    affected_markets: list[str] = Field(default_factory=list)
+    evidence_refs: list[str] = Field(default_factory=list)
+    derived_metrics: dict[str, Any] = Field(default_factory=dict)
+    uncertainty_flags: list[str] = Field(default_factory=list)
+
+    @field_validator("event_id", "title", "source")
+    @classmethod
+    def validate_non_blank(cls, value: str) -> str:
+        if not value:
+            raise ValueError("D16 sidecar entry fields must not be blank")
+        return value
+
+    @field_validator("md_anchor")
+    @classmethod
+    def validate_anchor(cls, value: str) -> str:
+        if not value or not value.startswith("#"):
+            raise ValueError("D16 md_anchor must be a markdown/hash anchor")
+        return value
+
+
+class D16ExternalContextSidecar(ContractModel):
+    schema_version: str = SCHEMA_VERSION
+    run_id: str
+    artifact_id: str
+    dimension_id: str = "D16"
+    metadata: DigestSidecarMetadata
+    coverage_status: CoverageStatus
+    sources: list[ArtifactSource] = Field(default_factory=list)
+    entries: list[D16SidecarEntry] = Field(default_factory=list)
+    derived_metrics: dict[str, Any] = Field(default_factory=dict)
+    missing_reasons: list[str] = Field(default_factory=list)
+    uncertainty_flags: list[str] = Field(default_factory=list)
+    fallback: FallbackContext | None = None
+
+    @model_validator(mode="after")
+    def validate_alignment(self) -> "D16ExternalContextSidecar":
+        if self.run_id != self.metadata.run_id:
+            raise ValueError("run_id must align with metadata.run_id")
+        if self.artifact_id != self.metadata.artifact_id:
+            raise ValueError("artifact_id must align with metadata.artifact_id")
+        if self.dimension_id != self.metadata.dimension_id:
+            raise ValueError("dimension_id must align with metadata.dimension_id")
+        return self
 
 
 def _string_or_none(value: Any) -> str | None:
@@ -34,28 +95,66 @@ def _normalize_string_list(value: Any) -> list[str]:
     return clean_jin10_string_list(value)
 
 
-def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list:
-    normalized = []
+def _anchor_name(value: str) -> str:
+    anchor = re.sub(r"[^a-zA-Z0-9_-]+", "-", value).strip("-").lower()
+    return anchor or "d16-entry"
+
+
+def _event_anchor(event_id: str, title: str) -> str:
+    base = _string_or_none(event_id) or _string_or_none(title) or "d16-entry"
+    return f"#{_anchor_name(base)}"
+
+
+def _metrics(value: Any) -> dict[str, Any]:
+    return ensure_derived_metrics_reserve(mapping_or_empty(value), reserve_keys=D16_DERIVED_KEYS)
+
+
+def _section_entry_counts(entries: Sequence[D16SidecarEntry]) -> dict[str, int]:
+    counts = {
+        "macro_releases": 0,
+        "policy_or_geopolitical": 0,
+        "holiday_time_context": 0,
+        "background_explainers": 0,
+    }
+    for entry in entries:
+        if entry.category == "macro_release":
+            counts["macro_releases"] += 1
+        elif entry.category == "holiday":
+            counts["holiday_time_context"] += 1
+        elif entry.category == "background_explainer":
+            counts["background_explainers"] += 1
+        else:
+            counts["policy_or_geopolitical"] += 1
+    return counts
+
+
+def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list[D16SidecarEntry]:
+    normalized: list[D16SidecarEntry] = []
+    seen_event_ids: set[str] = set()
     for idx, item in enumerate(list_of_mappings_or_empty(events), start=1):
         title = _string_or_none(item.get("title"))
         source = _string_or_none(item.get("source"))
         if title is None or source is None:
             continue
-        entry_id = _string_or_none(item.get("event_id")) or f"macro-event-{idx:03d}"
+        event_id = _string_or_none(item.get("event_id")) or f"d16-event-{idx:03d}"
+        if event_id in seen_event_ids:
+            continue
+        seen_event_ids.add(event_id)
         normalized.append(
-            build_digest_entry(
-                entry_id=entry_id,
+            D16SidecarEntry(
+                event_id=event_id,
                 title=title,
                 source=source,
+                md_anchor=_event_anchor(event_id, title),
                 event_time=_string_or_none(item.get("event_time")),
                 region=_string_or_none(item.get("region")),
                 category=_string_or_none(item.get("category")),
                 summary=_string_or_none(item.get("summary")),
                 impact_channels=_normalize_string_list(item.get("impact_channels")),
                 affected_markets=_normalize_string_list(item.get("affected_markets")),
-                evidence_refs=item.get("evidence_refs"),
-                derived_metrics=item.get("derived_metrics"),
-                reserve_metric_keys=["global_risk_bias", "urgency_score"],
+                evidence_refs=_normalize_string_list(item.get("evidence_refs")),
+                derived_metrics=_metrics(item.get("derived_metrics")),
+                uncertainty_flags=_normalize_string_list(item.get("uncertainty_flags")),
             )
         )
     return normalized
@@ -77,13 +176,37 @@ def _entry_source_providers(entries: Sequence[Any] | None) -> list[str]:
     return providers
 
 
-def _section_lines(items: Sequence[str], *, fallback: str | None = "No retained items.") -> list[str]:
+def _section_lines(items: Sequence[str], *, fallback: str | None = "- 暂无保留条目。") -> list[str]:
     normalized = [item for item in list_of_non_empty_strings_or_empty(items)]
-    if normalized:
-        return [f"- {item}" for item in normalized]
-    if fallback is None:
-        return []
-    return [f"- {fallback}"]
+    lines = [f"- {item}" for item in normalized]
+    return lines or ([fallback] if fallback is not None else [])
+
+
+def _render_entry(entry: D16SidecarEntry) -> list[str]:
+    anchor = entry.md_anchor.lstrip("#")
+    lines: list[str] = [f'<a id="{anchor}"></a>', f"- **{entry.title}**"]
+    meta_bits = [bit for bit in [entry.event_time, entry.region, entry.source] if bit]
+    if meta_bits:
+        lines.append(f"  - 时间 / 区域 / 来源：{' | '.join(meta_bits)}")
+    if entry.summary:
+        lines.append(f"  - 摘要：{entry.summary}")
+    if entry.impact_channels:
+        lines.append(f"  - 影响通道：{', '.join(entry.impact_channels)}")
+    if entry.affected_markets:
+        lines.append(f"  - 影响市场：{', '.join(entry.affected_markets)}")
+    if any(entry.derived_metrics.get(key) is not None for key in D16_DERIVED_KEYS):
+        bits = []
+        if entry.derived_metrics.get("global_risk_bias") is not None:
+            bits.append(f"global_risk_bias={entry.derived_metrics['global_risk_bias']}")
+        if entry.derived_metrics.get("urgency_score") is not None:
+            bits.append(f"urgency_score={entry.derived_metrics['urgency_score']}")
+        if bits:
+            lines.append(f"  - 派生指标：{', '.join(bits)}")
+    if entry.evidence_refs:
+        lines.append(f"  - evidence_refs：{', '.join(entry.evidence_refs)}")
+    if entry.uncertainty_flags:
+        lines.append(f"  - uncertainty_flags：{', '.join(entry.uncertainty_flags)}")
+    return lines
 
 
 def build_d16(
@@ -92,23 +215,22 @@ def build_d16(
     run_id: str,
     output_dir: Path | str,
     as_of: datetime | None = None,
-) -> tuple[Path, DigestDimensionSidecar]:
+) -> tuple[Path, D16ExternalContextSidecar]:
     target_context = macro_bundle.get("target_context")
     if not isinstance(target_context, TargetContext):
-        msg = "macro_bundle must include a TargetContext under 'target_context'"
-        raise TypeError(msg)
+        raise TypeError("macro_bundle must include a TargetContext under 'target_context'")
 
     normalized_entries = _normalize_event_entries(macro_bundle.get("events"))
     macro_releases = _normalize_string_list(macro_bundle.get("macro_releases"))
     policy_risk_events = _normalize_string_list(macro_bundle.get("policy_risk_events"))
     holiday_context = _normalize_string_list(macro_bundle.get("holiday_context"))
     background_explainers = _normalize_string_list(macro_bundle.get("background_explainers"))
-
+    section_entry_counts = _section_entry_counts(normalized_entries)
     section_coverage = {
-        "macro_releases": CoverageStatus.AVAILABLE.value if (macro_releases or any(entry.category == "macro_release" for entry in normalized_entries)) else CoverageStatus.SOURCE_GAP.value,
-        "policy_or_geopolitical": CoverageStatus.AVAILABLE.value if (policy_risk_events or any(entry.category != "macro_release" for entry in normalized_entries)) else CoverageStatus.SOURCE_GAP.value,
-        "holiday_time_context": CoverageStatus.AVAILABLE.value if holiday_context else CoverageStatus.SOURCE_GAP.value,
-        "background_explainers": CoverageStatus.AVAILABLE.value if background_explainers else CoverageStatus.SOURCE_GAP.value,
+        "macro_releases": CoverageStatus.AVAILABLE.value if (macro_releases or section_entry_counts["macro_releases"]) else CoverageStatus.SOURCE_GAP.value,
+        "policy_or_geopolitical": CoverageStatus.AVAILABLE.value if (policy_risk_events or section_entry_counts["policy_or_geopolitical"]) else CoverageStatus.SOURCE_GAP.value,
+        "holiday_time_context": CoverageStatus.AVAILABLE.value if (holiday_context or section_entry_counts["holiday_time_context"]) else CoverageStatus.SOURCE_GAP.value,
+        "background_explainers": CoverageStatus.AVAILABLE.value if (background_explainers or section_entry_counts["background_explainers"]) else CoverageStatus.SOURCE_GAP.value,
     }
     available_sections = [name for name, status in section_coverage.items() if status == CoverageStatus.AVAILABLE.value]
     if available_sections and len(available_sections) == len(section_coverage):
@@ -128,89 +250,90 @@ def build_d16(
             if status != CoverageStatus.AVAILABLE.value
         ]
 
-    top_level_metrics = ensure_derived_metrics_reserve(
-        mapping_or_empty(macro_bundle.get("derived_metrics")),
-        reserve_keys=["global_risk_bias", "urgency_score"],
-    )
+    top_level_metrics = _metrics(macro_bundle.get("derived_metrics"))
     top_level_metrics["section_coverage"] = section_coverage
-
-    sidecar = build_digest_sidecar(
-        dimension_id="D16",
+    naming = digest_artifact_naming(
+        "D16",
         artifact_slug="external_macro_geopolitical_context",
-        title="External Macro / Geopolitical Context",
         digest_filename=CANONICAL_DIGEST_FILENAME,
         sidecar_filename=CANONICAL_SIDECAR_FILENAME,
-        target_context=target_context,
+    )
+    metadata = DigestSidecarMetadata(
+        artifact_id=naming.artifact_id,
+        dimension_id="D16",
+        title="External Macro / Geopolitical Context",
+        path=naming.sidecar.path,
+        ref=naming.sidecar.ref,
+        digest_ref=naming.digest.ref,
         run_id=run_id,
+        generated_at=as_of or datetime.utcnow(),
         as_of=as_of,
+        target_context=target_context,
+    )
+    source_provider_ids = merge_provider_ids(
+        _entry_source_providers(macro_bundle.get("events")),
+        macro_bundle.get("source_providers"),
+        macro_bundle.get("attempted_providers"),
+    )
+    sidecar = D16ExternalContextSidecar(
+        run_id=run_id,
+        artifact_id=naming.artifact_id,
+        metadata=metadata,
         coverage_status=coverage_status,
-        source_providers=merge_provider_ids(
-            _entry_source_providers(normalized_entries),
-            macro_bundle.get("attempted_providers"),
-        ),
+        sources=retain_sources(source_provider_ids),
         entries=normalized_entries,
         derived_metrics=top_level_metrics,
         missing_reasons=missing_reasons,
         uncertainty_flags=list_of_non_empty_strings_or_empty(macro_bundle.get("uncertainty_flags")),
     )
 
-    macro_event_lines: list[str] = []
-    for entry in sidecar.entries:
-        if entry.category == "macro_release":
-            macro_event_lines.extend(render_digest_entry_markdown(entry))
-            macro_event_lines.append("")
-    if macro_event_lines:
-        macro_event_lines.pop()
+    grouped = {
+        "macro_release": [entry for entry in sidecar.entries if entry.category == "macro_release"],
+        "policy": [entry for entry in sidecar.entries if entry.category not in {"macro_release", "holiday", "background_explainer"}],
+        "holiday": [entry for entry in sidecar.entries if entry.category == "holiday"],
+        "explainer": [entry for entry in sidecar.entries if entry.category == "background_explainer"],
+    }
+    overview_lines = [
+        f"- coverage_status: {sidecar.coverage_status.value}",
+        f"- global_risk_bias: {top_level_metrics['global_risk_bias']}",
+        f"- urgency_score: {top_level_metrics['urgency_score']}",
+    ]
+    if sidecar.uncertainty_flags:
+        overview_lines.append(f"- uncertainty_flags: {', '.join(sidecar.uncertainty_flags)}")
 
-    policy_event_lines: list[str] = []
-    for entry in sidecar.entries:
-        if entry.category != "macro_release":
-            policy_event_lines.extend(render_digest_entry_markdown(entry))
-            policy_event_lines.append("")
-    if policy_event_lines:
-        policy_event_lines.pop()
+    sections = []
+    for bucket, text_items, fallback in [
+        ("macro_release", macro_releases, "- 暂无保留宏观发布条目。"),
+        ("policy", policy_risk_events, "- 暂无保留政策 / 地缘 / 风险事件。"),
+        ("holiday", holiday_context, "- 暂无保留 holiday / 时间上下文。"),
+        ("explainer", background_explainers, "- 暂无保留背景解释。"),
+    ]:
+        lines = _section_lines(text_items, fallback=None if grouped[bucket] else fallback)
+        if grouped[bucket]:
+            if lines:
+                lines.append("")
+            for idx, entry in enumerate(grouped[bucket]):
+                lines.extend(_render_entry(entry))
+                if idx != len(grouped[bucket]) - 1:
+                    lines.append("")
+        sections.append(lines)
 
     digest_path = write_digest_markdown(
         output_dir,
         artifact_id=sidecar.metadata.artifact_id,
         digest_ref=sidecar.metadata.digest_ref,
         title=sidecar.metadata.title,
+        generated_at=sidecar.metadata.generated_at,
         as_of=as_of,
         overview=_string_or_none(macro_bundle.get("overview"))
-        or "Digest-first external context summarises what happened, why it matters, and which markets it can hit.",
+        or "Digest-first external context captures macro releases, policy / geopolitical shocks, holiday timing, and background explainers for A/H runtime interpretation.",
         sections=[
-            (
-                "External context overview",
-                [f"- Coverage status: {sidecar.coverage_status.value}"]
-                + [f"- Global risk bias: {top_level_metrics['global_risk_bias']}"]
-                + [f"- Urgency score: {top_level_metrics['urgency_score']}"],
-            ),
-            (
-                "Macro releases and interpretation",
-                _section_lines(
-                    macro_releases,
-                    fallback=None if macro_event_lines else "No retained macro-release notes.",
-                )
-                + ([""] + macro_event_lines if macro_event_lines else []),
-            ),
-            (
-                "Policy / geopolitical / risk events",
-                _section_lines(
-                    policy_risk_events,
-                    fallback=None if policy_event_lines else "No retained policy/geopolitical notes.",
-                )
-                + ([""] + policy_event_lines if policy_event_lines else []),
-            ),
-            (
-                "Holiday / time context",
-                _section_lines(holiday_context, fallback="No special holiday/time context retained."),
-            ),
-            (
-                "Background explainers",
-                _section_lines(background_explainers, fallback="No long-form background explainers retained."),
-            ),
+            ("本轮外部冲击总览", overview_lines),
+            ("宏观发布与 jiedu", sections[0]),
+            ("政策 / 地缘 / 风险事件", sections[1]),
+            ("holiday / 时间上下文", sections[2]),
+            ("长文解释与背景补证", sections[3]),
         ],
     )
     write_digest_sidecar(output_dir, sidecar=sidecar)
-
     return digest_path, sidecar

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import secrets
@@ -35,7 +35,7 @@ from finance_data_collector.enums import (
     TargetHandleType,
 )
 from finance_data_collector.models.artifact_index import ArtifactDimensionEntry, ArtifactIndex, ArtifactIndexEntry
-from finance_data_collector.models.common import ArtifactRef, ProviderAttempt, validate_runtime_identifier
+from finance_data_collector.models.common import ProviderAttempt, TimeRange, validate_runtime_identifier
 from finance_data_collector.models.identity import (
     CanonicalIdentity,
     SharedCanonicalIdentityRegistry,
@@ -231,6 +231,8 @@ class DimensionRecord:
     uncertainty_flags: list[str]
     message: str
     included_in_shared_snapshot: bool = True
+    locator_run_relative_path: str | None = None
+    locator_format: ArtifactFormat | None = None
 
 
 @dataclass(frozen=True)
@@ -460,7 +462,8 @@ def resolve_run_id(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> str
     return legacy_run_id
 
 
-def _build_request(target: str, normalized: NormalizedTarget) -> Request:
+def _build_request(target: str, normalized: NormalizedTarget, *, generated_at: datetime) -> Request:
+    as_of_date = generated_at.date()
     return Request(
         schema_version=SCHEMA_VERSION,
         target=RequestedTargetHandle(
@@ -468,6 +471,9 @@ def _build_request(target: str, normalized: NormalizedTarget) -> Request:
             value=target.strip(),
             market_hint=_market_for(normalized),
         ),
+        start_date=as_of_date - timedelta(days=90),
+        end_date=as_of_date,
+        as_of=as_of_date,
     )
 
 
@@ -855,6 +861,8 @@ def _digest_dimension_record(
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
             missing_reasons=missing_reasons,
         ),
+        locator_run_relative_path=sidecar.metadata.digest_ref,
+        locator_format=ArtifactFormat.MARKDOWN,
     )
 
 
@@ -882,16 +890,17 @@ def _build_d13_artifact(
     )
 
 
-def _artifact_index_entry(record: DimensionRecord, *, include_packet: bool, packet_master_id: str) -> ArtifactIndexEntry:
+def _artifact_index_entry(record: DimensionRecord, *, include_packet: bool, packet_master_id: str, as_of: datetime) -> ArtifactIndexEntry:
     role = ExecutionRole.LLM_READY_CONTEXT if record.dimension_id in _DIGEST_DIMENSIONS else ExecutionRole.SHARED_VIEW_SOURCE
     surfaced_coverage = _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state)
     return ArtifactIndexEntry(
         artifact_id=record.artifact_id,
         dimension_id=record.dimension_id,
         title=record.title,
-        format=record.format,
-        path=record.run_relative_path,
+        format=record.locator_format or record.format,
+        path=record.locator_run_relative_path or record.run_relative_path,
         execution_role=role,
+        as_of=as_of,
         coverage_status=surfaced_coverage or CoverageStatus.REQUIREMENT_GAP,
         runtime_mode=record.runtime_mode,
         included_in_shared_snapshot=record.included_in_shared_snapshot,
@@ -910,8 +919,8 @@ def _artifact_index_dimension_entry(record: DimensionRecord) -> ArtifactDimensio
         runtime_state=record.runtime_state,
         runtime_mode=record.runtime_mode,
         coverage_status=_surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state),
-        format=record.format,
-        path=record.run_relative_path if record.runtime_state != "deferred_runtime" else None,
+        format=record.locator_format or record.format,
+        path=(record.locator_run_relative_path or record.run_relative_path) if record.runtime_state != "deferred_runtime" else None,
         planned_path=record.run_relative_path if record.runtime_state == "deferred_runtime" else None,
         source_providers=record.source_providers,
         fixture_source_providers=record.fixture_source_providers,
@@ -978,8 +987,8 @@ def _snapshot_ref(record: DimensionRecord) -> SnapshotArtifactRef:
     return SnapshotArtifactRef(
         dimension_id=record.dimension_id,
         artifact_id=record.artifact_id,
-        path=record.run_relative_path,
-        format=record.format,
+        path=record.locator_run_relative_path or record.run_relative_path,
+        format=record.locator_format or record.format,
     )
 
 
@@ -988,6 +997,21 @@ def _planned_artifact_metadata(record: DimensionRecord) -> dict[str, Any]:
         "planned_path": record.run_relative_path,
         "planned_ref": record.root_ref,
     }
+
+
+def _record_locator_path(record: DimensionRecord) -> str:
+    return record.locator_run_relative_path or record.run_relative_path
+
+
+def _record_locator_ref(record: DimensionRecord) -> str:
+    if record.locator_run_relative_path is None:
+        return record.root_ref
+    run_id = record.root_ref.split("/", 2)[1]
+    return _run_relative_ref(run_id, _record_locator_path(record)) or record.root_ref
+
+
+def _record_locator_exists(record: DimensionRecord) -> bool:
+    return (record.absolute_path.parents[1] / _record_locator_path(record)).exists()
 
 
 def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
@@ -1000,10 +1024,10 @@ def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
         "runtime_state": record.runtime_state,
         "runtime_mode": record.runtime_mode.value,
         "coverage_status": _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state),
-        "path": record.run_relative_path,
-        "ref": record.root_ref,
-        "format": record.format.value,
-        "exists": record.absolute_path.exists(),
+        "path": _record_locator_path(record),
+        "ref": _record_locator_ref(record),
+        "format": (record.locator_format or record.format).value,
+        "exists": _record_locator_exists(record),
         "source_providers": record.source_providers,
         "fixture_source_providers": record.fixture_source_providers,
         "attempted_providers": record.attempted_providers,
@@ -1086,6 +1110,9 @@ def _shared_snapshot_sections(
             "D17",
             d17,
             relative_value_factors=d17["data"]["relative_value_factors"],
+            block_coverage=d17["data"].get("block_coverage", {}),
+            etf_flows_status=(d17["data"].get("block_coverage", {}) or {}).get("etf_flows"),
+            unresolved_items=d17["data"].get("unresolved_items", {}),
         ),
     }
     financial_data = {
@@ -1189,6 +1216,10 @@ def _registry_backed_target_context(layout: RuntimeLayout, *, canonical_id: str)
     raise ValueError(msg)
 
 
+
+def request_target_handle(target_context: TargetContext) -> str:
+    return target_context.symbol
+
 def _build_shared_snapshot(
     layout: RuntimeLayout,
     *,
@@ -1196,6 +1227,7 @@ def _build_shared_snapshot(
     records: list[DimensionRecord],
     payloads: dict[str, dict[str, Any]],
     generated_at: datetime,
+    request_as_of: datetime | None,
 ) -> SharedSnapshot:
     dimension_matrix = _dimension_matrix(records)
     surfaced_dimension_coverage = _shared_snapshot_dimension_coverage(records)
@@ -1231,9 +1263,14 @@ def _build_shared_snapshot(
         news_or_sentiment=news_or_sentiment,
         metadata=SharedSnapshotMetadata(
             target_context=registry_target_context,
+            ticker=request_target_handle(target_context),
             dimension_artifacts=[_snapshot_ref(record) for record in built_records],
             dimension_matrix=dimension_matrix,
             identity_registry_ref=layout.shared_registry.ref,
+            selected_analysts=[],
+            snapshot_immutable=True,
+            shared_inputs_precomputed=True,
+            packet_builders_must_remain_snapshot_only=True,
         ),
         data_sources={
             "dimensions": {record.dimension_id: record.source_providers for record in records},
@@ -1246,17 +1283,20 @@ def _build_shared_snapshot(
             "delivery_matrix": _DELIVERY_MATRIX,
         },
         coverage=SharedSnapshotCoverage(
+            ticker=request_target_handle(target_context),
+            request_window=(request_as_of or generated_at).isoformat(),
             datasets=datasets,
             dimensions=surfaced_dimension_coverage,
         ),
     )
 
 
-def _rule_packet_input_refs(records: list[DimensionRecord]) -> list[ArtifactRef]:
+def _rule_packet_input_refs(records: list[DimensionRecord]) -> list[str]:
     return [
-        ArtifactRef(artifact_id=record.artifact_id, path=record.run_relative_path)
+        record.locator_run_relative_path or record.run_relative_path
         for record in records
         if record.included_in_shared_snapshot
+        and record.runtime_state not in {"not_attempted_yet", "gated_before_enablement", "not_applicable"}
     ]
 
 
@@ -1264,6 +1304,7 @@ def _build_rule_packet(
     *,
     layout: RuntimeLayout,
     request: Request,
+    generated_at: datetime,
     packet_master_id: str,
     records: list[DimensionRecord],
     payloads: dict[str, dict[str, Any]],
@@ -1272,14 +1313,21 @@ def _build_rule_packet(
     return RulePacket(
         schema_version=SCHEMA_VERSION,
         master_id=packet_master_id,
-        target_handle=request.target.value,
-        run_scope_ref=f"run:{layout.run_id}",
+        ticker=request.target.value,
+        time_range=TimeRange(
+            start_date=request.start_date or generated_at.date(),
+            end_date=request.end_date or generated_at.date(),
+            as_of=generated_at,
+        ),
         input_refs=RulePacketInputRefs(
             request=layout.request.ref,
             shared_snapshot=layout.shared_snapshot.ref,
             artifacts=_rule_packet_input_refs(records),
         ),
         sub_analyses=truth["sub_analyses"],
+        score=truth["score"],
+        max_score=truth["max_score"],
+        preliminary_signal=truth["preliminary_signal"],
         key_metrics=truth["key_metrics"],
         dimension_states=truth["dimension_states"],
         dimension_coverages=truth["dimension_coverages"],
@@ -1541,7 +1589,7 @@ def run_collection(
     layout = build_runtime_layout(root, run_id=run_id)
     stage_order: list[str] = []
 
-    request = _build_request(target, normalized)
+    request = _build_request(target, normalized, generated_at=generated_at)
     persist_json(layout.request, request)
     stage_order.append("request")
 
@@ -1561,7 +1609,7 @@ def run_collection(
 
     artifact_index = _build_artifact_index(
         layout,
-        [_artifact_index_entry(record, include_packet=include_packet, packet_master_id=packet_master_id) for record in built_records],
+        [_artifact_index_entry(record, include_packet=include_packet, packet_master_id=packet_master_id, as_of=generated_at) for record in built_records],
         {record.dimension_id: _artifact_index_dimension_entry(record) for record in records},
         generated_at,
     )
@@ -1582,6 +1630,7 @@ def run_collection(
         records=records,
         payloads=payloads,
         generated_at=generated_at,
+        request_as_of=request.as_of,
     )
     persist_json(layout.shared_snapshot, shared_snapshot)
     stage_order.append("snapshot")
@@ -1592,6 +1641,7 @@ def run_collection(
         packet = _build_rule_packet(
             layout=layout,
             request=request,
+            generated_at=generated_at,
             packet_master_id=packet_master_id,
             records=records,
             payloads=payloads,
@@ -1619,7 +1669,7 @@ def run_collection(
         "shared_snapshot_ref": layout.shared_snapshot.ref,
         "packet_ref": packet_ref,
         "artifact_count": len(built_records),
-        "artifact_refs": [record.root_ref for record in built_records],
+        "artifact_refs": [_record_locator_ref(record) for record in built_records],
         "stage_order": stage_order,
     }
 
@@ -1915,6 +1965,31 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
 
     location = resolved.location
     assert location is not None
+
+    if resolved.dimension_id is not None and resolved.matrix_entry is not None and location.format in {"markdown", "md"}:
+        preview = {
+            "title": resolved.matrix_entry["title"],
+            "coverage_status": resolved.matrix_entry["coverage_status"],
+            "runtime_state": resolved.matrix_entry.get("runtime_state"),
+            "runtime_mode": resolved.matrix_entry.get("runtime_mode"),
+            "missing_reasons": resolved.matrix_entry.get("missing_reasons", []),
+            "uncertainty_flags": resolved.matrix_entry.get("uncertainty_flags", []),
+            "source_providers": resolved.matrix_entry["source_providers"],
+            "fixture_source_providers": resolved.matrix_entry.get("fixture_source_providers", []),
+            "attempted_providers": resolved.matrix_entry.get("attempted_providers", []),
+            "provider_attempts": resolved.matrix_entry.get("provider_attempts", []),
+            "digest_ref": location.ref,
+        }
+        return {
+            "action": "read",
+            "ok": True,
+            "run_id": run_id,
+            "artifact_id": location.artifact_id,
+            "dimension_id": resolved.dimension_id,
+            "ref": location.ref,
+            "preview": preview,
+        }
+
     payload = load_json(location)
 
     if resolved.dimension_id is not None and resolved.matrix_entry is not None:

@@ -83,8 +83,8 @@ def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_exe
         ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote"]),
         ("D9", "a_share_equity", ["akshare"]),
         ("D11", "hk_equity", ["akshare"]),
-        ("D16", "hk_equity", ["cnbc_quote", "stooq_public"]),
-        ("D17", "a_share_equity", ["cnbc_quote", "stooq_public", "tencent_quote", "local_derived"]),
+        ("D16", "hk_equity", ["jin10_public_macro"]),
+        ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"]),
     ],
 )
 def test_default_ah_runtime_routes_do_not_fall_back_to_demo_fixtures(

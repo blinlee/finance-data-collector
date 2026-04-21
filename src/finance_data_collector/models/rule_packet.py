@@ -4,13 +4,13 @@ from typing import Any
 
 from pydantic import Field, field_validator, model_validator
 
-from finance_data_collector.models.common import ArtifactRef, ContractModel, TimeRange
+from finance_data_collector.models.common import ContractModel, TimeRange, validate_relative_artifact_path
 
 
 class RulePacketInputRefs(ContractModel):
     request: str
     shared_snapshot: str
-    artifacts: list[ArtifactRef]
+    artifacts: list[str]
 
     @field_validator("request", "shared_snapshot")
     @classmethod
@@ -20,15 +20,24 @@ class RulePacketInputRefs(ContractModel):
             raise ValueError(msg)
         return value
 
+    @field_validator("artifacts")
+    @classmethod
+    def validate_artifact_refs(cls, value: list[str]) -> list[str]:
+        return [validate_relative_artifact_path(path) for path in value]
+
 
 class RulePacket(ContractModel):
     schema_version: str
     master_id: str
-    target_handle: str
+    ticker: str | None = None
+    target_handle: str | None = None
     time_range: TimeRange | None = None
     run_scope_ref: str | None = None
     input_refs: RulePacketInputRefs
     sub_analyses: dict[str, Any] = Field(default_factory=dict)
+    score: float = 0.0
+    max_score: float = 100.0
+    preliminary_signal: str = "inconclusive"
     key_metrics: dict[str, Any] = Field(default_factory=dict)
     dimension_states: dict[str, str] = Field(default_factory=dict)
     dimension_coverages: dict[str, str] = Field(default_factory=dict)
@@ -36,7 +45,7 @@ class RulePacket(ContractModel):
     uncertainty_flags: list[str] = Field(default_factory=list)
     missing_data_flags: list[str] = Field(default_factory=list)
 
-    @field_validator("schema_version", "master_id", "target_handle", "run_scope_ref")
+    @field_validator("schema_version", "master_id", "ticker", "target_handle", "run_scope_ref", "preliminary_signal")
     @classmethod
     def validate_non_blank(cls, value: str | None) -> str | None:
         if value == "":

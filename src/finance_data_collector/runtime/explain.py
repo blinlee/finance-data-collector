@@ -213,6 +213,7 @@ def explain_runtime_state(
             f"{attempt.provider}={_enum_value(attempt.outcome)}"
             for attempt in provider_attempts
             if attempt.attempted
+            or _enum_value(attempt.outcome) == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
         ]
         detail_suffix = f"; evidence: {', '.join(details)}" if details else ""
         return (

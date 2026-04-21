@@ -30,6 +30,39 @@ def _compact_mapping(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+
+
+def _positive_or_fallback(*values: Any) -> Any:
+    for value in values:
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) and value > 0:
+            return value
+    for value in values:
+        if value not in (None, ""):
+            return value
+    return None
+
+def _score_and_signal(payloads: Mapping[str, Mapping[str, Any]] | None) -> tuple[float, float, str]:
+    payloads = payloads or {}
+    pct_change = _deep_get(payloads.get("D1"), "data", "quote_snapshot", "pct_change")
+    global_risk_mode = _deep_get(payloads.get("D17"), "derived_metrics", "global_risk_mode")
+    score = 50.0
+    if isinstance(pct_change, (int, float)):
+        score += max(min(float(pct_change) * 2, 20.0), -20.0)
+    if global_risk_mode == "risk_on":
+        score += 5.0
+    elif global_risk_mode == "risk_off":
+        score -= 5.0
+    score = max(min(round(score, 2), 100.0), 0.0)
+    if score >= 60:
+        signal = "positive_bias"
+    elif score <= 40:
+        signal = "negative_bias"
+    else:
+        signal = "inconclusive"
+    return score, 100.0, signal
+
 def build_rule_packet_truth(
     records: Iterable[object],
     payloads: Mapping[str, Mapping[str, Any]] | None = None,
@@ -39,7 +72,7 @@ def build_rule_packet_truth(
 
     key_metrics = _compact_mapping(
         {
-            "last_price": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "last_price"),
+            "last_price": _positive_or_fallback(_deep_get(payloads.get("D1"), "data", "quote_snapshot", "last_price"), _deep_get(payloads.get("D1"), "data", "quote_snapshot", "prev_close")),
             "pct_change": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "pct_change"),
             "pe_ttm": _deep_get(payloads.get("D4"), "data", "ratios", "pe_ttm"),
             "pb": _deep_get(payloads.get("D4"), "data", "ratios", "pb"),
@@ -61,7 +94,7 @@ def build_rule_packet_truth(
         {
             "quote_snapshot": _compact_mapping(
                 {
-                    "last_price": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "last_price"),
+                    "last_price": _positive_or_fallback(_deep_get(payloads.get("D1"), "data", "quote_snapshot", "last_price"), _deep_get(payloads.get("D1"), "data", "quote_snapshot", "prev_close")),
                     "pct_change": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "pct_change"),
                     "turnover_ratio": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "turnover_ratio"),
                 }
@@ -103,6 +136,10 @@ def build_rule_packet_truth(
             ),
         }
     )
+    d17_block_coverage = _deep_get(payloads.get("D17"), "data", "block_coverage") or {}
+    d17_unresolved_items = _deep_get(payloads.get("D17"), "data", "unresolved_items") or {}
+    d17_etf_flows_status = d17_block_coverage.get("etf_flows")
+
     macro_analysis = _compact_mapping(
         {
             "external_context_headlines": [
@@ -119,6 +156,13 @@ def build_rule_packet_truth(
                     "us10y": _deep_get(payloads.get("D17"), "data", "rates", "us10y", "last"),
                     "us2y": _deep_get(payloads.get("D17"), "data", "rates", "us2y", "last"),
                     "dxy": _deep_get(payloads.get("D17"), "data", "fx", "dxy", "last"),
+                    "block_coverage": d17_block_coverage,
+                    "etf_flows_status": d17_etf_flows_status,
+                    "unresolved_items": {
+                        key: _compact_mapping(value)
+                        for key, value in d17_unresolved_items.items()
+                        if isinstance(value, Mapping)
+                    },
                 }
             ),
         }
@@ -132,7 +176,12 @@ def build_rule_packet_truth(
         }
     )
 
+    score, max_score, preliminary_signal = _score_and_signal(payloads)
+
     return {
+        "score": score,
+        "max_score": max_score,
+        "preliminary_signal": preliminary_signal,
         "dimension_states": dimension_states(retained_records),
         "dimension_coverages": {
             getattr(record, "dimension_id"): (

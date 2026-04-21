@@ -119,6 +119,7 @@ def fake_global_inputs(fake_target_context: TargetContext) -> dict[str, object]:
                 "display_name": "US Dollar Index",
                 "last": 104.6,
                 "change_pct": 0.21,
+                "provider_observed_at": "2026-04-19T09:30:00+00:00",
                 "provider": "akshare",
             },
             "broad_usd_proxy": {
@@ -225,7 +226,8 @@ def test_d17_retains_all_required_blocks(fake_global_inputs: dict[str, object], 
     artifact = build_d17(fake_global_inputs, run_id="run_demo_001", as_of=as_of)
 
     assert artifact.metadata.dimension_id == "D17"
-    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.coverage_status is CoverageStatus.PARTIAL
+    assert artifact.data["block_coverage"]["equity_indices"] == CoverageStatus.PARTIAL.value
     assert set(artifact.data.keys()) >= {
         "equity_indices",
         "index_futures",
@@ -243,6 +245,8 @@ def test_d17_flags_exact_dxy_history_as_partial(fake_global_inputs: dict[str, ob
 
     assert "exact_dxy_history_partial" in artifact.state.uncertainty_flags
     assert artifact.data["unresolved_items"]["exact_dxy_history"]["activation_policy"] == "default_partial"
+    assert artifact.data["fx"]["dxy"]["change_pct"] == 0.21
+    assert artifact.data["fx"]["dxy"]["provider_observed_at"] == "2026-04-19T09:30:00+00:00"
 
 
 def test_d17_preserves_target_market_bridge_semantics(fake_global_inputs: dict[str, object], as_of: datetime):
@@ -279,8 +283,9 @@ def test_d17_keeps_multi_source_governance_visible(fake_global_inputs: dict[str,
     } <= set(sources_by_provider)
 
     governance = artifact.data["provider_governance"]
-    assert governance["jin10_etf_flows"]["activation_policy"] == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
-    assert governance["jin10_etf_flows"]["auto_activate"] is False
+    assert governance["jin10_etf_flows"]["role"] == ProviderRole.PRIMARY.value
+    assert governance["jin10_etf_flows"]["activation_policy"] == ActivationPolicy.DEFAULT_ENABLED.value
+    assert governance["jin10_etf_flows"]["auto_activate"] is True
     assert governance["finance_data_reader"]["activation_policy"] == ActivationPolicy.DEFAULT_PARTIAL.value
 
     local_derived_governance = governance["local_derived"]
@@ -421,7 +426,7 @@ def test_d17_representative_metadata_degrades_to_honest_partials_but_keeps_froze
         as_of=as_of,
     )
 
-    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.coverage_status is CoverageStatus.PARTIAL
     assert set(artifact.data) >= {
         "equity_indices",
         "index_futures",
@@ -436,6 +441,7 @@ def test_d17_representative_metadata_degrades_to_honest_partials_but_keeps_froze
     assert artifact.data["volatility"] == {"vix": {}, "vix_backup": {}}
     assert artifact.data["fx"]["broad_usd_proxy"] == {}
     assert artifact.data["etf_flows"] == []
+    assert artifact.data["block_coverage"]["equity_indices"] == CoverageStatus.PARTIAL.value
 
 
 @pytest.mark.parametrize(

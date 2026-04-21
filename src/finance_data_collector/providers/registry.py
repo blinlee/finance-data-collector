@@ -12,6 +12,19 @@ from finance_data_collector.providers.jin10 import build_jin10_gated_route
 
 
 PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
+    "jin10_public_macro": ProviderMeta(
+        provider_id="jin10_public_macro",
+        family_name="Jin10 Public-Only Macro Context",
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        provenance=ProvenanceClass.PUBLIC_WEB,
+        risk_tags=["public_web_api_risk"],
+        coverage_scope=["macro_context", "macro_calendar", "policy_event", "holiday_context", "d16"],
+        notes=(
+            "Frozen D16 primary source family: Jin10 public-only flash/calendar/event/holiday/xnews chain, "
+            "with non-Jin10 views allowed only as follow-up enhancement rather than semantic replacement."
+        ),
+    ),
     "eastmoney_public": ProviderMeta(
         provider_id="eastmoney_public",
         family_name="Eastmoney Public Quote API",
@@ -125,12 +138,12 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
     "jin10_etf_flows": ProviderMeta(
         provider_id="jin10_etf_flows",
         family_name="Jin10 ETF Flows",
-        role=ProviderRole.GATED,
-        activation_policy=ActivationPolicy.GATED_BEFORE_ENABLEMENT,
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
         provenance=ProvenanceClass.PUBLIC_WEB,
-        risk_tags=["governance_gate", "public_web_api_risk"],
-        coverage_scope=["etf_flow", "cn_etf", "gated"],
-        notes="Technically viable but governance-gated before formal enablement.",
+        risk_tags=["public_web_api_risk"],
+        coverage_scope=["etf_flow", "cn_etf", "d17"],
+        notes="Default-enabled Jin10 DataCenter ETF route for GLD / SLV holdings in the frozen D17 provider stack.",
     ),
     "local_derived": ProviderMeta(
         provider_id="local_derived",
@@ -184,8 +197,8 @@ _DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION: dict[str, tuple[str, ...]] = {
     "D5": ("eastmoney_public",),
     "D8": ("eastmoney_public", "tencent_quote"),
     "D14": ("tencent_quote",),
-    "D16": ("cnbc_quote", "stooq_public"),
-    "D17": ("cnbc_quote", "stooq_public", "tencent_quote", "local_derived"),
+    "D16": ("jin10_public_macro",),
+    "D17": ("yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"),
 }
 
 _ROUTE_OVERRIDES: dict[tuple[str, str], list[ProviderRuntimeRoute]] = {

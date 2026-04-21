@@ -12,6 +12,16 @@ from finance_data_collector.enums import Market
 from finance_data_collector.models.common import ProviderAttempt, ProviderAttemptOutcome
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import ProviderRouteRole
+from finance_data_collector.providers.jin10 import (
+    fetch_jin10_calendar,
+    fetch_jin10_etf_dates,
+    fetch_jin10_etf_report,
+    fetch_jin10_events,
+    fetch_jin10_flash,
+    fetch_jin10_holidays,
+    fetch_jin10_xnews_detail,
+    fetch_jin10_xnews_listing,
+)
 
 _EASTMONEY_HEADERS = {
     "User-Agent": "Mozilla/5.0",
@@ -489,377 +499,619 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
         dimension_sources=dimension_sources,
     )
 
+_JIN10_FLASH_KEYWORDS = (
+    "fed",
+    "ecb",
+    "boj",
+    "tariff",
+    "sanction",
+    "opec",
+    "oil",
+    "cpi",
+    "ppi",
+    "pmi",
+    "payroll",
+    "usd",
+    "dollar",
+    "treasury",
+    "yield",
+    "geopolit",
+    "conflict",
+    "war",
+    "关税",
+    "制裁",
+    "原油",
+    "油价",
+    "地缘",
+    "美联储",
+    "欧洲央行",
+    "日本央行",
+    "美元",
+    "收益率",
+)
+_REGION_HINTS = {
+    "us": "US",
+    "united states": "US",
+    "美国": "US",
+    "euro": "EU",
+    "ecb": "EU",
+    "europe": "EU",
+    "欧元区": "EU",
+    "欧洲": "EU",
+    "uk": "UK",
+    "britain": "UK",
+    "japan": "JP",
+    "boj": "JP",
+    "日本": "JP",
+    "china": "CN",
+    "中国": "CN",
+    "hong kong": "HK",
+    "香港": "HK",
+    "middle east": "Middle East",
+    "中东": "Middle East",
+    "opec": "Global",
+}
+_JIN10_ETF_SPECS = (
+    {
+        "attr_id": 1,
+        "canonical_id": "etf.us.gld",
+        "symbol": "GLD",
+        "display_name": "SPDR Gold Shares",
+    },
+    {
+        "attr_id": 2,
+        "canonical_id": "etf.us.slv",
+        "symbol": "SLV",
+        "display_name": "iShares Silver Trust",
+    },
+)
 
-def _fetch_cnbc_quote(symbol: str) -> dict[str, Any]:
-    payload = _http_get_json(
-        f"https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols={symbol}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json",
-        headers=_GENERIC_HEADERS,
-    )
-    quotes = payload.get("FormattedQuoteResult", {}).get("FormattedQuote", [])
-    if not quotes or quotes[0].get("code") != 0:
-        raise LiveFetchError(f"CNBC quote lookup failed for {symbol}")
-    quote = quotes[0]
+
+def _text_blob(*values: Any) -> str:
+    return " ".join(str(value) for value in values if isinstance(value, str) and value.strip())
+
+
+def _region_from_text(*values: Any) -> str:
+    blob = _text_blob(*values).lower()
+    for needle, region in _REGION_HINTS.items():
+        if needle in blob:
+            return region
+    return "Global"
+
+
+def _impact_channels(text: str) -> list[str]:
+    lowered = text.lower()
+    channels: list[str] = []
+    for channel, needles in {
+        "rates": ("yield", "treasury", "cpi", "ppi", "pmi", "payroll", "利率", "收益率"),
+        "fx": ("usd", "dollar", "fx", "汇率", "美元"),
+        "commodities": ("oil", "opec", "gold", "silver", "原油", "油价", "黄金", "白银"),
+        "equities": ("tariff", "sanction", "export", "关税", "制裁", "股"),
+    }.items():
+        if any(needle in lowered for needle in needles):
+            channels.append(channel)
+    return channels or ["equities"]
+
+
+def _risk_bias(text: str) -> str:
+    lowered = text.lower()
+    if any(token in lowered for token in ("tariff", "sanction", "conflict", "war", "opec", "关税", "制裁", "冲突", "战争")):
+        return "risk_off"
+    if any(token in lowered for token in ("cool", "de-escalat", "ceasefire", "回落", "缓和", "停火")):
+        return "risk_on"
+    return "mixed"
+
+
+def _urgency(text: str, *, weight: float = 0.5, star: Any = None) -> float:
+    score = weight
+    if isinstance(star, (int, float, str)) and _to_float(star) is not None:
+        score = max(score, min(1.0, (_to_float(star) or 0) / 5))
+    if any(token in text.lower() for token in ("tariff", "sanction", "conflict", "war", "关税", "制裁", "冲突")):
+        score = max(score, 0.82)
+    return round(min(score, 1.0), 2)
+
+
+def _d16_event(
+    *,
+    event_id: str,
+    title: str,
+    source: str,
+    event_time: str | None,
+    region: str,
+    category: str,
+    summary: str | None = None,
+    evidence_refs: list[str] | None = None,
+    uncertainty_flags: list[str] | None = None,
+) -> dict[str, Any]:
+    text = _text_blob(title, summary)
     return {
-        "symbol": quote.get("symbol") or symbol,
-        "display_name": quote.get("name") or quote.get("shortName") or symbol,
-        "last": _to_float(quote.get("last")),
-        "change_pct": _to_float(quote.get("change_pct")),
-        "change": _to_float(quote.get("change")),
-        "time": quote.get("last_time") or quote.get("last_timedate"),
-        "provider": "cnbc_quote",
+        "event_id": event_id,
+        "event_time": event_time,
+        "region": region,
+        "category": category,
+        "title": title,
+        "source": source,
+        "summary": summary,
+        "impact_channels": _impact_channels(text),
+        "affected_markets": ["cn_a", "hk"],
+        "derived_metrics": {
+            "global_risk_bias": _risk_bias(text),
+            "urgency_score": _urgency(text),
+        },
+        "evidence_refs": evidence_refs or [],
+        "uncertainty_flags": uncertainty_flags or [],
     }
 
 
-def _fetch_stooq_quote(symbol: str) -> dict[str, Any]:
-    raw = _http_get_text(f"https://stooq.com/q/l/?s={symbol}&i=d", headers=_GENERIC_HEADERS)
-    line = raw.strip().splitlines()[0]
-    parts = [part.strip() for part in line.split(",")]
-    if len(parts) < 7 or parts[1] == "N/D":
-        raise LiveFetchError(f"stooq quote lookup failed for {symbol}")
+def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
+    date_str = datetime.now().date().isoformat()
+    events: list[dict[str, Any]] = []
+    macro_releases: list[str] = []
+    policy_risk_events: list[str] = []
+    holiday_context: list[str] = []
+    background_explainers: list[str] = []
+    uncertainty_flags: list[str] = []
+
+    calendar_rows = fetch_jin10_calendar(date_str)
+    for row in calendar_rows[:8]:
+        title = _text_blob(row.get("country"), row.get("indicator_name") or row.get("name") or row.get("event_name"), row.get("time_period") or row.get("period"))
+        if not title:
+            continue
+        actual = row.get("actual") or row.get("actual_value")
+        forecast = row.get("forecast") or row.get("consensus")
+        summary = _text_blob(f"actual={actual}" if actual else None, f"forecast={forecast}" if forecast else None)
+        macro_releases.append(title if not summary else f"{title} | {summary}")
+        events.append(
+            _d16_event(
+                event_id=f"jin10-calendar-{row.get('data_id') or row.get('id') or len(events)+1}",
+                title=title,
+                source="jin10_calendar",
+                event_time=row.get("pub_time") or row.get("time") or row.get("public_time"),
+                region=_region_from_text(row.get("country"), title),
+                category="macro_release",
+                summary=summary or None,
+                evidence_refs=[f"jin10://calendar/{row.get('data_id') or row.get('id')}"] if row.get("data_id") or row.get("id") else [],
+            )
+        )
+
+    event_rows = fetch_jin10_events(date_str)
+    for row in event_rows[:8]:
+        if target_context.market.value in {"cn_a", "hk"} and row.get("country") in {"中国", "香港"}:
+            continue
+        title = row.get("event_content") or row.get("title") or row.get("content") or row.get("event") or row.get("name")
+        title = title if isinstance(title, str) else _text_blob(row.get("country"), row.get("event_content") or row.get("content"))
+        title = " ".join(title.strip().split()) if title else ""
+        if not title:
+            continue
+        policy_risk_events.append(title)
+        events.append(
+            _d16_event(
+                event_id=f"jin10-event-{row.get('id') or len(events)+1}",
+                title=title,
+                source="jin10_event",
+                event_time=row.get("event_time") or row.get("pub_time") or row.get("time"),
+                region=_region_from_text(row.get("country"), title),
+                category="policy" if any(token in title.lower() for token in ("tariff", "sanction", "关税", "制裁")) else "geopolitical",
+                summary=row.get("note") if isinstance(row.get("note"), str) else (row.get("remark") if isinstance(row.get("remark"), str) else None),
+                evidence_refs=[f"jin10://event/{row.get('id')}"] if row.get("id") else [],
+            )
+        )
+
+    for row in fetch_jin10_flash(page=1)[:40]:
+        content = row.get("content") or row.get("data") or row.get("title") or ""
+        if isinstance(content, dict):
+            text = " ".join(str(content.get(key) or "") for key in ("title", "content", "source") if content.get(key))
+        else:
+            text = " ".join(str(content).split())
+        if not text or not any(keyword in text.lower() for keyword in _JIN10_FLASH_KEYWORDS):
+            continue
+        policy_risk_events.append(text)
+        events.append(
+            _d16_event(
+                event_id=f"jin10-flash-{row.get('id') or len(events)+1}",
+                title=text[:220],
+                source="jin10_flash",
+                event_time=row.get("time") or row.get("created_at"),
+                region=_region_from_text(text),
+                category="policy" if any(token in text.lower() for token in ("tariff", "sanction", "关税", "制裁")) else "risk_event",
+                uncertainty_flags=["flash_heuristic_filter"],
+            )
+        )
+        if len(events) >= 12:
+            break
+
+    try:
+        holiday_payload = fetch_jin10_holidays()
+        holiday_rows = holiday_payload.get("data") or holiday_payload.get("holiday") or holiday_payload.get("list") or []
+        for row in holiday_rows[:10]:
+            if target_context.market.value in {"cn_a", "hk"} and row.get("country") in {"中国", "香港"}:
+                continue
+            title = _text_blob(row.get("country") or row.get("region"), row.get("name") or row.get("holiday_name"), row.get("description"))
+            if not title:
+                continue
+            holiday_context.append(title)
+            events.append(
+                _d16_event(
+                    event_id=f"jin10-holiday-{row.get('id') or len(events)+1}",
+                    title=title,
+                    source="jin10_holiday",
+                    event_time=row.get("date") or row.get("day"),
+                    region=_region_from_text(title),
+                    category="holiday",
+                    summary=row.get("description") if isinstance(row.get("description"), str) else None,
+                    evidence_refs=[f"jin10://holiday/{row.get('id')}"] if row.get("id") else [],
+                )
+            )
+    except Exception:
+        uncertainty_flags.append("jin10_holiday_partial")
+
+    try:
+        listing = fetch_jin10_xnews_listing(section_id=53, page=1)
+        for item in listing[:3]:
+            detail = fetch_jin10_xnews_detail(item["article_id"])
+            title = detail.get("title") or item.get("title")
+            if not title:
+                continue
+            summary = detail.get("summary") or detail.get("content")
+            background_explainers.append(title if not summary else f"{title} | {summary[:120]}")
+            events.append(
+                _d16_event(
+                    event_id=f"jin10-xnews-{item['article_id']}",
+                    title=title,
+                    source="jin10_xnews",
+                    event_time=detail.get("published_at"),
+                    region=_region_from_text(title, summary),
+                    category="background_explainer",
+                    summary=summary[:280] if isinstance(summary, str) else None,
+                    evidence_refs=[detail.get("url")] if detail.get("url") else [],
+                )
+            )
+    except Exception:
+        uncertainty_flags.append("jin10_xnews_partial")
+
     return {
-        "symbol": parts[0],
-        "date": parts[1],
-        "time": parts[2],
-        "open": _to_float(parts[3]),
-        "high": _to_float(parts[4]),
-        "low": _to_float(parts[5]),
-        "last": _to_float(parts[6]),
-        "provider": "stooq_public",
+        "target_context": target_context,
+        "overview": "Jin10 public-only macro context highlights scheduled releases, policy / geopolitical shocks, holiday timing, and long-form explainers.",
+        "events": events,
+        "macro_releases": macro_releases[:6],
+        "policy_risk_events": policy_risk_events[:6],
+        "holiday_context": holiday_context[:4],
+        "background_explainers": background_explainers[:3],
+        "derived_metrics": {
+            "global_risk_bias": next((event["derived_metrics"]["global_risk_bias"] for event in events if event.get("derived_metrics")), "mixed"),
+            "urgency_score": max((event["derived_metrics"].get("urgency_score") or 0 for event in events if event.get("derived_metrics")), default=0.0),
+        },
+        "uncertainty_flags": uncertainty_flags,
+        "source_providers": ["jin10_public_macro"],
+        "attempted_providers": ["jin10_public_macro"],
     }
 
 
-def _index_price_like(snapshot: dict[str, Any], *, market: str, symbol: str, name: str) -> dict[str, Any]:
+def _fred_last(series_id: str) -> tuple[float | None, str | None]:
+    import pandas as pd
+
+    df = pd.read_csv(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}")
+    date_col = "DATE" if "DATE" in df.columns else ("observation_date" if "observation_date" in df.columns else df.columns[0])
+    value_col = [column for column in df.columns if column != date_col][0]
+    df[value_col] = pd.to_numeric(df[value_col], errors="coerce")
+    df = df.dropna(subset=[value_col])
+    if df.empty:
+        raise LiveFetchError(f"fred series {series_id} returned no usable rows")
+    last = df.iloc[-1]
+    return float(last[value_col]), str(last[date_col])
+
+
+def _fetch_fred_bundle() -> dict[str, Any]:
+    us2y, us2y_date = _fred_last("DGS2")
+    us10y, us10y_date = _fred_last("DGS10")
+    broad_usd_proxy, broad_usd_date = _fred_last("DTWEXBGS")
     return {
-        "canonical_id": f"index.{market}.{symbol.lower().replace('^', '').replace('.', '_')}",
+        "rates": {
+            "us2y": {"canonical_id": "rate.us.2y", "symbol": "UST2Y", "display_name": "US 2Y Treasury Yield", "series": "DGS2", "last": us2y, "unit": "pct", "as_of_date": us2y_date, "provider": "fred"},
+            "us10y": {"canonical_id": "rate.us.10y", "symbol": "UST10Y", "display_name": "US 10Y Treasury Yield", "series": "DGS10", "last": us10y, "unit": "pct", "as_of_date": us10y_date, "provider": "fred"},
+        },
+        "fx": {
+            "broad_usd_proxy": {"canonical_id": "fx.us.broad_usd_proxy", "symbol": "DTWEXBGS", "display_name": "Broad USD Index Proxy", "series": "DTWEXBGS", "last": broad_usd_proxy, "as_of_date": broad_usd_date, "is_proxy": True, "provider": "fred"}
+        },
+    }
+
+
+def _yf_price_like(symbol: str, name: str, market: str) -> dict[str, Any]:
+    import yfinance as yf
+
+    hist = yf.download(symbol, period="3mo", interval="1d", auto_adjust=False, progress=False, threads=False)
+    if hist is None or hist.empty:
+        raise LiveFetchError(f"yfinance returned no history for {symbol}")
+    close = hist["Close"].dropna()
+    latest = float(close.iloc[-1])
+    def trailing(days: int) -> float | None:
+        return round((latest - float(close.iloc[-days - 1])) / float(close.iloc[-days - 1]) * 100, 4) if len(close) > days else None
+    def gap(window: int) -> float | None:
+        if len(close) < window:
+            return None
+        ma = float(close.tail(window).mean())
+        return round((latest - ma) / ma * 100, 4) if ma else None
+    return {
+        "canonical_id": f"index.{market}.{symbol.lower().replace('^', '').replace('=', '_').replace('.', '_')}",
         "symbol": symbol,
         "display_name": name,
         "target_market": market,
-        "provider": snapshot.get("provider"),
-        "price_like": {
-            "latest_value": snapshot.get("last"),
-            "change_5d": snapshot.get("change_pct"),
-        },
+        "provider": "yfinance",
+        "price_like": {"latest_value": latest, "change_5d": trailing(5), "change_20d": trailing(20), "change_60d": trailing(60), "vs_ma20_pct": gap(20), "vs_ma60_pct": gap(60), "provider_observed_at": _now_iso()},
     }
 
+
+def _fetch_yfinance_bundle() -> dict[str, Any]:
+    bundle = {"equity_indices": [], "volatility": {}}
+    for symbol, name, market in [
+        ("^GSPC", "S&P 500", "us"),
+        ("^HSI", "Hang Seng Index", "hk"),
+        ("000300.SS", "CSI 300", "cn"),
+    ]:
+        try:
+            bundle["equity_indices"].append(_yf_price_like(symbol, name, market))
+        except Exception:
+            continue
+    try:
+        vix = _yf_price_like("^VIX", "CBOE Volatility Index", "us")
+        bundle["volatility"] = {
+            "vix": {
+                "canonical_id": "vol.us.vix",
+                "symbol": "^VIX",
+                "display_name": "CBOE Volatility Index",
+                "last": vix["price_like"]["latest_value"],
+                "change_pct": vix["price_like"]["change_5d"],
+                "provider_observed_at": vix["price_like"].get("provider_observed_at"),
+                "provider": "yfinance",
+            },
+            "vix_backup": {},
+        }
+    except Exception:
+        bundle["volatility"] = {"vix": {}, "vix_backup": {}}
+    if not bundle["equity_indices"] and not bundle["volatility"].get("vix"):
+        raise LiveFetchError("yfinance primary family unavailable")
+    return bundle
+
+
+def _frame_pick(frame, *, codes: tuple[str, ...] = (), name_tokens: tuple[str, ...] = ()): 
+    subset = frame[frame["代码"].astype(str).isin(codes)] if codes else frame.iloc[0:0]
+    if subset.empty and name_tokens:
+        mask = frame["名称"].astype(str).str.contains("|".join(name_tokens), case=False, na=False)
+        subset = frame[mask]
+    if subset.empty:
+        return None
+    subset = subset.copy()
+    subset["最新价_num"] = subset["最新价"].apply(_to_float)
+    prev_col = "昨结" if "昨结" in subset.columns else ("昨收价" if "昨收价" in subset.columns else None)
+    subset["昨结_num"] = subset[prev_col].apply(_to_float) if prev_col else None
+    subset["持仓量_num"] = subset.get("持仓量", 0).apply(_to_float) if "持仓量" in subset.columns else 0
+    subset = subset.sort_values(by=["最新价_num", "昨结_num", "持仓量_num"], ascending=False, na_position="last")
+    return subset.iloc[0]
+
+
+def _last_with_fallback(row) -> tuple[float | None, str]:
+    latest = _to_float(row.get("最新价"))
+    if latest is not None:
+        return latest, "latest"
+    return _to_float(row.get("昨结") if row.get("昨结") is not None else row.get("昨收价")), "latest_close"
+
+
+def _fetch_akshare_bundle() -> dict[str, Any]:
+    import akshare as ak
+
+    index_df = ak.index_global_spot_em()
+    futures_df = ak.futures_global_spot_em()
+
+    def spot_entry(name_token: str, *, symbol: str, display_name: str, market: str, region: str | None = None) -> dict[str, Any] | None:
+        row = _frame_pick(index_df, name_tokens=(name_token,))
+        if row is None:
+            return None
+        return {
+            "canonical_id": f"index.{market}.{symbol.lower().replace('^', '').replace('.', '_')}",
+            "symbol": symbol,
+            "display_name": display_name,
+            "target_market": market,
+            "region": region or market.upper(),
+            "provider": "akshare",
+            "price_like": {"latest_value": _to_float(row.get("最新价")), "provider_observed_at": _now_iso()},
+        }
+
+    equity_indices = [
+        item for item in [
+            spot_entry("标普", symbol="^GSPC", display_name="S&P 500", market="us", region="US"),
+            spot_entry("纳斯达克", symbol="^IXIC", display_name="Nasdaq Composite", market="us", region="US"),
+            spot_entry("道琼斯", symbol="^DJI", display_name="Dow Jones Industrial Average", market="us", region="US"),
+            spot_entry("日经", symbol="^N225", display_name="Nikkei 225", market="global", region="JP"),
+            spot_entry("KOSPI|韩国KOSPI", symbol="^KS11", display_name="KOSPI", market="global", region="KR"),
+            spot_entry("沪深300", symbol="000300.SS", display_name="CSI 300", market="cn", region="CN"),
+            spot_entry("恒生指数", symbol="^HSI", display_name="Hang Seng Index", market="hk", region="HK"),
+        ] if item is not None
+    ]
+
+    dxy_row = _frame_pick(index_df, name_tokens=("美元指数",))
+    dxy_last = _to_float(dxy_row.get("最新价")) if dxy_row is not None else None
+    dxy_change_pct = _to_float(dxy_row.get("涨跌幅")) if dxy_row is not None else None
+
+    def futures_entry(*, codes: tuple[str, ...], names: tuple[str, ...], symbol: str, display_name: str, canonical_id: str, category: str | None = None, region: str | None = None, history_status: str | None = None):
+        row = _frame_pick(futures_df, codes=codes, name_tokens=names)
+        if row is None:
+            return None
+        last, observation_type = _last_with_fallback(row)
+        payload = {"canonical_id": canonical_id, "symbol": symbol, "display_name": display_name, "last": last, "change_pct": _to_float(row.get("涨跌幅")), "provider": "akshare", "provider_observed_at": _now_iso(), "observation_type": observation_type}
+        if category is not None:
+            payload["category"] = category
+        if region is not None:
+            payload["region"] = region
+        if history_status is not None:
+            payload["history_status"] = history_status
+        return payload
+
+    return {
+        "equity_indices": equity_indices,
+        "fx": {"dxy": {"canonical_id": "fx.us.dxy", "symbol": "DXY", "display_name": "US Dollar Index", "last": dxy_last, "change_pct": dxy_change_pct, "provider_observed_at": _now_iso(), "provider": "akshare"} if dxy_last is not None else {}},
+        "index_futures": [item for item in [
+            futures_entry(codes=("ES00Y",), names=("E-MINI标普500指数期货连续",), symbol="ES=F", display_name="E-mini S&P 500", canonical_id="futures.us.es_continuous", region="US"),
+            futures_entry(codes=("NQ00Y",), names=("E-MINI纳斯达克100指数期货连续",), symbol="NQ=F", display_name="E-mini Nasdaq 100", canonical_id="futures.us.nq_continuous", region="US"),
+            futures_entry(codes=("YM00Y",), names=("小型道琼斯指数期货连续",), symbol="YM=F", display_name="Mini Dow Jones", canonical_id="futures.us.ym_continuous", region="US"),
+        ] if item is not None],
+        "commodities": [item for item in [
+            futures_entry(codes=("GC00Y",), names=("COMEX黄金连续",), symbol="GC=F", display_name="Gold", canonical_id="commodity.xauusd.futures", category="precious_metal"),
+            futures_entry(codes=("SI00Y",), names=("COMEX白银连续",), symbol="SI=F", display_name="Silver", canonical_id="commodity.xagusd.futures", category="precious_metal"),
+            futures_entry(codes=("CL00Y",), names=("NYMEX原油连续",), symbol="CL=F", display_name="WTI", canonical_id="commodity.wti.futures", category="energy", history_status="partial"),
+            futures_entry(codes=(), names=("布伦特原油",), symbol="BZ=F", display_name="Brent", canonical_id="commodity.brent.futures", category="energy", history_status="partial"),
+        ] if item is not None],
+    }
+
+
+def _jin10_etf_entry(spec: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+    keys = payload.get("keys") or []
+    values = payload.get("values") or []
+    if not keys or not values:
+        return None
+
+    latest_row = values[0]
+    if not isinstance(latest_row, list):
+        return None
+
+    headers = [item.get("name") if isinstance(item, dict) else None for item in keys]
+    row_map = {
+        str(header): latest_row[idx]
+        for idx, header in enumerate(headers)
+        if isinstance(header, str) and idx < len(latest_row)
+    }
+    latest_value = _to_float(row_map.get("总库存"))
+    if latest_value is None:
+        return None
+
+    return {
+        "canonical_id": spec["canonical_id"],
+        "symbol": spec["symbol"],
+        "display_name": spec["display_name"],
+        "metric": "holdings_ton",
+        "latest_value": latest_value,
+        "change_1d": _to_float(row_map.get("增持/减持")),
+        "as_of_date": str(row_map.get("日期")) if row_map.get("日期") is not None else None,
+        "total_value_usd": _to_float(row_map.get("总价值")),
+        "provider": "jin10_etf_flows",
+    }
+
+
+def _fetch_jin10_etf_bundle() -> dict[str, Any]:
+    entries: list[dict[str, Any]] = []
+    last_exc: Exception | None = None
+
+    for spec in _JIN10_ETF_SPECS:
+        try:
+            dates = fetch_jin10_etf_dates(attr_id=spec["attr_id"])
+            if not dates:
+                continue
+            payload = fetch_jin10_etf_report(attr_id=spec["attr_id"], max_date=dates[0])
+            entry = _jin10_etf_entry(spec, payload)
+            if entry is not None:
+                entries.append(entry)
+        except Exception as exc:  # pragma: no cover - network/runtime dependent
+            last_exc = exc
+            continue
+
+    if entries:
+        return {"etf_flows": entries}
+    if last_exc is not None:
+        raise LiveFetchError(f"jin10 etf flow fetch failed: {type(last_exc).__name__}: {last_exc}")
+    return {"etf_flows": []}
+
+
+def _derive_global_metrics(global_inputs: dict[str, Any]) -> dict[str, Any]:
+    equities = global_inputs.get("equity_indices") or []
+    fx = global_inputs.get("fx") or {}
+    rates = global_inputs.get("rates") or {}
+    dxy = (fx.get("dxy") or {}).get("last")
+    us10y = (rates.get("us10y") or {}).get("last")
+    us2y = (rates.get("us2y") or {}).get("last")
+    positive = sum(1 for entry in equities if ((entry.get("price_like") or {}).get("change_5d") or 0) > 0)
+    negative = sum(1 for entry in equities if ((entry.get("price_like") or {}).get("change_5d") or 0) < 0)
+    if negative > positive or (dxy is not None and dxy >= 104.5):
+        risk_mode = "risk_off"
+    elif positive > negative and (dxy is None or dxy < 103.0):
+        risk_mode = "risk_on"
+    else:
+        risk_mode = "mixed"
+    return {
+        "global_risk_mode": risk_mode,
+        "asia_open_pressure": "watch_usd_and_rates",
+        "commodity_shock_signal": "monitor_energy" if len(global_inputs.get("commodities") or []) < 4 else "stable",
+        "block_recency": {
+            "equity_indices": _now_iso() if equities else None,
+            "fx": _now_iso() if fx else None,
+            "rates": (rates.get("us10y") or {}).get("as_of_date") or (rates.get("us2y") or {}).get("as_of_date"),
+        },
+        "curve_10y_2y_bps": round(((us10y - us2y) * 100), 4) if us10y is not None and us2y is not None else None,
+    }
+
+
+
+def _global_input_providers(global_inputs: dict[str, Any]) -> list[str]:
+    providers: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: Any) -> None:
+        if not isinstance(value, str) or not value or value in seen:
+            return
+        seen.add(value)
+        providers.append(value)
+
+    for entry in global_inputs.get("equity_indices") or []:
+        add(entry.get("provider"))
+    for entry in global_inputs.get("index_futures") or []:
+        add(entry.get("provider"))
+    for entry in global_inputs.get("commodities") or []:
+        add(entry.get("provider"))
+    for entry in global_inputs.get("etf_flows") or []:
+        add(entry.get("provider"))
+    for key in ["dxy", "broad_usd_proxy"]:
+        add(((global_inputs.get("fx") or {}).get(key) or {}).get("provider"))
+    for key in ["us2y", "us10y"]:
+        add(((global_inputs.get("rates") or {}).get(key) or {}).get("provider"))
+    if (global_inputs.get("volatility") or {}).get("vix"):
+        add(((global_inputs.get("volatility") or {}).get("vix") or {}).get("provider"))
+    add("local_derived")
+    return providers
 
 def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRuntimeBundle:
-    spx, spx_attempt = _attempt(
-        "cnbc_quote",
-        lambda: _fetch_cnbc_quote("SPX"),
-        detail="CNBC S&P500 quote route executed",
-    )
-    vix, vix_attempt = _attempt(
-        "cnbc_quote",
-        lambda: _fetch_cnbc_quote("VIX"),
-        detail="CNBC VIX quote route executed",
-    )
-    us10y, us10y_attempt = _attempt(
-        "cnbc_quote",
-        lambda: _fetch_cnbc_quote("US10Y"),
-        detail="CNBC US10Y quote route executed",
-    )
-    us2y, us2y_attempt = _attempt(
-        "cnbc_quote",
-        lambda: _fetch_cnbc_quote("US2Y"),
-        detail="CNBC US2Y quote route executed",
-    )
-    dx, dx_attempt = _attempt(
-        "stooq_public",
-        lambda: _fetch_stooq_quote("dx.f"),
-        detail="Stooq DXY route executed",
-    )
-    gold, gold_attempt = _attempt(
-        "stooq_public",
-        lambda: _fetch_stooq_quote("gc.f"),
-        detail="Stooq gold route executed",
-    )
-    silver, silver_attempt = _attempt(
-        "stooq_public",
-        lambda: _fetch_stooq_quote("si.f"),
-        detail="Stooq silver route executed",
-    )
-    wti, wti_attempt = _attempt(
-        "stooq_public",
-        lambda: _fetch_stooq_quote("cl.f"),
-        detail="Stooq WTI route executed",
-    )
-    es_future, es_attempt = _attempt(
-        "stooq_public",
-        lambda: _fetch_stooq_quote("es.f"),
-        detail="Stooq E-mini S&P future route executed",
-    )
+    macro_bundle, d16_attempt = _attempt("jin10_public_macro", lambda: _fetch_jin10_macro_bundle(target_context), detail="Jin10 public-only macro context route executed")
+    yfinance_bundle, yfinance_attempt = _attempt("yfinance", _fetch_yfinance_bundle, detail="yfinance global regime route executed")
+    fred_bundle, fred_attempt = _attempt("fred", _fetch_fred_bundle, detail="FRED rates / broad USD route executed")
+    akshare_bundle, akshare_attempt = _attempt("akshare", _fetch_akshare_bundle, detail="AKShare global board route executed")
+    jin10_etf_bundle, jin10_etf_attempt = _attempt("jin10_etf_flows", _fetch_jin10_etf_bundle, detail="Jin10 ETF DataCenter route executed")
 
-    csi300_quote, csi300_attempt = _attempt(
-        "tencent_quote",
-        lambda: _fetch_tencent_quote("sh000300"),
-        detail="Tencent CSI300 quote route executed",
-    )
-    hsi_quote, hsi_attempt = _attempt(
-        "tencent_quote",
-        lambda: _fetch_tencent_quote("hkHSI"),
-        detail="Tencent HSI quote route executed",
-    )
-
-    spx = spx or {}
-    vix = vix or {}
-    us10y = us10y or {}
-    us2y = us2y or {}
-    dx = dx or {}
-    gold = gold or {}
-    silver = silver or {}
-    wti = wti or {}
-    es_future = es_future or {}
-    csi300_quote = csi300_quote or {}
-    hsi_quote = hsi_quote or {}
-
-    equity_indices = []
-    if spx:
-        equity_indices.append(_index_price_like(spx, market="us", symbol="SPX", name=spx.get("display_name") or "S&P 500"))
-    if csi300_quote:
-        equity_indices.append(
-            {
-                "canonical_id": "index.cn.csi300",
-                "symbol": csi300_quote.get("symbol") or "000300",
-                "display_name": csi300_quote.get("name") or "沪深300",
-                "target_market": "cn",
-                "provider": "tencent_quote",
-                "price_like": {"latest_value": csi300_quote.get("last_price"), "change_5d": csi300_quote.get("pct_change")},
-            }
-        )
-    if hsi_quote:
-        equity_indices.append(
-            {
-                "canonical_id": "index.hk.hsi",
-                "symbol": hsi_quote.get("symbol") or "HSI",
-                "display_name": hsi_quote.get("name") or "恒生指数",
-                "target_market": "hk",
-                "provider": "tencent_quote",
-                "price_like": {"latest_value": hsi_quote.get("last_price"), "change_5d": hsi_quote.get("pct_change")},
-            }
-        )
-
-    index_futures = []
-    if es_future:
-        index_futures.append(
-            {
-                "canonical_id": "futures.us.es_continuous",
-                "symbol": "ES.F",
-                "display_name": "E-mini S&P 500 Futures",
-                "region": "US",
-                "last": es_future.get("last"),
-                "change_pct": None,
-                "provider": "stooq_public",
-            }
-        )
-
-    volatility = {
-        "vix": {
-            "canonical_id": "vol.us.vix",
-            "symbol": vix.get("symbol") or "VIX",
-            "display_name": vix.get("display_name") or "CBOE Volatility Index",
-            "last": vix.get("last"),
-            "change_pct": vix.get("change_pct"),
-            "provider": "cnbc_quote",
-        }
-        if vix
-        else {},
-        "vix_backup": {},
-    }
-    fx = {
-        "dxy": {
-            "canonical_id": "fx.us.dxy",
-            "symbol": dx.get("symbol") or "DX.F",
-            "display_name": "US Dollar Index Future",
-            "last": dx.get("last"),
-            "change_pct": None,
-            "provider": "stooq_public",
-        }
-        if dx
-        else {},
-        "broad_usd_proxy": {},
-    }
-    rates = {
-        "us2y": {
-            "canonical_id": "rate.us.2y",
-            "symbol": us2y.get("symbol") or "US2Y",
-            "display_name": us2y.get("display_name") or "U.S. 2 Year Treasury",
-            "last": us2y.get("last"),
-            "unit": "pct",
-            "provider": "cnbc_quote",
-        }
-        if us2y
-        else {},
-        "us10y": {
-            "canonical_id": "rate.us.10y",
-            "symbol": us10y.get("symbol") or "US10Y",
-            "display_name": us10y.get("display_name") or "U.S. 10 Year Treasury",
-            "last": us10y.get("last"),
-            "unit": "pct",
-            "provider": "cnbc_quote",
-        }
-        if us10y
-        else {},
-    }
-    commodities = []
-    if gold:
-        commodities.append(
-            {
-                "canonical_id": "commodity.xauusd.futures",
-                "symbol": gold.get("symbol") or "GC.F",
-                "display_name": "Gold Futures",
-                "category": "precious_metal",
-                "last": gold.get("last"),
-                "change_pct": None,
-                "provider": "stooq_public",
-            }
-        )
-    if silver:
-        commodities.append(
-            {
-                "canonical_id": "commodity.xagusd.futures",
-                "symbol": silver.get("symbol") or "SI.F",
-                "display_name": "Silver Futures",
-                "category": "precious_metal",
-                "last": silver.get("last"),
-                "change_pct": None,
-                "provider": "stooq_public",
-            }
-        )
-    if wti:
-        commodities.append(
-            {
-                "canonical_id": "commodity.wti.futures",
-                "symbol": wti.get("symbol") or "CL.F",
-                "display_name": "WTI Futures",
-                "category": "energy",
-                "last": wti.get("last"),
-                "change_pct": None,
-                "provider": "stooq_public",
-                "history_status": "partial",
-            }
-        )
+    macro_bundle = macro_bundle or {"target_context": target_context, "events": [], "macro_releases": [], "policy_risk_events": [], "holiday_context": [], "background_explainers": [], "derived_metrics": {}, "attempted_providers": ["jin10_public_macro"]}
+    yfinance_bundle = yfinance_bundle or {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}}
+    fred_bundle = fred_bundle or {"rates": {}, "fx": {}}
+    akshare_bundle = akshare_bundle or {"equity_indices": [], "fx": {}, "index_futures": [], "commodities": []}
+    jin10_etf_bundle = jin10_etf_bundle or {"etf_flows": []}
 
     global_inputs = {
         "target_context": target_context,
-        "equity_indices": equity_indices,
-        "index_futures": index_futures,
-        "volatility": volatility,
-        "fx": fx,
-        "rates": rates,
-        "commodities": commodities,
-        "etf_flows": [],
-        "derived_metrics": {
-            "global_risk_mode": "risk_on" if (vix.get("last") or 99) < 20 else "mixed",
-            "asia_open_pressure": "watch_us_rates_and_usd",
-        },
-        "uncertainty_flags": ["jin10_etf_enablement_gated", "brent_live_feed_missing"],
+        "equity_indices": list(yfinance_bundle.get("equity_indices") or []) + list(akshare_bundle.get("equity_indices") or []),
+        "index_futures": list(akshare_bundle.get("index_futures") or []),
+        "volatility": yfinance_bundle.get("volatility") or {"vix": {}, "vix_backup": {}},
+        "fx": {**(fred_bundle.get("fx") or {}), **(akshare_bundle.get("fx") or {})},
+        "rates": fred_bundle.get("rates") or {},
+        "commodities": list(akshare_bundle.get("commodities") or []),
+        "etf_flows": list(jin10_etf_bundle.get("etf_flows") or []),
+        "provider_stack": ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"],
+        "derived_metrics": {},
+        "uncertainty_flags": ["exact_dxy_history_partial"],
     }
+    if not (global_inputs["volatility"].get("vix") or {}).get("last"):
+        global_inputs["uncertainty_flags"].append("vix_primary_unavailable")
+    global_inputs["derived_metrics"] = _derive_global_metrics(global_inputs)
 
-    slope_bps = None
-    if us10y.get("last") is not None and us2y.get("last") is not None:
-        slope_bps = round((us10y["last"] - us2y["last"]) * 100, 2)
-    macro_events: list[dict[str, Any]] = []
-    if us10y or us2y:
-        macro_events.append(
-            {
-                "event_id": f"macro-rates-{target_context.symbol.lower()}",
-                "event_time": us10y.get("time") or us2y.get("time") or _now_iso(),
-                "region": "US",
-                "category": "macro_release",
-                "title": "US Treasury curve snapshot",
-                "source": "cnbc_quote",
-                "provider_id": "cnbc_quote",
-                "summary": (
-                    f"US10Y={us10y.get('last')}%, US2Y={us2y.get('last')}%, slope={slope_bps}bp."
-                    if slope_bps is not None
-                    else "US Treasury quotes fetched for external context."
-                ),
-                "impact_channels": ["rates", "equities"],
-                "affected_markets": [target_context.market.value],
-                "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.55},
-            }
-        )
-    if dx or gold or wti or vix:
-        macro_events.append(
-            {
-                "event_id": f"macro-cross-asset-{target_context.symbol.lower()}",
-                "event_time": dx.get("date") or gold.get("date") or wti.get("date") or vix.get("time") or _now_iso(),
-                "region": "Global",
-                "category": "risk_context",
-                "title": "Cross-asset regime snapshot",
-                "source": "stooq_public",
-                "provider_id": "stooq_public",
-                "summary": (
-                    f"DXY={dx.get('last')}, Gold={gold.get('last')}, WTI={wti.get('last')}, VIX={vix.get('last')}."
-                ),
-                "impact_channels": ["fx", "commodities", "volatility"],
-                "affected_markets": [target_context.market.value],
-                "derived_metrics": {"global_risk_bias": global_inputs["derived_metrics"]["global_risk_mode"], "urgency_score": 0.51},
-            }
-        )
-
-    macro_bundle = {
-        "target_context": target_context,
-        "overview": "Live external context digest compiled from public macro, rates, and risk-context observations.",
-        "events": macro_events,
-        "macro_releases": [event["summary"] for event in macro_events if event["category"] == "macro_release"],
-        "policy_risk_events": [event["summary"] for event in macro_events if event["category"] != "macro_release"],
-        "holiday_context": [],
-        "background_explainers": ["Risk-context digest sourced from live public macro / cross-asset quote observations."],
-        "derived_metrics": {"global_risk_bias": global_inputs["derived_metrics"]["global_risk_mode"], "urgency_score": 0.53},
-        "uncertainty_flags": [*list(global_inputs["uncertainty_flags"]), "v2_source_family_partial_alignment"],
+    dimension_attempts = {
+        "D16": [d16_attempt],
+        "D17": [yfinance_attempt, fred_attempt, akshare_attempt, jin10_etf_attempt],
     }
-
-    cnbc_attempt = ProviderAttempt(
-        provider="cnbc_quote",
-        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempted=True,
-        outcome=(
-            ProviderAttemptOutcome.AVAILABLE
-            if any(attempt.outcome is ProviderAttemptOutcome.AVAILABLE for attempt in (spx_attempt, vix_attempt, us10y_attempt, us2y_attempt))
-            else ProviderAttemptOutcome.INSUFFICIENT
-        ),
-        detail="CNBC macro quote family executed for SPX/VIX/UST rates",
-    )
-    stooq_attempt = ProviderAttempt(
-        provider="stooq_public",
-        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempted=True,
-        outcome=(
-            ProviderAttemptOutcome.AVAILABLE
-            if any(attempt.outcome is ProviderAttemptOutcome.AVAILABLE for attempt in (dx_attempt, gold_attempt, silver_attempt, wti_attempt, es_attempt))
-            else ProviderAttemptOutcome.INSUFFICIENT
-        ),
-        detail="Stooq cross-asset family executed for DXY/futures/commodities",
-    )
-    tencent_attempt = ProviderAttempt(
-        provider="tencent_quote",
-        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempted=True,
-        outcome=(
-            ProviderAttemptOutcome.AVAILABLE
-            if any(attempt.outcome is ProviderAttemptOutcome.AVAILABLE for attempt in (csi300_attempt, hsi_attempt))
-            else ProviderAttemptOutcome.INSUFFICIENT
-        ),
-        detail="Tencent bridge-index quote family executed for CSI300/HSI",
-    )
-    local_derived_attempt = ProviderAttempt(
-        provider="local_derived",
-        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempted=True,
-        outcome=ProviderAttemptOutcome.AVAILABLE,
-        detail="Local derived relative-value layer executed over live cross-asset inputs",
-    )
-
-    return ExternalRuntimeBundle(
-        macro_bundle=macro_bundle,
-        global_inputs=global_inputs,
-        dimension_attempts={
-            "D16": [cnbc_attempt, stooq_attempt],
-            "D17": [cnbc_attempt, stooq_attempt, tencent_attempt, local_derived_attempt],
-        },
-        dimension_sources={
-            "D16": [provider for provider, payload in (("cnbc_quote", spx or vix or us10y or us2y), ("stooq_public", dx or gold or silver or wti)) if payload],
-            "D17": [provider for provider, payload in (("cnbc_quote", spx or vix or us10y or us2y), ("stooq_public", dx or gold or silver or wti or es_future), ("tencent_quote", csi300_quote or hsi_quote), ("local_derived", True)) if payload],
-        },
-    )
+    dimension_sources = {
+        "D16": ["jin10_public_macro"] if macro_bundle.get("events") or macro_bundle.get("macro_releases") or macro_bundle.get("policy_risk_events") else [],
+        "D17": _global_input_providers(global_inputs),
+    }
+    return ExternalRuntimeBundle(macro_bundle=macro_bundle, global_inputs=global_inputs, dimension_attempts=dimension_attempts, dimension_sources=dimension_sources)

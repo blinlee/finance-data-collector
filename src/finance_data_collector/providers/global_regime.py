@@ -36,7 +36,6 @@ BOARD_DERIVED_METRIC_KEYS = (
 BASE_UNCERTAINTY_FLAGS = (
     "exact_dxy_history_partial",
     "vix_backup_partial",
-    "jin10_etf_enablement_gated",
 )
 
 
@@ -196,13 +195,13 @@ def _normalize_volatility_block(block: Any) -> dict[str, Any]:
     if payload.get("vix"):
         normalized["vix"] = _normalize_single_entry(
             payload["vix"],
-            metric_fields=("last", "change_pct"),
+            metric_fields=("last", "change_pct", "provider_observed_at"),
             required_metric_fields=("last",),
         )
     if payload.get("vix_backup"):
         normalized["vix_backup"] = _normalize_single_entry(
             payload["vix_backup"],
-            metric_fields=("last", "change_pct"),
+            metric_fields=("last", "change_pct", "provider_observed_at"),
             required_metric_fields=("last",),
         )
     return normalized
@@ -218,7 +217,7 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
     if dxy_payload:
         dxy = _normalize_single_entry(
             dxy_payload,
-            metric_fields=("last", "change_pct"),
+            metric_fields=("last", "change_pct", "provider_observed_at"),
             required_metric_fields=("last",),
         )
         if dxy:
@@ -228,7 +227,7 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
     if proxy_payload:
         proxy = _normalize_single_entry(
             proxy_payload,
-            metric_fields=("last", "change_pct", "series"),
+            metric_fields=("last", "change_pct", "series", "as_of_date"),
             required_metric_fields=("last",),
         )
         if proxy:
@@ -247,7 +246,7 @@ def _normalize_rates_block(block: Any) -> dict[str, Any]:
         if payload.get(key):
             normalized[key] = _normalize_single_entry(
                 payload[key],
-                metric_fields=("series", "last", "unit"),
+                metric_fields=("series", "last", "unit", "as_of_date"),
                 required_metric_fields=("last",),
             )
     return normalized
@@ -338,6 +337,30 @@ def _block_has_payload(value: Any, *, ignored_keys: Sequence[str] = ()) -> bool:
     return True
 
 
+def _equity_index_window_profile(entries: Sequence[Mapping[str, Any]]) -> tuple[int, int, int]:
+    latest_count = 0
+    window_any_count = 0
+    window_complete_count = 0
+
+    for entry in entries:
+        price_like = _mapping_or_empty(entry.get("price_like"))
+        latest_value = _number_or_none(price_like.get("latest_value"))
+        if latest_value is None:
+            continue
+        latest_count += 1
+        populated_window_count = sum(
+            1
+            for key in PRICE_LIKE_WINDOW_KEYS
+            if key != "latest_value" and _number_or_none(price_like.get(key)) is not None
+        )
+        if populated_window_count > 0:
+            window_any_count += 1
+        if populated_window_count == len(PRICE_LIKE_WINDOW_KEYS) - 1:
+            window_complete_count += 1
+
+    return latest_count, window_any_count, window_complete_count
+
+
 def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     unresolved = {
         "exact_dxy_history": {
@@ -353,12 +376,6 @@ def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[st
             "primary_provider": "yfinance",
             "fallback_provider": "finance_data_reader",
             "note": "VIX backup remains weaker than the primary Yahoo-family path.",
-        },
-        "jin10_etf_enablement": {
-            "status": "gated",
-            "activation_policy": ActivationPolicy.GATED_BEFORE_ENABLEMENT.value,
-            "provider": "jin10_etf_flows",
-            "note": "Jin10 ETF flow support exists but formal enablement remains governance-gated.",
         },
     }
 
@@ -376,9 +393,16 @@ def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[st
 def _block_coverage_status(block_name: str, payload: Any, *, unresolved_items: Mapping[str, Any]) -> str:
     if block_name == "equity_indices":
         entries = payload if isinstance(payload, Sequence) else []
-        if not entries:
+        latest_count, window_any_count, window_complete_count = _equity_index_window_profile(entries)
+        if latest_count == 0:
             return CoverageStatus.SOURCE_GAP.value
-        return CoverageStatus.AVAILABLE.value if len(entries) >= 4 else CoverageStatus.PARTIAL.value
+        if latest_count < 4:
+            return CoverageStatus.PARTIAL.value
+        if window_complete_count >= 4:
+            return CoverageStatus.AVAILABLE.value
+        if window_any_count > 0:
+            return CoverageStatus.PARTIAL.value
+        return CoverageStatus.PARTIAL.value
 
     if block_name == "index_futures":
         entries = payload if isinstance(payload, Sequence) else []
@@ -434,8 +458,6 @@ def _block_coverage_status(block_name: str, payload: Any, *, unresolved_items: M
         entries = payload if isinstance(payload, Sequence) else []
         if entries:
             return CoverageStatus.AVAILABLE.value if len(entries) >= 2 else CoverageStatus.PARTIAL.value
-        if "jin10_etf_enablement" in unresolved_items:
-            return ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
         return CoverageStatus.SOURCE_GAP.value
 
     if block_name == "relative_value_factors":
@@ -459,6 +481,9 @@ def _overall_coverage_status(block_coverage: Mapping[str, str]) -> CoverageStatu
         return CoverageStatus.SOURCE_GAP
     if statuses == {CoverageStatus.AVAILABLE.value}:
         return CoverageStatus.AVAILABLE
+    has_available = CoverageStatus.AVAILABLE.value in statuses
+    if not has_available:
+        return CoverageStatus.SOURCE_GAP
     return CoverageStatus.PARTIAL
 
 
@@ -466,7 +491,7 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
     equity_indices = _normalize_equity_indices(global_inputs.get("equity_indices"))
     index_futures = _normalize_entries(
         global_inputs.get("index_futures"),
-        metric_fields=("region", "last", "change_pct"),
+        metric_fields=("region", "last", "change_pct", "provider_observed_at", "observation_type"),
         required_metric_fields=("last",),
     )
     volatility = _normalize_volatility_block(global_inputs.get("volatility"))
@@ -474,7 +499,7 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
     rates = _normalize_rates_block(global_inputs.get("rates"))
     commodities = _normalize_entries(
         global_inputs.get("commodities"),
-        metric_fields=("category", "last", "change_pct", "history_status"),
+        metric_fields=("category", "last", "change_pct", "history_status", "provider_observed_at", "observation_type"),
         required_metric_fields=("last",),
     )
     etf_flows = _normalize_entries(
@@ -503,9 +528,13 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
         source_providers.append("local_derived")
         seen_provider_ids.add("local_derived")
 
+    provider_stack = list(dict.fromkeys([
+        *source_providers,
+        *[provider for provider in global_inputs.get("provider_stack", []) if isinstance(provider, str) and provider],
+    ]))
     provider_governance = {
         provider_id: provider_governance_details(provider_id, allow_unknown=True)
-        for provider_id in source_providers
+        for provider_id in provider_stack
     }
     unresolved_items = _build_unresolved_items(commodities)
     block_coverage = {

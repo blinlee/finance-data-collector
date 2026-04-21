@@ -95,8 +95,8 @@ def test_d16_outputs_digest_and_sidecar(fake_macro_bundle: dict[str, object], as
     assert sidecar_payload["entries"][0]["affected_markets"] == ["us", "hk", "cn"]
 
     digest_text = digest_path.read_text(encoding="utf-8")
-    assert "## Macro releases and interpretation" in digest_text
-    assert "## Policy / geopolitical / risk events" in digest_text
+    assert "## 宏观发布与 jiedu" in digest_text
+    assert "## 政策 / 地缘 / 风险事件" in digest_text
 
 
 def test_d16_source_gap_still_preserves_derived_metrics_reserve(
@@ -114,7 +114,7 @@ def test_d16_source_gap_still_preserves_derived_metrics_reserve(
     assert digest_path.exists()
     assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
     assert sidecar.entries == []
-    assert sidecar.derived_metrics == {"global_risk_bias": None, "urgency_score": None}
+    assert sidecar.derived_metrics == {"global_risk_bias": None, "urgency_score": None, "section_coverage": {"macro_releases": "source_gap", "policy_or_geopolitical": "source_gap", "holiday_time_context": "source_gap", "background_explainers": "source_gap"}}
     assert sidecar.missing_reasons == ["external macro/policy route did not return usable context"]
 
     sidecar_path = tmp_path / sidecar.metadata.path
@@ -159,13 +159,13 @@ def test_d16_omits_empty_section_fallbacks_when_retained_event_entries_exist(
         as_of=as_of,
     )
 
-    assert sidecar.coverage_status is CoverageStatus.AVAILABLE
+    assert sidecar.coverage_status is CoverageStatus.PARTIAL
 
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "US CPI cools modestly" in digest_text
     assert "Tariff headline sparks supply chain caution" in digest_text
-    assert "No retained macro-release notes." not in digest_text
-    assert "No retained policy/geopolitical notes." not in digest_text
+    assert "暂无保留宏观发布条目" not in digest_text
+    assert "暂无保留政策 / 地缘 / 风险事件" not in digest_text
 
 
 def test_d16_source_gap_keeps_attempted_provider_trace(
@@ -224,7 +224,7 @@ def test_d16_representative_literals_degrade_to_honest_source_gap(
     assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
     assert sidecar.entries == []
     assert sidecar.missing_reasons == ["external macro/policy route did not return usable context"]
-    assert sidecar.derived_metrics == {"global_risk_bias": "mixed", "urgency_score": None}
+    assert sidecar.derived_metrics == {"global_risk_bias": "mixed", "urgency_score": None, "section_coverage": {"macro_releases": "source_gap", "policy_or_geopolitical": "source_gap", "holiday_time_context": "source_gap", "background_explainers": "source_gap"}}
 
     digest_text = digest_path.read_text(encoding="utf-8").lower()
     assert "representative" not in digest_text
