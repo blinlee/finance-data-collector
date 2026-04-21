@@ -94,9 +94,9 @@ fdc explain 600519 D13
 
 Representative expectations:
 
-- `D1/D2/D3/D4/D5/D8/D14` now default to `available + real_fetch` with real public-provider attempts recorded in runtime metadata
+- `D1/D2/D3/D4/D5/D8/D10/D11/D14` now default to provider-backed runtime surfaces for A-share equity; `D11` is derived from retained AKShare / Eastmoney research entries into a topic-first sentiment digest
 - `D16/D17` now default to `partial + real_fetch`; status/read/explain agree on the same partial truth instead of claiming `available + source_gap`
-- `D6/D7/D9/D10/D11/D12` stay honest as `not_attempted_yet` until their provider-backed route is actually restored
+- `D6/D7/D9` stay honest as `not_attempted_yet` until their provider-backed route is actually restored; `D12` now carries provider-backed A-share actions / earnings calendar / trading rules payloads
 - `D13` persists as a `not_applicable` artifact with a real ref/path, because commodity-special semantics are outside the current frozen v2 A/H runtime scope
 - `D15` follows a split contract: mapped CN A-share names can surface `source_gap` or `available`, while unmapped CN A-share names (including `600519` in the current fixture set) surface `not_applicable` because convertible bond mapping is unavailable
 
@@ -154,7 +154,7 @@ Generate an optional rule packet only when you need a downstream consumer handof
 
 ```bash
 fdc run 600519 --packet --packet-master-id technical_analyst
-fdc read 600519 rule_packet:technical_analyst
+fdc read 600519 rule_packet:technical_analyst --out artifacts
 ```
 
 Notes:

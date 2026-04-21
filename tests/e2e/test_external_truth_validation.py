@@ -141,7 +141,7 @@ def test_d17_external_truth_validation_against_fred_akshare_and_recency(tmp_path
     d17_status = status_payload["dimension_matrix"]["D17"]
     assert d17_status["runtime_mode"] == "real_fetch"
     assert d17_status["coverage_status"] == "partial"
-    assert d17_payload["data"]["block_coverage"]["equity_indices"] == "partial"
+    assert d17_payload["data"]["block_coverage"]["equity_indices"] == "available"
     assert {attempt['provider'] for attempt in d17_payload['provider_attempts']} >= {"yfinance", "fred", "akshare", "jin10_etf_flows"}
 
     rates = d17_payload["data"]["rates"]
@@ -153,12 +153,17 @@ def test_d17_external_truth_validation_against_fred_akshare_and_recency(tmp_path
     assert rates["us10y"]["as_of_date"] == us10y_date
 
     spot = ak.index_global_spot_em()
-    sp500_row = spot[spot["名称"].astype(str).str.contains("标普", case=False, na=False)].iloc[0]
+    sp500_row = spot[spot["代码"].astype(str) == "SPX"].iloc[0]
     dxy_row = spot[spot["名称"].astype(str).str.contains("美元指数", case=False, na=False)].iloc[0]
 
     sp500_entry = next(entry for entry in d17_payload["data"]["equity_indices"] if entry["display_name"] == "S&P 500")
     dxy_entry = d17_payload["data"]["fx"]["dxy"]
     assert sp500_entry["price_like"]["latest_value"] == pytest.approx(float(sp500_row["最新价"]), rel=0.01)
+    assert sp500_entry["price_like"]["change_5d"] is not None
+    assert sp500_entry["price_like"]["change_20d"] is not None
+    assert sp500_entry["price_like"]["change_60d"] is not None
+    assert sp500_entry["price_like"]["vs_ma20_pct"] is not None
+    assert sp500_entry["price_like"]["vs_ma60_pct"] is not None
     assert dxy_entry["last"] == pytest.approx(float(dxy_row["最新价"]), rel=0.01)
     assert dxy_entry["change_pct"] == pytest.approx(float(dxy_row["涨跌幅"]), rel=0.05, abs=0.05)
     assert d17_payload["data"]["block_coverage"]["etf_flows"] != "gated_before_enablement"

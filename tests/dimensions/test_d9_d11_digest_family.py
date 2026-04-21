@@ -8,7 +8,10 @@ import pytest
 from finance_data_collector.dimensions.base import DigestSourceBreakdown
 from finance_data_collector.dimensions.d9_news_digest import build_d9
 from finance_data_collector.dimensions.d10_research_digest import build_d10
-from finance_data_collector.dimensions.d11_sentiment_digest import build_d11
+from finance_data_collector.dimensions.d11_sentiment_digest import (
+    build_d11,
+    derive_d11_runtime_payload_from_research_entries,
+)
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.jin10 import clean_jin10_text
@@ -269,6 +272,72 @@ def test_d9_d10_representative_literals_degrade_to_honest_source_gap(
     assert "representative" not in digest_text
     assert "sample/demo" not in digest_text
     assert "demo placeholder" not in digest_text
+
+
+def test_derive_d11_runtime_payload_from_research_entries_builds_real_topic_first_inputs(
+    fake_a_share_equity: TargetContext,
+):
+    payload = derive_d11_runtime_payload_from_research_entries(
+        fake_a_share_equity,
+        research_entries=[
+            {
+                "report_id": "rp-001",
+                "date": "2026-04-18",
+                "title": "Kweichow Moutai: Demand remains resilient after holiday sell-through",
+                "source": "Eastmoney Data Center / 个股研报",
+                "rating": "买入",
+                "rating_action": "maintain_buy",
+                "summary": "行业=食品饮料 | 渠道动销和宴席需求维持韧性。",
+                "derived_metrics": {"monthly_report_count": 8, "importance": 8},
+                "evidence_refs": ["https://example.com/rp-001.pdf"],
+            },
+            {
+                "report_id": "rp-002",
+                "date": "2026-04-20",
+                "title": "Kweichow Moutai: Earnings forecast lifted on stronger margin outlook",
+                "source": "Eastmoney Data Center / 个股研报",
+                "rating": "增持",
+                "rating_action": "raise",
+                "summary": "行业=食品饮料 | 盈利预测上修，利润率弹性继续释放。",
+                "derived_metrics": {"monthly_report_count": 6, "importance": 6},
+                "evidence_refs": ["https://example.com/rp-002.pdf"],
+            },
+            {
+                "report_id": "rp-003",
+                "date": "2026-04-21",
+                "title": "Kweichow Moutai: Valuation reset remains limited after rally",
+                "source": "Eastmoney Data Center / 个股研报",
+                "rating": "中性",
+                "rating_action": "hold",
+                "summary": "行业=食品饮料 | 估值扩张后需要更多业绩兑现。",
+                "derived_metrics": {"monthly_report_count": 4, "importance": 4},
+                "evidence_refs": ["https://example.com/rp-003.pdf"],
+            },
+        ],
+        linked_d9_event_ids=["evt-042"],
+    )
+
+    assert payload["source_breakdown"] == [
+        {
+            "source": "Eastmoney Data Center / 个股研报",
+            "type": "news",
+            "item_count": 3,
+            "effective_item_count": 3,
+        }
+    ]
+    assert payload["coverage_window"] == "2026-04-18 → 2026-04-21"
+    assert payload["linked_d9_event_ids"] == ["evt-042"]
+    assert payload["top_topics"]
+    assert payload["top_topics"][0]["topic_scope"] == "target_linked"
+    assert any(topic["topic_scope"] == "market_wide" for topic in payload["top_topics"])
+    assert payload["representative_items"][0]["entry_id"].startswith("sent-rp-")
+    assert payload["representative_items"][0]["topic_scope"] == "target_linked"
+    assert payload["derived_metrics"]["overall_sentiment"] > 0
+    assert payload["derived_metrics"]["news_sentiment"] > 0
+    assert payload["derived_metrics"]["linked_event_count"] == 1
+    assert payload["derived_metrics"]["confidence"] > 0
+    assert payload["uncertainty_flags"] == ["analyst_research_proxy_only", "social_sentiment_unavailable"]
+
 
 
 def test_d11_remains_topic_first_with_source_breakdown_and_llm_digest(

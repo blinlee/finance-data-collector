@@ -9,7 +9,10 @@ import secrets
 from typing import Any
 
 from finance_data_collector.dimensions.d10_research_digest import build_d10
-from finance_data_collector.dimensions.d11_sentiment_digest import build_d11
+from finance_data_collector.dimensions.d11_sentiment_digest import (
+    build_d11,
+    derive_d11_runtime_payload_from_research_entries,
+)
 from finance_data_collector.dimensions.d12_event_rule_metadata import build_d12
 from finance_data_collector.dimensions.d14_index_benchmark import build_d14
 from finance_data_collector.dimensions.d15_convertible_linkage import build_d15
@@ -60,7 +63,7 @@ from finance_data_collector.providers.registry import resolve_runtime_routes
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
 from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_runtime_state, explain_status
-from finance_data_collector.runtime.live_fetch import fetch_ah_runtime_bundle, fetch_external_runtime_bundle
+from finance_data_collector.runtime.live_fetch import fetch_a_share_d12_runtime_payload, fetch_ah_runtime_bundle, fetch_external_runtime_bundle
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 from finance_data_collector.runtime.shared_snapshot import dataset_coverage_from_dimensions
 from finance_data_collector.runtime.paths import (
@@ -1144,8 +1147,9 @@ def _shared_snapshot_sections(
         "event_rule_metadata": section_surface(
             "D12",
             d12,
-            event_keys=sorted(d12["data"]["event_metadata"].keys()),
-            rule_keys=sorted(d12["data"]["rule_metadata"].keys()),
+            actions_count=len(d12["data"]["actions"]),
+            has_earnings_calendar=bool(d12["data"]["earnings_calendar"]),
+            has_trading_rules=bool(d12["data"]["trading_rules"]),
         ),
         "index_benchmark": section_surface(
             "D14",
@@ -1505,24 +1509,64 @@ def _build_dimension_records(
     add_digest(d9_sidecar)
 
     d10_entries = _representative_d10_entries(target_context) if target_class == "a_share_equity" else None
+    d10_attempted_providers = None
+    d10_execution_truth = None
+    if target_class == "a_share_equity" and ah_bundle is not None:
+        d10_entries = ah_bundle.research_entries
+        d10_attempted_providers = attempted_provider_ids(ah_bundle.dimension_attempts.get("D10", []))
+        d10_execution_truth = live_truth("D10", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts)
     _, d10_sidecar = build_d10(
         target_context,
         run_id=layout.run_id,
         output_dir=layout.run_dir,
         as_of=generated_at,
         entries=d10_entries,
+        attempted_providers=d10_attempted_providers,
     )
-    add_digest(d10_sidecar)
+    add_digest(d10_sidecar, execution_truth=d10_execution_truth)
 
+    d11_kwargs: dict[str, Any] = {}
+    d11_execution_truth = None
+    if target_class == "a_share_equity" and ah_bundle is not None:
+        d11_kwargs = derive_d11_runtime_payload_from_research_entries(
+            target_context,
+            research_entries=ah_bundle.research_entries,
+        )
+        d11_execution_truth = _real_fetch_execution_truth(
+            source_providers=["akshare"] if ah_bundle.research_entries else [],
+            provider_attempts=ah_bundle.dimension_attempts.get("D10", []),
+        )
     _, d11_sidecar = build_d11(
         target_context,
         run_id=layout.run_id,
         output_dir=layout.run_dir,
         as_of=generated_at,
+        **d11_kwargs,
     )
-    add_digest(d11_sidecar)
+    add_digest(d11_sidecar, execution_truth=d11_execution_truth)
 
-    add_structured(build_d12(target_context, run_id=layout.run_id, as_of=generated_at))
+    d12_kwargs: dict[str, Any] = {}
+    d12_execution_truth = None
+    if target_class == "a_share_equity":
+        d12_payload = fetch_a_share_d12_runtime_payload(target_context)
+        d12_kwargs = {
+            "actions": d12_payload.actions,
+            "earnings_calendar": d12_payload.earnings_calendar,
+            "contract_specs": d12_payload.contract_specs,
+            "rolling_schedule": d12_payload.rolling_schedule,
+            "delivery_rules": d12_payload.delivery_rules,
+            "trading_rules": d12_payload.trading_rules,
+            "derived_metrics": d12_payload.derived_metrics,
+            "source_providers": d12_payload.source_providers,
+        }
+        d12_execution_truth = _real_fetch_execution_truth(
+            source_providers=d12_payload.source_providers,
+            provider_attempts=d12_payload.provider_attempts,
+        )
+    add_structured(
+        build_d12(target_context, run_id=layout.run_id, as_of=generated_at, **d12_kwargs),
+        execution_truth=d12_execution_truth,
+    )
 
     add_structured(_build_d13_artifact(target_context, run_id=layout.run_id, as_of=generated_at))
 

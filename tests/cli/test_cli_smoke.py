@@ -76,7 +76,8 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
         "because convertible bond mapping is unavailable"
     ) in quickstart
     assert "fdc read 600519 rule_packet:technical_analyst --out artifacts" in quickstart
-    assert "`D6/D7/D9/D10/D11/D12` stay honest as `not_attempted_yet`" in quickstart
+    assert "`D11` is derived from retained AKShare / Eastmoney research entries into a topic-first sentiment digest" in quickstart
+    assert "`D6/D7/D9` stay honest as `not_attempted_yet` until their provider-backed route is actually restored; `D12` now carries provider-backed A-share actions / earnings calendar / trading rules payloads" in quickstart
     assert "`D6` still surfaces `gated_before_enablement` and is not mislabeled as a successful fetch" in quickstart
     assert "`D16/D17` now default to `partial + real_fetch`" in quickstart
     assert "deferred_runtime" not in quickstart
@@ -89,7 +90,7 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     assert "dimensions/D13_commodity_special.json" in limitations
     assert "commodity-special semantics are outside the current frozen v2 A/H runtime scope" in limitations
     assert "`D6` fund flow currently surfaces `gated_before_enablement`" in limitations
-    assert "the restored core path (`D1/D2/D3/D4/D5/D8/D14`) now surfaces `available + real_fetch`" in limitations
+    assert "the restored core path (`D1/D2/D3/D4/D5/D8/D10/D11/D14`) now surfaces provider-backed runtime truth" in limitations
     assert "`D16` / `D17` currently surface honest `partial + real_fetch`" in limitations
     assert (
         "`D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; "

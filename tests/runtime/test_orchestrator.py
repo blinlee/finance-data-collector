@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,7 +17,7 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D14", "D16")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D10", "D11", "D12", "D14", "D16")
 REAL_FETCH_PARTIAL_DIMENSIONS = ("D17",)
 
 
@@ -93,11 +94,24 @@ def test_runtime_real_fetch_dimensions_are_provider_backed_for_a_share_equity(tm
         assert dimension["attempted_providers"]
         assert any(attempt["attempted"] for attempt in dimension["provider_attempts"])
 
-    for dimension_id in ("D9", "D10", "D11", "D12"):
-        dimension = status["dimension_matrix"][dimension_id]
-        assert dimension["coverage_status"] == "not_attempted_yet"
-        assert dimension["runtime_mode"] == "deferred_runtime"
-        assert dimension["attempted_providers"] == []
+    dimension = status["dimension_matrix"]["D9"]
+    assert dimension["coverage_status"] == "not_attempted_yet"
+    assert dimension["runtime_mode"] == "deferred_runtime"
+    assert dimension["attempted_providers"] == []
+
+    d12 = status["dimension_matrix"]["D12"]
+    assert d12["coverage_status"] == "available"
+    assert d12["runtime_mode"] == "real_fetch"
+    assert d12["source_providers"] == ["akshare"]
+    assert set(d12["attempted_providers"]) == {"akshare"}
+
+    d12_payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D12_event_rule_metadata.json").read_text(encoding="utf-8")
+    )
+    assert d12_payload["data"]["actions"]
+    assert d12_payload["data"]["earnings_calendar"]["schedule"]
+    assert d12_payload["data"]["trading_rules"]["lot_size"] == 100
+    assert d12_payload["derived_metrics"]["price_limit_pct"] == 0.1
 
 
 @pytest.mark.parametrize(
@@ -145,6 +159,116 @@ def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_executi
         runtime_orchestrator.CoverageStatus.AVAILABLE,
         truth.provider_attempts,
     ) == "not_attempted_yet"
+
+
+def test_run_collection_emits_real_d10_digest_entries_for_a_share_equity(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+
+    sidecar_payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D10_research_index.json").read_text(encoding="utf-8")
+    )
+
+    assert sidecar_payload["coverage_status"] == "available"
+    assert sidecar_payload["entries"]
+
+    first_entry = sidecar_payload["entries"][0]
+    assert first_entry["entry_id"]
+    assert first_entry["date"]
+    assert first_entry["institution"]
+    assert first_entry["rating"]
+    assert first_entry["title"]
+    assert first_entry["source"] == "Eastmoney Data Center / 个股研报"
+    assert first_entry["md_anchor"].startswith("#")
+
+
+
+def test_run_collection_wires_real_d11_sentiment_payload_from_a_share_research_entries(tmp_path, monkeypatch):
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=True,
+        outcome="available",
+        detail="AKShare Eastmoney research digest route executed",
+    )
+
+    def fake_ah_bundle(_target_context):
+        return SimpleNamespace(
+            quote_snapshot={},
+            basics={},
+            ratios={},
+            context={},
+            recent_bars=[],
+            history_bars=[],
+            price_metrics={},
+            heat_snapshot={},
+            heat_metrics={},
+            research_entries=[
+                {
+                    "report_id": "rp-001",
+                    "date": "2026-04-18",
+                    "title": "Kweichow Moutai: Demand remains resilient after holiday sell-through",
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "rating": "买入",
+                    "rating_action": "maintain_buy",
+                    "summary": "行业=食品饮料 | 渠道动销和宴席需求维持韧性。",
+                    "derived_metrics": {"monthly_report_count": 8, "importance": 8},
+                    "evidence_refs": ["https://example.com/rp-001.pdf"],
+                },
+                {
+                    "report_id": "rp-002",
+                    "date": "2026-04-20",
+                    "title": "Kweichow Moutai: Earnings forecast lifted on stronger margin outlook",
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "rating": "增持",
+                    "rating_action": "raise",
+                    "summary": "行业=食品饮料 | 盈利预测上修，利润率弹性继续释放。",
+                    "derived_metrics": {"monthly_report_count": 6, "importance": 6},
+                    "evidence_refs": ["https://example.com/rp-002.pdf"],
+                },
+            ],
+            benchmark_snapshot={},
+            relative_strength={},
+            benchmark_metrics={},
+            dimension_attempts={"D10": [attempted]},
+            dimension_sources={"D10": ["akshare"]},
+        )
+
+    def fake_external_bundle(target_context):
+        return SimpleNamespace(
+            macro_bundle=runtime_orchestrator._representative_macro_bundle(target_context),
+            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
+            dimension_attempts={},
+            dimension_sources={},
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
+
+    result = run_collection("600519", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D11"]
+
+    assert status["coverage_status"] == "available"
+    assert status["runtime_state"] == "available"
+    assert status["runtime_mode"] == "real_fetch"
+    assert status["source_providers"] == ["akshare"]
+    assert status["attempted_providers"] == ["akshare"]
+
+    sidecar_payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D11_sentiment_scores.json").read_text(encoding="utf-8")
+    )
+    assert sidecar_payload["source_breakdown"][0]["effective_item_count"] == 2
+    assert sidecar_payload["coverage_window"] == "2026-04-18 → 2026-04-20"
+    assert sidecar_payload["top_topics"]
+    assert sidecar_payload["entries"]
+    assert sidecar_payload["linked_d9_event_ids"] == []
+    assert sidecar_payload["derived_metrics"]["overall_sentiment"] > 0
+    assert sidecar_payload["derived_metrics"]["news_sentiment"] > 0
+    assert sidecar_payload["uncertainty_flags"] == [
+        "analyst_research_proxy_only",
+        "social_sentiment_unavailable",
+        "d9_event_linkage_unavailable",
+    ]
+
 
 
 def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
@@ -259,7 +383,7 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert snapshot["metadata"]["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["dimension_states"]["D1"] == "available"
-    assert packet["dimension_states"]["D12"] == "not_attempted_yet"
+    assert packet["dimension_states"]["D12"] == "available"
     assert packet["dimension_states"]["D16"] == "available"
     assert packet["dimension_coverages"]["D16"] == "available"
     assert packet["dimension_coverages"]["D17"] == "partial"

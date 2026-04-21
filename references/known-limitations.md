@@ -114,7 +114,7 @@ Representative limits by target family:
   - `D7` market structure: `not_applicable`
   - `D15` convertible linkage: `not_applicable`
   - `D6` fund flow currently surfaces `gated_before_enablement`
-  - `D9/D10/D11/D12` still surface `not_attempted_yet`
+  - `D9/D10/D11` still surface `not_attempted_yet`; `D12` is now provider-backed for the A-share runtime path
   - `D16/D17` currently surface honest `partial + real_fetch`
 - **CN index**
   - `D3`, `D6`, `D7`, `D10`, `D15`: `not_applicable`
@@ -125,8 +125,8 @@ Representative limits by target family:
   - unrecovered ETF-facing routes surface `not_attempted_yet`
   - `D16/D17` currently surface honest `partial + real_fetch`
 - **A-share equity**
-  - the restored core path (`D1/D2/D3/D4/D5/D8/D14`) now surfaces `available + real_fetch`
-  - `D9/D10/D11/D12` still surface `not_attempted_yet`
+  - the restored core path (`D1/D2/D3/D4/D5/D8/D10/D11/D14`) now surfaces provider-backed runtime truth; `D11` is derived from retained AKShare / Eastmoney research entries into topic-first sentiment payloads
+  - `D9` still surfaces `not_attempted_yet`; `D12` is now provider-backed for the A-share runtime path
   - `D13` persists as `not_applicable`; keep operator wording on the frozen v2 A/H runtime scope limit rather than a generic target-class mismatch
   - `D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; unmapped CN A-share names surface `not_applicable`
   - when `D15` is `not_applicable` because mapping is unavailable, keep operator wording on the mapping limitation rather than a generic target-class mismatch
