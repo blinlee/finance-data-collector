@@ -39,8 +39,10 @@ Use `resolve` before `run` when the input could be ambiguous. Example: `000300` 
 
 ### Run a collection
 
+By default, runtime output lands under `data/artifacts/` in the project root, so you normally do not need to pass `--out`.
+
 ```bash
-fdc run 600519 --out artifacts
+fdc run 600519
 ```
 
 What you get back:
@@ -55,7 +57,7 @@ What you get back:
 ### Inspect the run envelope
 
 ```bash
-fdc status 600519 --out artifacts
+fdc status 600519
 ```
 
 Use `status` to inspect:
@@ -68,9 +70,9 @@ Use `status` to inspect:
 ### Drill down on one artifact
 
 ```bash
-fdc locate 600519 D1 --out artifacts
-fdc read 600519 D1 --out artifacts
-fdc explain 600519 D1 --out artifacts
+fdc locate 600519 D1
+fdc read 600519 D1
+fdc explain 600519 D1
 ```
 
 Use:
@@ -84,10 +86,10 @@ Use:
 ## A-share equity (`600519`, `SH600519`)
 
 ```bash
-fdc run 600519 --out artifacts
-fdc status 600519 --out artifacts
-fdc read 600519 D9 --out artifacts
-fdc explain 600519 D13 --out artifacts
+fdc run 600519
+fdc status 600519
+fdc read 600519 D9
+fdc explain 600519 D13
 ```
 
 Representative expectations:
@@ -101,9 +103,9 @@ Representative expectations:
 ## HK equity (`00700`, `700.HK`, `00700.HK`)
 
 ```bash
-fdc run 00700.HK --out artifacts
-fdc status 00700.HK --out artifacts
-fdc explain 00700.HK D6 --out artifacts
+fdc run 00700.HK
+fdc status 00700.HK
+fdc explain 00700.HK D6
 ```
 
 Representative expectations:
@@ -118,9 +120,9 @@ Representative expectations:
 ## CN index (`SH000300`, `CSI300`)
 
 ```bash
-fdc run CSI300 --out artifacts
-fdc status CSI300 --out artifacts
-fdc explain CSI300 D3 --out artifacts
+fdc run CSI300
+fdc status CSI300
+fdc explain CSI300 D3
 ```
 
 Representative expectations:
@@ -133,9 +135,9 @@ Representative expectations:
 ## CN ETF (`510300`, `SH510300`)
 
 ```bash
-fdc run 510300 --out artifacts
-fdc status 510300 --out artifacts
-fdc explain 510300 D7 --out artifacts
+fdc run 510300
+fdc status 510300
+fdc explain 510300 D7
 ```
 
 Representative expectations:
@@ -151,8 +153,8 @@ Representative expectations:
 Generate an optional rule packet only when you need a downstream consumer handoff.
 
 ```bash
-fdc run 600519 --out artifacts --packet --packet-master-id technical_analyst
-fdc read 600519 rule_packet:technical_analyst --out artifacts
+fdc run 600519 --packet --packet-master-id technical_analyst
+fdc read 600519 rule_packet:technical_analyst
 ```
 
 Notes:
@@ -175,18 +177,21 @@ This gate should collect the runtime + representative + external-truth checks to
 A typical run writes under:
 
 ```text
-artifacts/
-└── runs/<run_id>/
-    ├── request.json
-    ├── artifact_index.json
-    ├── shared_snapshot.json
-    ├── dimensions/
-    │   ├── D1_quote_snapshot.json
-    │   ├── D9_news_events.md
-    │   ├── D9_news_events_index.json
-    │   └── ...
-    └── rule_packets/
-        └── <master_id>.json
+data/
+└── artifacts/
+    ├── shared/
+    │   └── shared_canonical_identity_registry.json
+    └── runs/<run_id>/
+        ├── request.json
+        ├── artifact_index.json
+        ├── shared_snapshot.json
+        ├── dimensions/
+        │   ├── D1_quote_snapshot.json
+        │   ├── D9_news_events.md
+        │   ├── D9_news_events_index.json
+        │   └── ...
+        └── rule_packets/
+            └── <master_id>.json
 ```
 
 Remember: digest-first dimensions create both Markdown and JSON sidecar artifacts, but the indexed runtime artifact is the sidecar JSON.

@@ -14,6 +14,7 @@ from finance_data_collector.runtime.orchestrator import (
     run_collection,
     status_for_run,
 )
+from finance_data_collector.settings import ARTIFACTS_RELATIVE_ROOT, ARTIFACTS_ROOT
 
 app = typer.Typer(no_args_is_help=True, help="Finance Data Collector CLI.")
 
@@ -32,7 +33,11 @@ def resolve(target: str) -> None:
 @app.command()
 def run(
     target: str,
-    out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
+    out: Path = typer.Option(
+        ARTIFACTS_ROOT,
+        "--out",
+        help=f"Artifacts root directory. Defaults to project-root {ARTIFACTS_RELATIVE_ROOT.as_posix()}.",
+    ),
     include_packet: bool = typer.Option(False, "--packet", help="Also generate an optional rule packet."),
     packet_master_id: str = typer.Option(
         "default.packet",
@@ -55,7 +60,11 @@ def run(
 @app.command()
 def status(
     identifier: str,
-    out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
+    out: Path = typer.Option(
+        ARTIFACTS_ROOT,
+        "--out",
+        help=f"Artifacts root directory. Defaults to project-root {ARTIFACTS_RELATIVE_ROOT.as_posix()}.",
+    ),
 ) -> None:
     """Show compact run state for the latest target execution or an explicit historical run_id."""
 
@@ -66,7 +75,11 @@ def status(
 def locate(
     identifier: str,
     artifact_id: str,
-    out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
+    out: Path = typer.Option(
+        ARTIFACTS_ROOT,
+        "--out",
+        help=f"Artifacts root directory. Defaults to project-root {ARTIFACTS_RELATIVE_ROOT.as_posix()}.",
+    ),
 ) -> None:
     """Locate a concrete local artifact path/ref via artifact-index-backed lookup for the latest target run or an explicit run_id."""
 
@@ -77,7 +90,11 @@ def locate(
 def read(
     identifier: str,
     artifact_id: str,
-    out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
+    out: Path = typer.Option(
+        ARTIFACTS_ROOT,
+        "--out",
+        help=f"Artifacts root directory. Defaults to project-root {ARTIFACTS_RELATIVE_ROOT.as_posix()}.",
+    ),
 ) -> None:
     """Read a compact artifact preview via artifact-index-backed lookup for the latest target run or an explicit run_id."""
 
@@ -88,7 +105,11 @@ def read(
 def explain(
     identifier: str,
     artifact_id: str,
-    out: Path = typer.Option(Path("artifacts"), "--out", help="Artifacts root directory."),
+    out: Path = typer.Option(
+        ARTIFACTS_ROOT,
+        "--out",
+        help=f"Artifacts root directory. Defaults to project-root {ARTIFACTS_RELATIVE_ROOT.as_posix()}.",
+    ),
 ) -> None:
     """Explain a compact artifact or runtime surface via artifact-index-backed lookup for the latest target run or an explicit run_id."""
 
