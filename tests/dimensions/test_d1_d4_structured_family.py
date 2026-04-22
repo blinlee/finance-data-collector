@@ -210,6 +210,7 @@ def test_d4_builder_keeps_ratio_payload_for_equity(fake_a_share_equity: TargetCo
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
     assert artifact.data["valuation_basis"] == "issuer_direct"
     assert artifact.data["ratios"]["pe_ttm"] == 28.5
+    assert artifact.data["ratios"]["dividend_yield"] == 0.015
     assert artifact.derived_metrics == {}
 
 

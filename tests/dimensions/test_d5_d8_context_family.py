@@ -306,7 +306,7 @@ def test_d6_malformed_derived_metrics_are_normalized_without_crashing(
             D7_PUBLIC_ADAPTER,
             build_d7_from_public,
             "fake_a_share_equity",
-            {"order_book": {"bid_1": 1667.9}, "auction_snapshot": {"phase": "continuous"}},
+            {"northbound": {"holding_value": 1667900000}, "margin": {"financing_balance": 2800000000}},
         ),
         (
             D8_PUBLIC_ADAPTER,
@@ -335,7 +335,7 @@ def test_d7_d8_public_adapter_stubs_are_explicit(
     assert artifact.sources[0].provenance is ProvenanceClass.PUBLIC_API
 
 
-def test_d7_a_share_equity_preserves_market_structure_blocks(
+def test_d7_a_share_equity_preserves_v2_market_structure_blocks(
     fake_a_share_equity: TargetContext,
     as_of: datetime,
 ):
@@ -343,15 +343,21 @@ def test_d7_a_share_equity_preserves_market_structure_blocks(
         fake_a_share_equity,
         run_id="run_demo_001",
         as_of=as_of,
-        order_book={"bid_1": 1667.9, "ask_1": 1668.0},
-        auction_snapshot={"phase": "continuous", "matched_volume": 1200},
-        microstructure_signals={"spread_bps": 0.6},
+        northbound={"holding_value": 12000000000, "holding_change_value": 300000000},
+        margin={"financing_balance": 2800000000, "balance_change": 120000000},
+        dragon_tiger=[{"trade_date": "2026-04-17", "reason": "日涨幅偏离值达7%", "net_buy": 95000000}],
+        shareholder_changes=[{"holder_name": "Test Holder", "change_type": "减持", "shares_changed": 1200000}],
+        pledge={"pledged_ratio": 0.0},
+        seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用", "trade_date": "2026-04-17", "net_buy": 95000000}]},
     )
 
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
-    assert artifact.data["order_book"]["bid_1"] == 1667.9
-    assert artifact.data["auction_snapshot"]["phase"] == "continuous"
-    assert artifact.data["microstructure_signals"]["spread_bps"] == 0.6
+    assert artifact.data["northbound"]["holding_value"] == 12000000000
+    assert artifact.data["margin"]["financing_balance"] == 2800000000
+    assert artifact.data["dragon_tiger"][0]["reason"] == "日涨幅偏离值达7%"
+    assert artifact.data["shareholder_changes"][0]["holder_name"] == "Test Holder"
+    assert artifact.data["pledge"]["pledged_ratio"] == 0.0
+    assert artifact.data["seat_or_structure_meta"]["trading_seats"][0]["seat_name"] == "机构专用"
 
 
 def test_d7_hk_equity_is_not_applicable(fake_hk_equity: TargetContext, as_of: datetime):
@@ -360,9 +366,12 @@ def test_d7_hk_equity_is_not_applicable(fake_hk_equity: TargetContext, as_of: da
     assert artifact.coverage_status is CoverageStatus.NOT_APPLICABLE
     assert artifact.state.missing_reasons == ["market-structure baseline is not a P1 artifact for this target class"]
     assert artifact.data == {
-        "order_book": {},
-        "auction_snapshot": {},
-        "microstructure_signals": {},
+        "northbound": {},
+        "margin": {},
+        "dragon_tiger": [],
+        "shareholder_changes": [],
+        "pledge": {},
+        "seat_or_structure_meta": {},
     }
 
 
@@ -437,22 +446,28 @@ def test_d8_malformed_payload_degrades_to_honest_source_gap(
         (
             build_d7,
             "fake_a_share_equity",
-            {"order_book": {"note": "temporarily unavailable"}},
+            {"northbound": {"note": "temporarily unavailable"}},
             {
-                "order_book": {},
-                "auction_snapshot": {},
-                "microstructure_signals": {},
+                "northbound": {},
+                "margin": {},
+                "dragon_tiger": [],
+                "shareholder_changes": [],
+                "pledge": {},
+                "seat_or_structure_meta": {},
             },
             "public market-structure route did not return usable data",
         ),
         (
             build_d7,
             "fake_a_share_equity",
-            {"microstructure_signals": {"status": "temporarily unavailable"}},
+            {"seat_or_structure_meta": {"status": "temporarily unavailable"}},
             {
-                "order_book": {},
-                "auction_snapshot": {},
-                "microstructure_signals": {},
+                "northbound": {},
+                "margin": {},
+                "dragon_tiger": [],
+                "shareholder_changes": [],
+                "pledge": {},
+                "seat_or_structure_meta": {},
             },
             "public market-structure route did not return usable data",
         ),
@@ -562,14 +577,17 @@ def test_d6_d7_d8_d14_note_or_status_only_payloads_do_not_report_available(
             build_d7,
             "fake_a_share_equity",
             {
-                "order_book": {"bid_1": "Representative order book"},
-                "auction_snapshot": {"phase": "sample/demo auction"},
-                "microstructure_signals": {"spread_bps": "demo placeholder spread"},
+                "northbound": {"holding_value": "Representative"},
+                "margin": {"financing_balance": "Representative"},
+                "seat_or_structure_meta": {"seat_name": "Representative"},
             },
             {
-                "order_book": {},
-                "auction_snapshot": {},
-                "microstructure_signals": {},
+                "northbound": {},
+                "margin": {},
+                "dragon_tiger": [],
+                "shareholder_changes": [],
+                "pledge": {},
+                "seat_or_structure_meta": {},
             },
             "public market-structure route did not return usable data",
         ),

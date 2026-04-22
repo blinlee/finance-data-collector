@@ -36,6 +36,73 @@ _DEFAULT_DELIVERY_RULES = {
 }
 
 
+def _strip_nat_literals(value: Any) -> Any:
+    if isinstance(value, str):
+        return None if value.strip().lower() == "nat" else value
+
+    if isinstance(value, Mapping):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            normalized_item = _strip_nat_literals(item)
+            if normalized_item in (None, {}, []):
+                continue
+            cleaned[str(key)] = normalized_item
+        return cleaned
+
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        cleaned_items: list[Any] = []
+        for item in value:
+            normalized_item = _strip_nat_literals(item)
+            if normalized_item in (None, {}, []):
+                continue
+            cleaned_items.append(normalized_item)
+        return cleaned_items
+
+    return value
+
+
+def _normalize_earnings_calendar(value: Mapping[str, Any] | None) -> dict[str, Any]:
+    cleaned = _strip_nat_literals(clean_public_mapping(value))
+    if not isinstance(cleaned, dict):
+        return {}
+
+    normalized = dict(cleaned)
+    schedule_items = normalized.get("schedule")
+    if isinstance(schedule_items, list):
+        schedule: list[dict[str, Any]] = []
+        for item in schedule_items:
+            if not isinstance(item, Mapping):
+                continue
+
+            row = dict(_strip_nat_literals(dict(item)))
+            actual_disclosure_date = row.get("actual_disclosure_date")
+            scheduled_disclosure_date = row.get("scheduled_disclosure_date")
+            final_disclosure_date = actual_disclosure_date or scheduled_disclosure_date or row.get("final_disclosure_date")
+
+            if actual_disclosure_date:
+                row["status"] = "disclosed"
+            elif final_disclosure_date:
+                row["status"] = "scheduled"
+            else:
+                row.pop("status", None)
+
+            if final_disclosure_date:
+                row["final_disclosure_date"] = final_disclosure_date
+            else:
+                row.pop("final_disclosure_date", None)
+
+            row = {key: field for key, field in row.items() if field not in (None, {}, [])}
+            if row:
+                schedule.append(row)
+
+        if schedule:
+            normalized["schedule"] = schedule
+        else:
+            normalized.pop("schedule", None)
+
+    return {key: item for key, item in normalized.items() if item not in (None, {}, [])}
+
+
 def build_d12_from_public(
     target_context: TargetContext,
     *,
@@ -85,12 +152,18 @@ def build_d12(
     projected_delivery_rules = clean_public_mapping(delivery_rules)
 
     projected = {
-        "actions": clean_public_mapping_list(actions),
-        "earnings_calendar": clean_public_mapping(earnings_calendar),
-        "contract_specs": projected_contract_specs if is_futures_target or projected_contract_specs else dict(_DEFAULT_CONTRACT_SPECS),
-        "rolling_schedule": projected_rolling_schedule if is_futures_target or projected_rolling_schedule else dict(_DEFAULT_ROLLING_SCHEDULE),
-        "delivery_rules": projected_delivery_rules if is_futures_target or projected_delivery_rules else dict(_DEFAULT_DELIVERY_RULES),
-        "trading_rules": clean_public_mapping(trading_rules),
+        "actions": _strip_nat_literals(clean_public_mapping_list(actions)),
+        "earnings_calendar": _normalize_earnings_calendar(earnings_calendar),
+        "contract_specs": _strip_nat_literals(projected_contract_specs)
+        if is_futures_target or projected_contract_specs
+        else dict(_DEFAULT_CONTRACT_SPECS),
+        "rolling_schedule": _strip_nat_literals(projected_rolling_schedule)
+        if is_futures_target or projected_rolling_schedule
+        else dict(_DEFAULT_ROLLING_SCHEDULE),
+        "delivery_rules": _strip_nat_literals(projected_delivery_rules)
+        if is_futures_target or projected_delivery_rules
+        else dict(_DEFAULT_DELIVERY_RULES),
+        "trading_rules": _strip_nat_literals(clean_public_mapping(trading_rules)),
     }
 
     has_provider_payload = bool(
@@ -116,6 +189,6 @@ def build_d12(
         coverage_status=coverage_status,
         source_providers=source_providers or D12_PUBLIC_ADAPTER.source_providers,
         data=projected,
-        derived_metrics=clean_public_mapping(derived_metrics),
+        derived_metrics=_strip_nat_literals(clean_public_mapping(derived_metrics)),
         missing_reasons=missing_reasons,
     )

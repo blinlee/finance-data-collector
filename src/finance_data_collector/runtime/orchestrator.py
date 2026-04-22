@@ -1485,7 +1485,21 @@ def _build_dimension_records(
 
     add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(build_d7(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(
+        build_d7(
+            target_context,
+            run_id=layout.run_id,
+            as_of=generated_at,
+            northbound=ah_bundle.d7_northbound if ah_bundle is not None else None,
+            margin=ah_bundle.d7_margin if ah_bundle is not None else None,
+            dragon_tiger=ah_bundle.d7_dragon_tiger if ah_bundle is not None else None,
+            shareholder_changes=ah_bundle.d7_shareholder_changes if ah_bundle is not None else None,
+            pledge=ah_bundle.d7_pledge if ah_bundle is not None else None,
+            seat_or_structure_meta=ah_bundle.d7_seat_or_structure_meta if ah_bundle is not None else None,
+            derived_metrics=ah_bundle.d7_metrics if ah_bundle is not None else None,
+        ),
+        execution_truth=live_truth("D7", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
+    )
 
     add_structured(
         build_d8(

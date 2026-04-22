@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -133,6 +134,56 @@ def test_d12_equity_uses_frozen_stock_shape_and_real_payload(fake_a_share_equity
     assert artifact.data["delivery_rules"] == {"delivery_mode": None, "last_delivery_date": None}
     assert artifact.data["trading_rules"]["lot_size"] == 100
     assert artifact.derived_metrics["price_limit_pct"] == 0.1
+
+
+def test_d12_normalizes_nat_dates_and_earnings_status_semantics(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d12(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        earnings_calendar={
+            "last_report_period": "2025-12-31",
+            "last_disclosure_date": "NaT",
+            "next_report_period": "2026-03-31",
+            "next_disclosure_date": "2026-04-25",
+            "schedule": [
+                {
+                    "report_period": "2026-03-31",
+                    "scheduled_disclosure_date": "2026-04-25",
+                    "actual_disclosure_date": "NaT",
+                    "final_disclosure_date": "NaT",
+                    "status": "disclosed",
+                },
+                {
+                    "report_period": "2025-12-31",
+                    "scheduled_disclosure_date": "2026-03-31",
+                    "actual_disclosure_date": "2026-03-28",
+                    "status": "scheduled",
+                },
+            ],
+        },
+        source_providers=["akshare"],
+    )
+
+    payload = artifact.model_dump(mode="json")
+    serialized = json.dumps(payload, ensure_ascii=False)
+
+    assert "NaT" not in serialized
+    assert "last_disclosure_date" not in artifact.data["earnings_calendar"]
+
+    schedule = artifact.data["earnings_calendar"]["schedule"]
+    assert schedule[0] == {
+        "report_period": "2026-03-31",
+        "scheduled_disclosure_date": "2026-04-25",
+        "final_disclosure_date": "2026-04-25",
+        "status": "scheduled",
+    }
+    assert schedule[1]["actual_disclosure_date"] == "2026-03-28"
+    assert schedule[1]["final_disclosure_date"] == "2026-03-28"
+    assert schedule[1]["status"] == "disclosed"
 
 
 def test_d12_equity_trading_rules_only_does_not_claim_provider_backed_coverage(

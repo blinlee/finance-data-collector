@@ -77,7 +77,7 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     ) in quickstart
     assert "fdc read 600519 rule_packet:technical_analyst --out artifacts" in quickstart
     assert "`D11` is derived from retained AKShare / Eastmoney research entries into a topic-first sentiment digest" in quickstart
-    assert "`D6/D7/D9` stay honest as `not_attempted_yet` until their provider-backed route is actually restored; `D12` now carries provider-backed A-share actions / earnings calendar / trading rules payloads" in quickstart
+    assert "`D7` now restores provider-backed A-share market-structure payloads; `D6/D9` still stay honest until their own provider-backed route is actually restored, and `D12` carries provider-backed A-share actions / earnings calendar / trading rules payloads" in quickstart
     assert "`D6` still surfaces `gated_before_enablement` and is not mislabeled as a successful fetch" in quickstart
     assert "`D16/D17` now default to `partial + real_fetch`" in quickstart
     assert "deferred_runtime" not in quickstart

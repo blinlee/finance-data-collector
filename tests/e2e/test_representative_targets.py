@@ -59,7 +59,9 @@ def test_a_share_equity_restores_real_fetch_mainline(tmp_path: Path) -> None:
 
     assert status_payload["coverage_summary"]["datasets"]["market_data"] == "partial"
     assert dimension_matrix["D6"]["coverage_status"] == "not_attempted_yet"
-    assert dimension_matrix["D7"]["coverage_status"] == "not_attempted_yet"
+    assert dimension_matrix["D7"]["coverage_status"] in {"available", "partial"}
+    assert dimension_matrix["D7"]["runtime_mode"] == "real_fetch"
+    assert dimension_matrix["D7"]["attempted_providers"]
 
     packet_path = tmp_path / status_payload["rule_packet"]
     packet = json.loads(packet_path.read_text())

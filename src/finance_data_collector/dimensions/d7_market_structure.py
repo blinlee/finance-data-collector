@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
@@ -10,7 +10,7 @@ from finance_data_collector.dimensions.base import (
 )
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.providers.ah_public import clean_public_mapping
+from finance_data_collector.providers.ah_public import clean_public_mapping, clean_public_mapping_list
 
 
 D7_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -26,18 +26,24 @@ def build_d7_from_public(
     *,
     run_id: str,
     as_of: datetime | None = None,
-    order_book: Mapping[str, Any] | None = None,
-    auction_snapshot: Mapping[str, Any] | None = None,
-    microstructure_signals: Mapping[str, Any] | None = None,
+    northbound: Mapping[str, Any] | None = None,
+    margin: Mapping[str, Any] | None = None,
+    dragon_tiger: Sequence[Mapping[str, Any]] | None = None,
+    shareholder_changes: Sequence[Mapping[str, Any]] | None = None,
+    pledge: Mapping[str, Any] | None = None,
+    seat_or_structure_meta: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
     return build_d7(
         target_context,
         run_id=run_id,
         as_of=as_of,
-        order_book=order_book,
-        auction_snapshot=auction_snapshot,
-        microstructure_signals=microstructure_signals,
+        northbound=northbound,
+        margin=margin,
+        dragon_tiger=dragon_tiger,
+        shareholder_changes=shareholder_changes,
+        pledge=pledge,
+        seat_or_structure_meta=seat_or_structure_meta,
         derived_metrics=derived_metrics,
     )
 
@@ -51,15 +57,21 @@ def build_d7(
     *,
     run_id: str,
     as_of: datetime | None = None,
-    order_book: Mapping[str, Any] | None = None,
-    auction_snapshot: Mapping[str, Any] | None = None,
-    microstructure_signals: Mapping[str, Any] | None = None,
+    northbound: Mapping[str, Any] | None = None,
+    margin: Mapping[str, Any] | None = None,
+    dragon_tiger: Sequence[Mapping[str, Any]] | None = None,
+    shareholder_changes: Sequence[Mapping[str, Any]] | None = None,
+    pledge: Mapping[str, Any] | None = None,
+    seat_or_structure_meta: Mapping[str, Any] | None = None,
     derived_metrics: Mapping[str, Any] | None = None,
 ) -> StructuredDimensionArtifact:
     empty_shape = {
-        "order_book": {},
-        "auction_snapshot": {},
-        "microstructure_signals": {},
+        "northbound": {},
+        "margin": {},
+        "dragon_tiger": [],
+        "shareholder_changes": [],
+        "pledge": {},
+        "seat_or_structure_meta": {},
     }
     if not _d7_is_applicable(target_context):
         return build_structured_artifact(
@@ -75,13 +87,24 @@ def build_d7(
         )
 
     projected = {
-        "order_book": clean_public_mapping(order_book),
-        "auction_snapshot": clean_public_mapping(auction_snapshot),
-        "microstructure_signals": clean_public_mapping(microstructure_signals),
+        "northbound": clean_public_mapping(northbound),
+        "margin": clean_public_mapping(margin),
+        "dragon_tiger": clean_public_mapping_list(dragon_tiger),
+        "shareholder_changes": clean_public_mapping_list(shareholder_changes),
+        "pledge": clean_public_mapping(pledge),
+        "seat_or_structure_meta": clean_public_mapping(seat_or_structure_meta),
     }
-    coverage_status = CoverageStatus.AVAILABLE if any(projected.values()) else CoverageStatus.SOURCE_GAP
+    populated_blocks = [block_name for block_name, block in projected.items() if block]
+    coverage_status = CoverageStatus.SOURCE_GAP
     missing_reasons = []
-    if coverage_status is CoverageStatus.SOURCE_GAP:
+    if len(populated_blocks) == len(projected):
+        coverage_status = CoverageStatus.AVAILABLE
+    elif populated_blocks:
+        coverage_status = CoverageStatus.PARTIAL
+        missing_blocks = [block_name for block_name in projected if block_name not in populated_blocks]
+        missing_reasons = [f"public market-structure route only populated {len(populated_blocks)}/6 v2 blocks"]
+        missing_reasons.extend([f"missing_block:{block_name}" for block_name in missing_blocks])
+    else:
         missing_reasons = ["public market-structure route did not return usable data"]
 
     return build_structured_artifact(

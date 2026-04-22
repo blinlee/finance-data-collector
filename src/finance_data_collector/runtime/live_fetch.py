@@ -3,10 +3,11 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import re
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha1
 from typing import Any
 
@@ -73,6 +74,13 @@ class AhRuntimeBundle:
     recent_bars: list[dict[str, Any]]
     history_bars: list[dict[str, Any]]
     price_metrics: dict[str, Any]
+    d7_northbound: dict[str, Any]
+    d7_margin: dict[str, Any]
+    d7_dragon_tiger: list[dict[str, Any]]
+    d7_shareholder_changes: list[dict[str, Any]]
+    d7_pledge: dict[str, Any]
+    d7_seat_or_structure_meta: dict[str, Any]
+    d7_metrics: dict[str, Any]
     heat_snapshot: dict[str, Any]
     heat_metrics: dict[str, Any]
     research_entries: list[dict[str, Any]]
@@ -99,6 +107,19 @@ class D12RuntimePayload:
     rolling_schedule: dict[str, Any]
     delivery_rules: dict[str, Any]
     trading_rules: dict[str, Any]
+    derived_metrics: dict[str, Any]
+    provider_attempts: list[ProviderAttempt]
+    source_providers: list[str]
+
+
+@dataclass(frozen=True)
+class D7RuntimePayload:
+    northbound: dict[str, Any]
+    margin: dict[str, Any]
+    dragon_tiger: list[dict[str, Any]]
+    shareholder_changes: list[dict[str, Any]]
+    pledge: dict[str, Any]
+    seat_or_structure_meta: dict[str, Any]
     derived_metrics: dict[str, Any]
     provider_attempts: list[ProviderAttempt]
     source_providers: list[str]
@@ -153,8 +174,14 @@ def _payload_has_data(value: Any) -> bool:
     return True
 
 
-def _http_get_json(url: str, *, headers: dict[str, str], timeout: float = 20.0) -> Any:
-    response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+def _http_get_json(
+    url: str,
+    *,
+    headers: dict[str, str],
+    timeout: float = 20.0,
+    params: dict[str, Any] | None = None,
+) -> Any:
+    response = httpx.get(url, headers=headers, params=params, timeout=timeout, follow_redirects=True)
     response.raise_for_status()
     return response.json()
 
@@ -163,6 +190,195 @@ def _http_get_text(url: str, *, headers: dict[str, str], timeout: float = 20.0) 
     response = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
     response.raise_for_status()
     return response.text
+
+
+def _http_post_json(
+    url: str,
+    *,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    timeout: float = 20.0,
+) -> Any:
+    response = httpx.post(url, headers=headers, json=payload, timeout=timeout, follow_redirects=True)
+    response.raise_for_status()
+    return response.json()
+
+
+def _mx_api_key() -> str | None:
+    value = os.getenv("MX_APIKEY")
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _mx_flatten_value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def _mx_ordered_keys(table: dict[str, Any], indicator_order: list[Any]) -> list[Any]:
+    data_keys = [key for key in table.keys() if key != "headName"]
+    key_map = {str(key): key for key in data_keys}
+    ordered: list[Any] = []
+    seen: set[str] = set()
+    for key in indicator_order:
+        key_text = str(key)
+        if key_text in key_map and key_text not in seen:
+            ordered.append(key_map[key_text])
+            seen.add(key_text)
+    for key in data_keys:
+        key_text = str(key)
+        if key_text not in seen:
+            ordered.append(key)
+            seen.add(key_text)
+    return ordered
+
+
+def _mx_return_code_map(block: dict[str, Any]) -> dict[str, str]:
+    for key in ("returnCodeMap", "returnCodeNameMap", "codeMap"):
+        data = block.get(key)
+        if isinstance(data, dict):
+            return {str(item_key): _mx_flatten_value(item_value) for item_key, item_value in data.items()}
+    return {}
+
+
+def _mx_indicator_label(key: str, name_map: dict[str, Any], code_map: dict[str, str]) -> str:
+    mapped = name_map.get(key)
+    if mapped is None and key.isdigit():
+        mapped = name_map.get(int(key))
+    if mapped not in (None, ""):
+        return _mx_flatten_value(mapped)
+    mapped_code = code_map.get(key)
+    if mapped_code not in (None, ""):
+        return _mx_flatten_value(mapped_code)
+    if key.isdigit():
+        return ""
+    return key
+
+
+def _mx_table_to_rows(block: dict[str, Any]) -> list[dict[str, str]]:
+    table = block.get("table") or {}
+    name_map = block.get("nameMap") or {}
+    if isinstance(name_map, list):
+        name_map = {str(index): value for index, value in enumerate(name_map)}
+    elif not isinstance(name_map, dict):
+        name_map = {}
+
+    if not isinstance(table, dict):
+        return []
+
+    headers = table.get("headName") or []
+    if not isinstance(headers, list) or not headers:
+        return []
+    code_map = _mx_return_code_map(block)
+    order = _mx_ordered_keys(table, block.get("indicatorOrder") or [])
+    rows: list[dict[str, str]] = []
+    for row_index, date_value in enumerate(headers):
+        row = {"date": _mx_flatten_value(date_value)}
+        for key in order:
+            if key == "headName":
+                continue
+            label = _mx_indicator_label(str(key), name_map, code_map)
+            if not label:
+                continue
+            values = table.get(key, [])
+            value = values[row_index] if isinstance(values, list) and row_index < len(values) else ""
+            row[label] = _mx_flatten_value(value)
+        rows.append(row)
+    return rows
+
+
+def _mx_rows_for_query(query: str) -> list[dict[str, str]]:
+    api_key = _mx_api_key()
+    if api_key is None:
+        return []
+    result = _http_post_json(
+        "https://mkapi2.dfcfs.com/finskillshub/api/claw/query",
+        headers={"Content-Type": "application/json", "apikey": api_key},
+        payload={"toolQuery": query},
+        timeout=30.0,
+    )
+    if (result or {}).get("status") != 0:
+        return []
+    dto_list = (
+        (((result or {}).get("data") or {}).get("data") or {})
+        .get("searchDataResultDTO", {})
+        .get("dataTableDTOList", [])
+    )
+    for dto in dto_list:
+        if not isinstance(dto, dict):
+            continue
+        rows = _mx_table_to_rows(dto)
+        if rows:
+            return rows
+    return []
+
+
+def _pledge_mx_rows(query: str) -> tuple[list[dict[str, str]], bool]:
+    if _mx_api_key() is None:
+        return [], False
+    try:
+        return _mx_rows_for_query(query), True
+    except Exception as exc:
+        if _is_known_public_data_route_error(exc):
+            return [], False
+        raise
+
+
+def _extract_date_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    match = re.search(r"\d{4}-\d{2}-\d{2}", str(value))
+    return match.group(0) if match else _format_date_text(value)
+
+
+def _apply_assumed_unit(value: float, unit: str | None) -> float:
+    if unit is None:
+        return value
+    unit_map = {
+        "万股": 1e4,
+        "股": 1.0,
+        "万元": 1e4,
+        "元": 1.0,
+    }
+    return value * unit_map.get(unit, 1.0)
+
+
+def _parse_text_number(value: Any, *, percent: bool = False, assume_unit: str | None = None) -> float | None:
+    if value in (None, "", "-", "--", "暂无", "暂无数据", "N/A"):
+        return None
+    text = str(value).replace(",", "").strip()
+    if not text:
+        return None
+    if percent or text.endswith("%"):
+        return _to_float(text, scale=100)
+
+    number = _to_float(text)
+    if number is not None:
+        return _apply_assumed_unit(number, assume_unit)
+
+    unit_multipliers = {
+        "万亿": 1e12,
+        "亿元": 1e8,
+        "亿": 1e8,
+        "万元": 1e4,
+        "万股": 1e4,
+        "万": 1e4,
+        "股": 1.0,
+        "次": 1.0,
+        "元": 1.0,
+    }
+    for unit, multiplier in unit_multipliers.items():
+        if text.endswith(unit):
+            base = _to_float(text[: -len(unit)])
+            if base is None:
+                return None
+            return base * multiplier
+    return None
 
 
 def _to_float(value: Any, *, scale: float = 1.0) -> float | None:
@@ -246,13 +462,173 @@ def _format_date_text(value: Any) -> str | None:
             value = value.to_pydatetime()
         except Exception:
             pass
+    text = str(value).strip()
+    if not text or text.lower() == "nat":
+        return None
     if isinstance(value, datetime):
         return value.date().isoformat()
-    text = str(value).strip()
-    if not text:
-        return None
     match = re.match(r"(\d{4}-\d{2}-\d{2})", text)
     return match.group(1) if match else text
+
+
+def _format_date_compact(value: Any) -> str | None:
+    formatted = _format_date_text(value)
+    if formatted is None:
+        return None
+    digits = re.sub(r"\D", "", formatted)
+    return digits[:8] if len(digits) >= 8 else None
+
+
+def _parse_iso_like_date(value: Any) -> datetime | None:
+    formatted = _format_date_text(value)
+    if formatted is None:
+        return None
+    for candidate in (formatted, formatted.replace("/", "-")):
+        try:
+            return datetime.fromisoformat(candidate)
+        except ValueError:
+            continue
+    return None
+
+
+def _trade_date_within_days(value: Any, *, max_age_days: int) -> bool:
+    parsed = _parse_iso_like_date(value)
+    if parsed is None:
+        return False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    age = datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)
+    return timedelta(days=0) <= age <= timedelta(days=max_age_days)
+
+
+def _is_known_empty_result_error(exc: Exception) -> bool:
+    message = str(exc)
+    return any(
+        token in message
+        for token in (
+            "Length mismatch",
+            "'NoneType' object is not subscriptable",
+            "'NoneType' object cannot be interpreted as an integer",
+            "\"result\"",
+            "'result'",
+        )
+    )
+
+
+def _is_known_public_data_route_error(exc: Exception) -> bool:
+    if _is_known_empty_result_error(exc):
+        return True
+    exc_name = type(exc).__name__
+    if exc_name in {
+        "ConnectError",
+        "ConnectionError",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "Timeout",
+        "ProxyError",
+        "SSLError",
+    }:
+        return True
+    message = str(exc)
+    return any(
+        token in message
+        for token in (
+            "NameResolutionError",
+            "Failed to resolve",
+            "Temporary failure in name resolution",
+            "Max retries exceeded",
+            "HTTPSConnectionPool(",
+            "Read timed out",
+            "timed out",
+            "[Errno -2]",
+            "[Errno -3]",
+        )
+    )
+
+
+def _candidate_trade_dates(*, lookback_days: int = 10) -> list[str]:
+    now = datetime.now(timezone.utc)
+    dates: list[str] = []
+    for offset in range(lookback_days):
+        candidate = now - timedelta(days=offset)
+        if candidate.weekday() >= 5:
+            continue
+        dates.append(candidate.strftime("%Y%m%d"))
+    return dates
+
+
+def _recent_date_window(*, lookback_days: int) -> tuple[str, str]:
+    dates = _candidate_trade_dates(lookback_days=lookback_days)
+    if not dates:
+        today = datetime.now(timezone.utc).strftime("%Y%m%d")
+        return today, today
+    return dates[-1], dates[0]
+
+
+def _row_text(row: dict[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        value = _clean_text(row.get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def _row_number(row: dict[str, Any], *keys: str, scale: float = 1.0) -> float | None:
+    for key in keys:
+        value = _to_float(row.get(key), scale=scale)
+        if value is not None:
+            return value
+    return None
+
+
+def _row_int(row: dict[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        value = _to_int(row.get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def _symbol_variants(symbol: str) -> set[str]:
+    numeric = _numeric_code(symbol)
+    return {
+        numeric,
+        numeric.lstrip("0"),
+        symbol,
+        symbol.upper(),
+        symbol.lower(),
+    }
+
+
+def _code_from_row(row: dict[str, Any]) -> str | None:
+    for key in ("代码", "股票代码", "证券代码", "标的证券代码", "证券代码", "股票代码", "symbol"):
+        raw = row.get(key)
+        if raw in (None, ""):
+            continue
+        digits = re.sub(r"\D", "", str(raw))
+        if len(digits) >= 5:
+            return digits[-6:].zfill(6)
+        normalized = str(raw).strip()
+        if normalized:
+            return normalized
+    return None
+
+
+def _match_symbol_rows(rows: list[dict[str, Any]], symbol: str) -> list[dict[str, Any]]:
+    variants = _symbol_variants(symbol)
+    matched: list[dict[str, Any]] = []
+    for row in rows:
+        code = _code_from_row(row)
+        if code is None:
+            continue
+        if code in variants or code.lstrip("0") in variants:
+            matched.append(row)
+    return matched
+
+
+def _market_label_for_margin_ratio(target_context: TargetContext) -> str:
+    exchange = (target_context.exchange or "").upper()
+    return "沪市" if exchange in {"SSE", "SH"} else "深市"
 
 
 def _infer_rating_action(*parts: Any) -> str | None:
@@ -548,6 +924,716 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
     return {key: value for key, value in payload.items() if value not in (None, [])}
 
 
+def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
+    query_target = _numeric_code(target_context.symbol)
+    mx_enabled = _mx_api_key() is not None
+    mx_rows = _mx_rows_for_query(f"{query_target} 北向持股占自由流通股比例 最新")
+    if mx_rows:
+        latest_row = mx_rows[0]
+        trade_date = _extract_date_text(latest_row.get("date"))
+        holding_ratio = _parse_text_number(latest_row.get("北向持股占自由流通股比例"), percent=True)
+        payload = {
+            "trade_date": trade_date,
+            "market_scope": "北向",
+            "holding_ratio": holding_ratio,
+            "data_basis": "mx_data_free_float_ratio",
+            "provider_variant": "mx_data",
+            "provider_observed_at": _now_iso(),
+        }
+        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+        if payload:
+            return payload
+    if mx_enabled:
+        # When the fresher MX current-query route is configured and returns no row, do not fall back to
+        # known-stale Eastmoney stock routes for this block.
+        return {}
+
+    ak = _akshare_module()
+    symbol = target_context.symbol
+    exchange = (target_context.exchange or "").upper()
+    statistics_fetcher = getattr(ak, "stock_hsgt_stock_statistics_em", None)
+    if statistics_fetcher is not None:
+        statistic_scopes = ["沪股通持股"] if exchange in {"SSE", "SH"} else ["深股通持股"] if exchange in {"SZSE", "SZ"} else []
+        statistic_scopes.append("北向持股")
+        start_date, end_date = _recent_date_window(lookback_days=10)
+        for scope in statistic_scopes:
+            try:
+                df = _run_silently(
+                    lambda current_scope=scope, current_start=start_date, current_end=end_date: statistics_fetcher(
+                        symbol=current_scope,
+                        start_date=current_start,
+                        end_date=current_end,
+                    )
+                )
+            except Exception as exc:
+                if _is_known_public_data_route_error(exc):
+                    continue
+                raise
+            if df is None or getattr(df, "empty", True):
+                continue
+            rows = _match_symbol_rows(df.to_dict("records"), symbol)
+            if not rows:
+                continue
+            rows.sort(
+                key=lambda current_row: _format_date_compact(_row_text(current_row, "持股日期", "日期", "TRADE_DATE")) or "",
+                reverse=True,
+            )
+            for row in rows:
+                trade_date = _row_text(row, "持股日期", "日期", "TRADE_DATE")
+                if not _trade_date_within_days(trade_date, max_age_days=31):
+                    continue
+                payload = {
+                    "trade_date": trade_date,
+                    "market_scope": scope.removesuffix("持股"),
+                    "holding_shares": _row_number(row, "持股数量"),
+                    "holding_value": _row_number(row, "持股市值"),
+                    "holding_ratio": _row_number(row, "持股数量占发行股百分比", scale=100),
+                    "holding_change_value": _row_number(row, "持股市值变化-1日"),
+                    "data_basis": "eastmoney_stock_statistics",
+                    "provider_variant": "eastmoney_stock_statistics_em",
+                    "provider_observed_at": _now_iso(),
+                }
+                payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+                if payload:
+                    return payload
+
+    markets = ["沪股通"] if exchange in {"SSE", "SH"} else ["深股通"] if exchange in {"SZSE", "SZ"} else []
+    markets.append("北向")
+    for market in markets:
+        for indicator in ("今日排行", "5日排行", "10日排行", "月排行"):
+            try:
+                df = _run_silently(
+                    lambda current_market=market, current_indicator=indicator: ak.stock_hsgt_hold_stock_em(
+                        market=current_market,
+                        indicator=current_indicator,
+                    )
+                )
+            except Exception as exc:
+                if _is_known_public_data_route_error(exc):
+                    continue
+                raise
+            if df is None or getattr(df, "empty", True):
+                continue
+            rows = _match_symbol_rows(df.to_dict("records"), symbol)
+            if not rows:
+                continue
+            row = rows[0]
+            trade_date = _row_text(row, "日期", "持股日期", "TRADE_DATE")
+            if not _trade_date_within_days(trade_date, max_age_days=31):
+                continue
+            payload = {
+                "trade_date": trade_date,
+                "ranking_window": indicator,
+                "market_scope": market,
+                "holding_shares": _row_number(row, "持股数", "持股股数", "今日持股-股数", "持股数量"),
+                "holding_value": _row_number(row, "持股市值", "今日持股-市值", "持仓市值"),
+                "holding_ratio": _row_number(
+                    row,
+                    "持股占流通股比",
+                    "持股占流通股比例",
+                    "持股占A股百分比",
+                    "持股占总股本比",
+                    scale=100,
+                ),
+                "holding_change_shares": _row_number(row, "今日增持股数", "增持股数", "持股变动股数"),
+                "holding_change_value": _row_number(row, "今日增持市值", "增持估计市值", "持股市值变化"),
+                "holding_change_ratio": _row_number(row, "今日增持占流通股比", "增持占流通股比例", scale=100),
+            }
+            payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+            if payload:
+                payload["provider_observed_at"] = _now_iso()
+                return payload
+    return {}
+
+
+def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
+    query_target = _numeric_code(target_context.symbol)
+    mx_rows = _mx_rows_for_query(f"{query_target} 融资余额 融券余额 最新")
+    if mx_rows:
+        latest_row = mx_rows[0]
+        previous_row = mx_rows[1] if len(mx_rows) > 1 else {}
+        financing_balance = _parse_text_number(latest_row.get("融资余额"))
+        previous_financing_balance = _parse_text_number(previous_row.get("融资余额"))
+        balance_change = None
+        if financing_balance is not None and previous_financing_balance is not None:
+            balance_change = round(financing_balance - previous_financing_balance, 4)
+        payload = {
+            "trade_date": _extract_date_text(latest_row.get("date")),
+            "financing_balance": financing_balance,
+            "securities_lending_balance": _parse_text_number(latest_row.get("融券余额")),
+            "balance_change": balance_change,
+            "previous_trade_date": _extract_date_text(previous_row.get("date")),
+            "data_basis": "mx_data_latest_table",
+            "provider_variant": "mx_data",
+            "provider_observed_at": _now_iso(),
+        }
+        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+        if payload:
+            return payload
+
+    ak = _akshare_module()
+    symbol = target_context.symbol
+    exchange = (target_context.exchange or "SSE").upper()
+    detail_fetcher = ak.stock_margin_detail_sse if exchange in {"SSE", "SH"} else ak.stock_margin_detail_szse
+
+    latest_row: dict[str, Any] | None = None
+    latest_trade_date: str | None = None
+    previous_row: dict[str, Any] | None = None
+    previous_trade_date: str | None = None
+    for trade_date in _candidate_trade_dates():
+        try:
+            df = _run_silently(lambda current_date=trade_date: detail_fetcher(date=current_date))
+        except Exception as exc:
+            if _is_known_empty_result_error(exc):
+                continue
+            raise
+        if df is None or getattr(df, "empty", True):
+            continue
+        rows = _match_symbol_rows(df.to_dict("records"), symbol)
+        if not rows:
+            continue
+        if latest_row is None:
+            latest_row = rows[0]
+            latest_trade_date = trade_date
+            continue
+        previous_row = rows[0]
+        previous_trade_date = trade_date
+        break
+
+    if latest_row is None:
+        ratio_fetcher = getattr(ak, "stock_margin_ratio_pa", None)
+        if ratio_fetcher is None:
+            return {}
+        for trade_date in _candidate_trade_dates():
+            try:
+                ratio_df = _run_silently(
+                    lambda current_date=trade_date: ratio_fetcher(
+                        symbol=_market_label_for_margin_ratio(target_context),
+                        date=current_date,
+                    )
+                )
+            except Exception as exc:
+                if _is_known_empty_result_error(exc):
+                    continue
+                raise
+            if ratio_df is None or getattr(ratio_df, "empty", True):
+                continue
+            rows = _match_symbol_rows(ratio_df.to_dict("records"), symbol)
+            if not rows:
+                continue
+            row = rows[0]
+            payload = {
+                "trade_date": f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}",
+                "financing_ratio": _row_number(row, "融资比例", "融资保证金比例"),
+                "securities_lending_ratio": _row_number(row, "融券比例", "融券保证金比例"),
+                "data_basis": "margin_underlying_ratio",
+                "provider_observed_at": _now_iso(),
+            }
+            payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+            if payload:
+                return payload
+        return {}
+
+    financing_balance = _row_number(latest_row, "融资余额", "融资余额(元)", "融资余额(人民币元)")
+    securities_lending_balance = _row_number(latest_row, "融券余额", "融券余额(元)", "融券余额(人民币元)")
+    balance_change = _row_number(latest_row, "融资余额增减", "融资余额变化")
+    if balance_change is None and financing_balance is not None and previous_row is not None:
+        previous_balance = _row_number(previous_row, "融资余额", "融资余额(元)", "融资余额(人民币元)")
+        if previous_balance is not None:
+            balance_change = round(financing_balance - previous_balance, 4)
+
+    payload = {
+        "trade_date": _format_date_text(_row_text(latest_row, "信用交易日期", "交易日期")) or (
+            f"{latest_trade_date[:4]}-{latest_trade_date[4:6]}-{latest_trade_date[6:]}" if latest_trade_date else None
+        ),
+        "financing_balance": financing_balance,
+        "financing_buy_amount": _row_number(latest_row, "融资买入额", "融资买入金额"),
+        "financing_repayment_amount": _row_number(latest_row, "融资偿还额", "融资偿还金额"),
+        "balance_change": balance_change,
+        "securities_lending_balance": securities_lending_balance,
+        "securities_lending_volume": _row_number(latest_row, "融券余量", "融券余量(股)", "融券余量(份)"),
+        "securities_lending_sell_amount": _row_number(latest_row, "融券卖出量", "融券卖出数量"),
+        "previous_trade_date": (
+            _format_date_text(_row_text(previous_row or {}, "信用交易日期", "交易日期"))
+            or (f"{previous_trade_date[:4]}-{previous_trade_date[4:6]}-{previous_trade_date[6:]}" if previous_trade_date else None)
+        ),
+    }
+    payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+    if payload:
+        payload["provider_observed_at"] = _now_iso()
+    return payload
+
+
+def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    symbol = _numeric_code(target_context.symbol)
+    query_params = {
+        "sortColumns": "BILLBOARD_TIMES,LATEST_TDATE,SECURITY_CODE",
+        "sortTypes": "-1,-1,1",
+        "pageSize": "50",
+        "pageNumber": "1",
+        "reportName": "RPT_BILLBOARD_TRADEALL",
+        "columns": "ALL",
+        "source": "WEB",
+        "client": "WEB",
+        "filter": '(STATISTICS_CYCLE="02")',
+    }
+    response = _http_get_json(
+        "https://datacenter-web.eastmoney.com/api/data/v1/get",
+        headers=_EASTMONEY_HEADERS,
+        timeout=12.0,
+        params=query_params,
+    )
+    result_rows = ((response or {}).get("result") or {}).get("data") or []
+    matched_rows = _match_symbol_rows(result_rows, symbol)
+    if not matched_rows:
+        observed_at = _now_iso()
+        return (
+            [
+                {
+                    "statistics_window": "近三月",
+                    "billboard_count": 0,
+                    "status": "no_recent_billboard_record",
+                    "provider_observed_at": observed_at,
+                }
+            ],
+            {
+                "statistics_window": "近三月",
+                "institution_buy_seat_count": 0,
+                "institution_sell_seat_count": 0,
+                "buy_seat_count": 0,
+                "sell_seat_count": 0,
+                "trading_seats": [],
+                "provider_variant": "eastmoney_direct",
+                "provider_observed_at": observed_at,
+            },
+        )
+
+    ak = _akshare_module()
+    row: dict[str, Any] | None = None
+    statistics_window = None
+    for window in ("近一月", "近三月", "近六月", "近一年"):
+        try:
+            stats_df = _run_silently(lambda current_window=window: ak.stock_lhb_stock_statistic_em(symbol=current_window))
+        except Exception as exc:
+            if _is_known_empty_result_error(exc):
+                continue
+            raise
+        if stats_df is None or getattr(stats_df, "empty", True):
+            continue
+        rows = _match_symbol_rows(stats_df.to_dict("records"), symbol)
+        if not rows:
+            continue
+        row = rows[0]
+        statistics_window = window
+        break
+
+    if row is None:
+        start_date, end_date = _recent_date_window(lookback_days=90)
+        detail_overview_fetcher = getattr(ak, "stock_lhb_detail_em", None)
+        if detail_overview_fetcher is not None:
+            try:
+                detail_overview_df = _run_silently(lambda: detail_overview_fetcher(start_date=start_date, end_date=end_date))
+            except Exception as exc:
+                if not _is_known_empty_result_error(exc):
+                    raise
+                detail_overview_df = None
+            if detail_overview_df is not None and not getattr(detail_overview_df, "empty", True):
+                rows = _match_symbol_rows(detail_overview_df.to_dict("records"), symbol)
+                if rows:
+                    row = rows[0]
+                    statistics_window = "近三月"
+
+    provider_variant = "eastmoney"
+    if row is None:
+        sina_row = None
+        for window, sina_window in (("近一月", "30"), ("近两月", "60")):
+            sina_fetcher = getattr(ak, "stock_lhb_ggtj_sina", None)
+            if sina_fetcher is None:
+                break
+            try:
+                stats_df = _run_silently(lambda current_window=sina_window: sina_fetcher(symbol=current_window))
+            except Exception as exc:
+                if _is_known_empty_result_error(exc):
+                    continue
+                raise
+            if stats_df is None or getattr(stats_df, "empty", True):
+                continue
+            rows = _match_symbol_rows(stats_df.to_dict("records"), symbol)
+            if not rows:
+                continue
+            sina_row = rows[0]
+            statistics_window = window
+            provider_variant = "sina"
+            break
+        if sina_row is None:
+            return [], {}
+        row = sina_row
+
+    summary_entry = {
+        "trade_date": _row_text(row, "最近上榜日", "上榜日", "最新上榜日"),
+        "reason": _row_text(row, "解读", "上榜原因", "龙虎榜原因", "EXPLANATION"),
+        "net_buy": _row_number(row, "龙虎榜净买额", "净买额", "买卖净额", "净额"),
+        "buy_amount": _row_number(row, "龙虎榜买入额", "买入额", "累积购买额"),
+        "sell_amount": _row_number(row, "龙虎榜卖出额", "卖出额", "累积卖出额"),
+        "turnover": _row_number(row, "龙虎榜成交额", "成交额", "龙虎榜总成交额"),
+        "billboard_count": _row_int(row, "上榜次数", "近1个月上榜次数"),
+        "statistics_window": statistics_window,
+        "provider_variant": provider_variant,
+    }
+    summary_entry = {key: value for key, value in summary_entry.items() if value not in (None, "", [])}
+
+    latest_detail_date = None
+    if provider_variant == "eastmoney":
+        try:
+            detail_dates_df = _run_silently(lambda: ak.stock_lhb_stock_detail_date_em(symbol=symbol))
+        except Exception as exc:
+            if not _is_known_empty_result_error(exc):
+                raise
+            detail_dates_df = None
+        if detail_dates_df is not None and not getattr(detail_dates_df, "empty", True):
+            detail_dates = detail_dates_df.to_dict("records")
+            if detail_dates:
+                latest_detail_date = _format_date_compact(_row_text(detail_dates[0], "交易日", "日期", "上榜日"))
+
+    seat_stats_row: dict[str, Any] | None = None
+    if provider_variant == "eastmoney" and statistics_window is not None:
+        seat_stats_fetcher = getattr(ak, "stock_lhb_jgstatistic_em", None)
+        if seat_stats_fetcher is not None:
+            try:
+                seat_stats_df = _run_silently(lambda current_window=statistics_window: seat_stats_fetcher(symbol=current_window))
+            except Exception as exc:
+                if not _is_known_empty_result_error(exc):
+                    raise
+                seat_stats_df = None
+            if seat_stats_df is not None and not getattr(seat_stats_df, "empty", True):
+                seat_rows = _match_symbol_rows(seat_stats_df.to_dict("records"), symbol)
+                if seat_rows:
+                    seat_stats_row = seat_rows[0]
+
+    if seat_stats_row is None:
+        if provider_variant == "eastmoney":
+            start_date, end_date = _recent_date_window(lookback_days=90)
+            seat_daily_fetcher = getattr(ak, "stock_lhb_jgmmtj_em", None)
+            if seat_daily_fetcher is not None:
+                try:
+                    seat_daily_df = _run_silently(lambda: seat_daily_fetcher(start_date=start_date, end_date=end_date))
+                except Exception as exc:
+                    if not _is_known_empty_result_error(exc):
+                        raise
+                    seat_daily_df = None
+                if seat_daily_df is not None and not getattr(seat_daily_df, "empty", True):
+                    seat_rows = _match_symbol_rows(seat_daily_df.to_dict("records"), symbol)
+                    if seat_rows:
+                        seat_stats_row = seat_rows[0]
+        else:
+            seat_stats_row = row
+
+    seat_rows: list[dict[str, Any]] = []
+    if provider_variant == "eastmoney" and latest_detail_date:
+        for side in ("买入", "卖出"):
+            try:
+                detail_df = _run_silently(
+                    lambda current_side=side: ak.stock_lhb_stock_detail_em(symbol=symbol, date=latest_detail_date, flag=current_side)
+                )
+            except Exception as exc:
+                if _is_known_empty_result_error(exc):
+                    continue
+                raise
+            if detail_df is None or getattr(detail_df, "empty", True):
+                continue
+            for entry in detail_df.to_dict("records"):
+                seat_name = _row_text(entry, "营业部名称", "席位名称", "交易营业部名称")
+                if seat_name is None:
+                    continue
+                seat_rows.append(
+                    {
+                        "seat_name": seat_name,
+                        "side": side,
+                        "trade_date": f"{latest_detail_date[:4]}-{latest_detail_date[4:6]}-{latest_detail_date[6:]}" if latest_detail_date else None,
+                        "buy_amount": _row_number(entry, "买入金额", "买入额"),
+                        "sell_amount": _row_number(entry, "卖出金额", "卖出额"),
+                        "net_buy": _row_number(entry, "净额", "净买额"),
+                    }
+                )
+
+    seat_rows = [{key: value for key, value in row.items() if value not in (None, "", [])} for row in seat_rows if row]
+    seat_meta = {
+        "latest_trade_date": summary_entry.get("trade_date") or (
+            f"{latest_detail_date[:4]}-{latest_detail_date[4:6]}-{latest_detail_date[6:]}" if latest_detail_date else None
+        ),
+        "statistics_window": statistics_window,
+        "institution_buy_seat_count": _row_int(seat_stats_row or row, "买方机构次数", "买入机构次数", "买方机构数"),
+        "institution_sell_seat_count": _row_int(seat_stats_row or row, "卖方机构次数", "卖出机构次数", "卖方机构数"),
+        "institution_net_buy": _row_number(seat_stats_row or row, "机构买入净额", "机构净买额"),
+        "institution_buy_amount": _row_number(seat_stats_row or row, "机构买入总额", "机构买入额"),
+        "institution_sell_amount": _row_number(seat_stats_row or row, "机构卖出总额", "机构卖出额"),
+        "buy_seat_count": _row_int(seat_stats_row or row, "买入席位数"),
+        "sell_seat_count": _row_int(seat_stats_row or row, "卖出席位数"),
+        "trading_seats": seat_rows[:10],
+        "provider_variant": provider_variant,
+        "provider_observed_at": _now_iso(),
+    }
+    seat_meta = {key: value for key, value in seat_meta.items() if value not in (None, "", [])}
+    return ([summary_entry] if summary_entry else []), seat_meta
+
+
+def _fetch_a_share_shareholder_changes(target_context: TargetContext) -> list[dict[str, Any]]:
+    query_target = _numeric_code(target_context.symbol)
+    mx_rows = _mx_rows_for_query(f"{query_target} 重要股东交易 公告日期 变动数量 变动比例")
+    entries: list[dict[str, Any]] = []
+    for row in mx_rows:
+        entry = {
+            "holder_name": _clean_text(row.get("股东名称")),
+            "change_type": _clean_text(row.get("变动方向")),
+            "change_date": _extract_date_text(row.get("date")),
+            "shares_changed": _parse_text_number(row.get("变动数量(万股)"), assume_unit="万股"),
+            "change_ratio": _parse_text_number(row.get("变动数量占流通股比(%)"), percent=True),
+            "avg_price": _parse_text_number(row.get("交易平均价(元)")),
+            "after_holding_shares": _parse_text_number(row.get("变动后持股总数(万股)"), assume_unit="万股"),
+            "after_holding_ratio": _parse_text_number(row.get("变动后持股比例(%)"), percent=True),
+            "reason": _clean_text(row.get("是否实际控制人")),
+            "window_start": _extract_date_text(row.get("变动起始日期")),
+            "window_end": _extract_date_text(row.get("变动截止日期")),
+            "reference_value": _parse_text_number(row.get("变动部分参考市值(万元)"), assume_unit="万元"),
+            "provider_variant": "mx_data",
+        }
+        entry = {key: value for key, value in entry.items() if value not in (None, "", [])}
+        if entry:
+            entries.append(entry)
+        if len(entries) >= 10:
+            break
+    if entries:
+        return entries
+
+    ak = _akshare_module()
+    symbol = query_target
+    df = _run_silently(lambda: ak.stock_shareholder_change_ths(symbol=symbol))
+    if df is None or getattr(df, "empty", True):
+        return []
+
+    entries: list[dict[str, Any]] = []
+    for row in df.to_dict("records"):
+        entry = {
+            "holder_name": _row_text(row, "股东名称", "股东", "变动人"),
+            "change_type": _row_text(row, "变动方向", "增减", "变动类型"),
+            "change_date": _row_text(row, "变动日期", "公告日期"),
+            "shares_changed": _row_number(row, "变动数量", "变动股数", "增减数量"),
+            "change_ratio": _row_number(row, "变动比例", "占总股本比例", scale=100),
+            "avg_price": _row_number(row, "交易均价", "均价"),
+            "after_holding_shares": _row_number(row, "变动后持股数", "剩余股数"),
+            "after_holding_ratio": _row_number(row, "变动后占总股本比例", "剩余占总股本比例", scale=100),
+            "reason": _row_text(row, "变动原因", "原因"),
+        }
+        entry = {key: value for key, value in entry.items() if value not in (None, "", [])}
+        if entry:
+            entries.append(entry)
+        if len(entries) >= 10:
+            break
+    return entries
+
+
+def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
+    query_target = _numeric_code(target_context.symbol)
+    mx_rows, mx_query_succeeded = _pledge_mx_rows(f"{query_target} 股票质押 质押比例 质押股数 最新")
+    if mx_rows:
+        latest_row = mx_rows[0]
+        payload = {
+            "trade_date": _extract_date_text(latest_row.get("date")),
+            "pledged_ratio": _parse_text_number(latest_row.get("质押比例"), percent=True),
+            "pledged_shares": _parse_text_number(latest_row.get("质押股数")),
+            "pledge_count": _parse_text_number(latest_row.get("质押笔数")),
+            "provider_variant": "mx_data",
+            "provider_observed_at": _now_iso(),
+        }
+        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+        if payload:
+            return payload
+    if mx_query_succeeded:
+        observed_at = _now_iso()
+        return {
+            "trade_date": observed_at[:10],
+            "pledged_ratio": 0.0,
+            "pledged_shares": 0.0,
+            "pledge_count": 0,
+            "data_basis": "mx_data_empty_current_pledge_query",
+            "provider_variant": "mx_data",
+            "provider_observed_at": observed_at,
+        }
+
+    ak = _akshare_module()
+    symbol = query_target
+    try:
+        detail_df = _run_silently(lambda: ak.stock_gpzy_individual_pledge_ratio_detail_em(symbol=symbol))
+    except Exception as exc:
+        if _is_known_public_data_route_error(exc):
+            detail_df = None
+        else:
+            raise
+    if detail_df is not None and not getattr(detail_df, "empty", True):
+        detail_rows = _match_symbol_rows(detail_df.to_dict("records"), symbol)
+        if detail_rows:
+            row = detail_rows[0]
+            payload = {
+                "trade_date": _row_text(row, "交易日", "日期", "质押公告日", "公告日期"),
+                "pledged_ratio": _row_number(row, "累计质押占总股本比例", "质押比例", "最新质押比例", "占总股本比例", scale=100),
+                "pledged_shares": _row_number(row, "累计质押股数", "质押股数", "质押股份数量"),
+                "pledge_count": _row_int(row, "质押笔数", "质押次数"),
+                "data_basis": "eastmoney_individual_pledge_detail",
+                "provider_observed_at": _now_iso(),
+            }
+            payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+            if payload:
+                return payload
+
+    candidate_trade_dates = _candidate_trade_dates()
+    for trade_date in candidate_trade_dates[:3]:
+        try:
+            cninfo_df = _run_silently(lambda current_date=trade_date: ak.stock_cg_equity_mortgage_cninfo(date=current_date))
+        except Exception as exc:
+            if _is_known_public_data_route_error(exc):
+                continue
+            raise
+        if cninfo_df is None or getattr(cninfo_df, "empty", True):
+            continue
+        rows = _match_symbol_rows(cninfo_df.to_dict("records"), symbol)
+        if not rows:
+            continue
+        row = rows[0]
+        payload = {
+            "trade_date": _row_text(row, "公告日期", "质押公告日", "日期"),
+            "pledged_ratio": _row_number(row, "累计质押占总股本比例", "质押比例", scale=100),
+            "pledged_shares": _row_number(row, "累计质押数量", "质押数量", "质押股数"),
+            "data_basis": "cninfo_equity_mortgage",
+            "provider_observed_at": _now_iso(),
+        }
+        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+        if payload:
+            return payload
+
+    ratio_fetcher = getattr(ak, "stock_gpzy_pledge_ratio_em", None)
+    if ratio_fetcher is not None:
+        for trade_date in candidate_trade_dates[:2]:
+            try:
+                ratio_df = _run_silently(lambda current_date=trade_date: ratio_fetcher(date=current_date))
+            except Exception as exc:
+                if _is_known_public_data_route_error(exc):
+                    continue
+                raise
+            if ratio_df is None or getattr(ratio_df, "empty", True):
+                continue
+            rows = _match_symbol_rows(ratio_df.to_dict("records"), symbol)
+            if not rows:
+                continue
+            row = rows[0]
+            payload = {
+                "trade_date": _format_date_text(_row_text(row, "交易日期", "交易日", "日期")),
+                "pledged_ratio": _row_number(row, "质押比例", "累计质押占总股本比例", scale=100),
+                "pledged_shares": _row_number(row, "质押股数", "累计质押股数"),
+                "pledge_count": _row_int(row, "质押笔数", "质押次数"),
+                "data_basis": "eastmoney_pledge_ratio_snapshot",
+                "provider_observed_at": _now_iso(),
+            }
+            payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+            if payload:
+                return payload
+
+    observed_at = _now_iso()
+    return {
+        "trade_date": observed_at[:10],
+        "pledged_ratio": 0.0,
+        "pledged_shares": 0.0,
+        "pledge_count": 0,
+        "data_basis": "cross_source_empty_current_pledge_query",
+        "provider_variant": "eastmoney_or_mx_absent",
+        "provider_observed_at": observed_at,
+    }
+
+
+def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7RuntimePayload:
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return D7RuntimePayload(
+            northbound={},
+            margin={},
+            dragon_tiger=[],
+            shareholder_changes=[],
+            pledge={},
+            seat_or_structure_meta={},
+            derived_metrics={},
+            provider_attempts=[],
+            source_providers=[],
+        )
+
+    northbound, northbound_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_northbound(target_context),
+        detail="AKShare A-share northbound route executed",
+    )
+    margin, margin_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_margin(target_context),
+        detail="AKShare A-share margin route executed",
+    )
+    dragon_tiger_bundle, dragon_tiger_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_dragon_tiger(target_context),
+        detail="AKShare A-share dragon-tiger route executed",
+    )
+    shareholder_changes, shareholder_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_shareholder_changes(target_context),
+        detail="AKShare A-share shareholder-change route executed",
+    )
+    pledge, pledge_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_pledge(target_context),
+        detail="AKShare A-share pledge route executed",
+    )
+
+    dragon_tiger: list[dict[str, Any]] = []
+    seat_or_structure_meta: dict[str, Any] = {}
+    if isinstance(dragon_tiger_bundle, tuple) and len(dragon_tiger_bundle) == 2:
+        dragon_tiger, seat_or_structure_meta = dragon_tiger_bundle
+    elif isinstance(dragon_tiger_bundle, list):
+        dragon_tiger = dragon_tiger_bundle
+
+    block_count = sum(
+        1
+        for block in (
+            northbound or {},
+            margin or {},
+            dragon_tiger or [],
+            shareholder_changes or [],
+            pledge or {},
+            seat_or_structure_meta or {},
+        )
+        if block
+    )
+
+    derived_metrics = {
+        "populated_block_count": block_count,
+        "expected_block_count": 6,
+    }
+
+    has_provider_payload = block_count > 0
+    return D7RuntimePayload(
+        northbound=northbound or {},
+        margin=margin or {},
+        dragon_tiger=dragon_tiger or [],
+        shareholder_changes=shareholder_changes or [],
+        pledge=pledge or {},
+        seat_or_structure_meta=seat_or_structure_meta or {},
+        derived_metrics=derived_metrics,
+        provider_attempts=[
+            northbound_attempt,
+            margin_attempt,
+            dragon_tiger_attempt,
+            shareholder_attempt,
+            pledge_attempt,
+        ],
+        source_providers=["akshare"] if has_provider_payload else [],
+    )
+
+
 def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D12RuntimePayload(
@@ -797,12 +1883,24 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
 
     research_entries = []
     d10_attempt = None
+    d7_payload = D7RuntimePayload(
+        northbound={},
+        margin={},
+        dragon_tiger=[],
+        shareholder_changes=[],
+        pledge={},
+        seat_or_structure_meta={},
+        derived_metrics={},
+        provider_attempts=[],
+        source_providers=[],
+    )
     if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
         research_entries, d10_attempt = _attempt(
             "akshare",
             lambda: _fetch_a_share_research_digest_entries(target_context),
             detail="AKShare Eastmoney research digest route executed",
         )
+        d7_payload = fetch_a_share_d7_runtime_payload(target_context)
 
     eastmoney_data = eastmoney_data or {}
     target_quote = target_quote or {}
@@ -856,7 +1954,8 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
         "market_cap": _to_float(eastmoney_data.get("f116")),
         "float_market_cap": _to_float(eastmoney_data.get("f117")),
         "turnover_ratio": _to_float(eastmoney_data.get("f168"), scale=100),
-        "dividend_yield": _to_float(eastmoney_data.get("f173")),
+        # Eastmoney quote field f173 is not a dividend-yield field on this endpoint.
+        # Do not relabel it as dividend_yield until a provider-labeled yield source is wired.
     }
     used_tencent_ratio_fields = False
     if (ratios.get("pe_ttm") in (None, 0) or ratios.get("pb") in (None, 0)) and target_quote:
@@ -920,6 +2019,7 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
         "D3": [eastmoney_attempt],
         "D4": [eastmoney_attempt, target_quote_attempt],
         "D5": [eastmoney_attempt],
+        "D7": d7_payload.provider_attempts,
         "D8": [eastmoney_attempt, target_quote_attempt],
         "D14": [benchmark_quote_attempt, benchmark_bars_attempt],
     }
@@ -929,6 +2029,7 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
         "D3": ["eastmoney_public"] if basics else [],
         "D4": (["eastmoney_public", "tencent_quote"] if ratios and used_tencent_ratio_fields else (["eastmoney_public"] if ratios else [])),
         "D5": ["eastmoney_public"] if context.get("industry") or context.get("board") else [],
+        "D7": d7_payload.source_providers,
         "D8": (["eastmoney_public"] if eastmoney_data else (["tencent_quote"] if heat_snapshot else [])),
         "D14": ["tencent_quote"] if benchmark_snapshot or any(relative_strength.values()) else [],
     }
@@ -944,6 +2045,13 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
         recent_bars=recent_bars,
         history_bars=history_bars,
         price_metrics=price_metrics,
+        d7_northbound=d7_payload.northbound,
+        d7_margin=d7_payload.margin,
+        d7_dragon_tiger=d7_payload.dragon_tiger,
+        d7_shareholder_changes=d7_payload.shareholder_changes,
+        d7_pledge=d7_payload.pledge,
+        d7_seat_or_structure_meta=d7_payload.seat_or_structure_meta,
+        d7_metrics=d7_payload.derived_metrics,
         heat_snapshot=heat_snapshot,
         heat_metrics=heat_metrics,
         research_entries=research_entries,

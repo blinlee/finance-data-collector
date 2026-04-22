@@ -373,8 +373,8 @@ When a new bug is found during real runs, append a new issue entry using this sh
     - `board_flow` is now wired as best-effort, but the Eastmoney board/sector route still shows runtime instability and can degrade to `source_gap` on some runs.
     - The core closure criterion for 011 was recovery of real execution-backed D6 payloads; board-level hardening remains a follow-up hardening item rather than a blocker for closing 011.
 
-## FDC-ISSUE-012 — D7 A-share market structure is still a runtime stub and misses the core China-specific structure layer
-- Status: fixed
+## FDC-ISSUE-012 — D7 A-share market structure still needs fresh current-worktree proof before closure
+- Status: partial
 - Severity: high
 - First seen: 2026-04-21
 - Surface: runtime
@@ -384,28 +384,28 @@ When a new bug is found during real runs, append a new issue entry using this sh
 - Expected:
   - D7 should deliver the core A-share structure layer needed for real market-structure analysis.
 - Actual:
-  - current D7 is empty / deferred and runtime never passes real structure payloads.
+  - historical audited runs were empty / deferred, and the latest accepted current-worktree evidence only re-confirms part of the v2 contract.
 - Missing / weak areas:
-  - `northbound`
-  - `margin_financing_securities_lending`
-  - `longhubang`
-  - `shareholder_changes`
-  - `pledge`
-  - trading-seats / seat-or-structure layer
+  - `northbound` and `margin` still lack fresh accepted evidence from the latest explicit `PYTHONPATH=src` validation
 - Evidence:
-  - `dimensions/D7_market_structure.json` is empty / deferred in the audited run
-  - `src/finance_data_collector/dimensions/d7_market_structure.py` is a `PublicDimensionAdapterStub`
-  - `src/finance_data_collector/runtime/orchestrator.py` calls `build_d7(...)` without real payload arguments
+  - current-worktree import proof:
+    - `finance_data_collector.runtime.live_fetch.__file__ = /home/ubuntu/.openclaw/.workspace/project/finance-data-collector.worktrees/600519-v2-issue-fix/src/finance_data_collector/runtime/live_fetch.py`
+  - latest accepted explicit `PYTHONPATH=src` split validation (2026-04-22 13:03-13:08 GMT+8):
+    - `dragon_tiger`: honest zero-activity block plus `seat_or_structure_meta`, `provider_observed_at=2026-04-22T05:03:19.223182+00:00`
+    - `shareholder_changes`: real populated list
+    - `pledge`: fast zero block via `mx_data_empty_current_pledge_query`, `provider_observed_at=2026-04-22T05:03:20.218963+00:00`
+    - `northbound`: `timeout 60s env -u MX_APIKEY PYTHONPATH=src ... _fetch_a_share_northbound(ctx)` and `timeout 120s ...` both exceeded the command window, so no fresh accepted evidence was recorded in this round
+    - `margin`: `timeout 60s env -u MX_APIKEY PYTHONPATH=src ... _fetch_a_share_margin(ctx)` and `timeout 120s ...` both exceeded the command window, so no fresh accepted evidence was recorded in this round
   - original six-block intent documented in `docs/2026-04-17-multi-market-llm-artifact-json-schema-freeze.md` section `8.7`
 - Suspected area:
-  - runtime integration backlog / route implementation backlog
+  - `northbound` and `margin` routes still need fresh current-worktree proof; closure still lacks a latest completed unrestricted full run artifact
 - Notes:
   - D7 is one of the most important “missing A-share flavor” gaps from a user-analysis perspective.
-  - Resolution update (2026-04-21): fixed for A-share. Runtime now passes real D7 payloads into `build_d7(...)`, and the dimension emits execution-backed China-specific structure blocks including `northbound`, `margin_financing_securities_lending`, `longhubang`, `shareholder_changes`, `pledge`, and a real `trading_seats` structure layer.
-  - Residual follow-up (non-blocking):
-    - `trading_seats` currently lands on a stable institution-seat structure layer rather than a finer full brokerage-seat roster.
-    - D7 sub-block timestamps may not fully align because the public structure sources have naturally different update cadences.
-    - Unrelated runtime noise like D17 / yfinance rate-limit warnings can still appear during full `run_collection(...)` runs, but this does not block 012 closure.
+  - Resolution update (2026-04-22): only explicit `PYTHONPATH=src` current-worktree evidence is accepted. This round newly confirms `dragon_tiger / shareholder_changes / pledge / seat_or_structure_meta`, but does not freshly confirm `northbound` or `margin`, so 012 stays `partial`.
+  - `stock_gpzy_pledge_ratio_detail_em()` is not part of the default D7 validation path, and pledge now has regression coverage for both `MX` query failure fallback and `stock_gpzy_individual_pledge_ratio_detail_em(symbol)` connection-error fallback.
+  - Residual blocker:
+    - fresh accepted `northbound` and `margin` evidence is still missing in the latest round
+    - closure still lacks a latest completed unrestricted full `run_collection(...)` artifact from the current worktree path
 
 ## FDC-ISSUE-013 — D8 market heat does not yet deliver the intended sentiment/heat layer
 - Status: fixed

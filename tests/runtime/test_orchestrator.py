@@ -114,6 +114,72 @@ def test_runtime_real_fetch_dimensions_are_provider_backed_for_a_share_equity(tm
     assert d12_payload["derived_metrics"]["price_limit_pct"] == 0.1
 
 
+def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_path, monkeypatch):
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=True,
+        outcome="available",
+        detail="AKShare A-share D7 route executed",
+    )
+
+    def fake_ah_bundle(_target_context):
+        return SimpleNamespace(
+            quote_snapshot={},
+            basics={},
+            ratios={},
+            context={},
+            recent_bars=[],
+            history_bars=[],
+            price_metrics={},
+            d7_northbound={"holding_value": 12000000000},
+            d7_margin={"financing_balance": 2800000000},
+            d7_dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
+            d7_shareholder_changes=[{"holder_name": "Test Holder"}],
+            d7_pledge={"pledged_ratio": 0.0},
+            d7_seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
+            d7_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            heat_snapshot={},
+            heat_metrics={},
+            research_entries=[],
+            benchmark_snapshot={},
+            relative_strength={},
+            benchmark_metrics={},
+            dimension_attempts={"D7": [attempted]},
+            dimension_sources={"D7": ["akshare"]},
+        )
+
+    def fake_external_bundle(target_context):
+        return SimpleNamespace(
+            macro_bundle=runtime_orchestrator._representative_macro_bundle(target_context),
+            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
+            dimension_attempts={},
+            dimension_sources={},
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
+
+    result = run_collection("600519", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D7"]
+
+    assert status["coverage_status"] == "available"
+    assert status["runtime_state"] == "available"
+    assert status["runtime_mode"] == "real_fetch"
+    assert status["source_providers"] == ["akshare"]
+    assert status["attempted_providers"] == ["akshare"]
+
+    payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D7_market_structure.json").read_text(encoding="utf-8")
+    )
+    assert payload["data"]["northbound"]["holding_value"] == 12000000000
+    assert payload["data"]["margin"]["financing_balance"] == 2800000000
+    assert payload["data"]["dragon_tiger"][0]["net_buy"] == 95000000
+    assert payload["data"]["shareholder_changes"][0]["holder_name"] == "Test Holder"
+    assert payload["data"]["pledge"]["pledged_ratio"] == 0.0
+    assert payload["data"]["seat_or_structure_meta"]["trading_seats"][0]["seat_name"] == "机构专用"
+
+
 @pytest.mark.parametrize(
     ("target", "dimension_id", "expected_status"),
     [
@@ -200,6 +266,13 @@ def test_run_collection_wires_real_d11_sentiment_payload_from_a_share_research_e
             recent_bars=[],
             history_bars=[],
             price_metrics={},
+            d7_northbound={},
+            d7_margin={},
+            d7_dragon_tiger=[],
+            d7_shareholder_changes=[],
+            d7_pledge={},
+            d7_seat_or_structure_meta={},
+            d7_metrics={},
             heat_snapshot={},
             heat_metrics={},
             research_entries=[
