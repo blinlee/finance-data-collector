@@ -1114,6 +1114,7 @@ Minimum sidecar facts include:
 - Main file: `D16_external_macro_geopolitical_context.md`
 - Sidecar: `D16_external_macro_events_index.json`
 - Family: digest-first with structured event index
+- Required Markdown section skeleton (frozen by `docs/2026-04-18-d16-d17-supplement-design-v2.md` section 3.6): `本轮外部冲击总览` / `宏观发布与 jiedu` / `政策 / 地缘 / 风险事件` / `holiday / 时间上下文` / `长文解释与背景补证`
 
 ### Honest-state rules
 
@@ -1127,7 +1128,7 @@ Minimum sidecar facts include:
 A passing `D16` implementation must prove:
 
 - it is not a vague essay detached from source events;
-- the fixed section skeleton remains meaningful;
+- the required five-section Markdown skeleton remains meaningful rather than being only formally present;
 - sidecar entries anchor back into the Markdown body.
 
 ---
@@ -1141,7 +1142,7 @@ It must remain a real multi-source factor board, not a generic global-context JS
 
 ### Minimum required data / information
 
-The artifact must semantically cover all required v2 blocks:
+The artifact must semantically cover all eight required v2 factor blocks plus the required `derived_metrics` block:
 
 - `equity_indices`
 - `index_futures`
@@ -1177,8 +1178,8 @@ Minimum required facts include at least:
 
 ### Honest-state rules
 
-- `available`: all required semantic blocks are represented and the board is genuinely usable as a global regime surface.
-- `partial`: the board is real but one or more required blocks remain incomplete, unresolved, or proxy-backed.
+- `available`: all eight factor blocks plus the required `derived_metrics` block are represented, and the board is genuinely usable as a global regime surface.
+- `partial`: the board is real but one or more required factor blocks or the `derived_metrics` block remain incomplete, unresolved, or proxy-backed.
 - `source_gap`: the approved provider chain cannot sustain a usable factor-board artifact.
 - `not_applicable`: not allowed for the normal A-share frontline path.
 
@@ -1187,7 +1188,7 @@ Minimum required facts include at least:
 A passing `D17` implementation must prove:
 
 - the artifact stays a factor board rather than a loose global summary;
-- the eight required semantic blocks remain explicit;
+- the eight required factor blocks plus the required `derived_metrics` block remain explicit;
 - relative-value factors are derived locally from real landed facts;
 - unresolved areas such as DXY-history exactness or backup weakness are reported honestly rather than hidden.
 

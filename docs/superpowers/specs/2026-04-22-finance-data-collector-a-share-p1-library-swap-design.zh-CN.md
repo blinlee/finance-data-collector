@@ -1113,6 +1113,7 @@ artifact 在语义上必须覆盖：
 - 主文件：`D16_external_macro_geopolitical_context.md`
 - Sidecar：`D16_external_macro_events_index.json`
 - 家族：digest-first + structured event index
+- 必需 Markdown section skeleton（冻结来源：`docs/2026-04-18-d16-d17-supplement-design-v2.md` 第 3.6 节）：`本轮外部冲击总览` / `宏观发布与 jiedu` / `政策 / 地缘 / 风险事件` / `holiday / 时间上下文` / `长文解释与背景补证`
 
 ### 状态判定
 
@@ -1126,7 +1127,7 @@ artifact 在语义上必须覆盖：
 通过的 `D16` 必须证明：
 
 - 它不是脱离 source events 的模糊 essay；
-- 固定 section skeleton 仍有真实内容；
+- 必需的 5 段 Markdown skeleton 不是只形式存在，而是每段都有真实内容支撑；
 - sidecar entries 能回链主文。
 
 ---
@@ -1140,7 +1141,7 @@ artifact 在语义上必须覆盖：
 
 ### 最小必需数据 / 信息
 
-artifact 在语义上必须覆盖全部 v2 必需 block：
+artifact 在语义上必须覆盖 v2 要求的 **8 个因子 block + 必需的 `derived_metrics` block**：
 
 - `equity_indices`
 - `index_futures`
@@ -1176,8 +1177,8 @@ artifact 在语义上必须覆盖全部 v2 必需 block：
 
 ### 状态判定
 
-- `available`：所有必需语义 block 都被表示出来，且整张板子真实可用于 global regime 判断；
-- `partial`：板子是真实的，但某些必需 block 仍不完整、未收口或依赖 proxy；
+- `available`：8 个因子 block + 必需的 `derived_metrics` block 都被表示出来，且整张板子真实可用于 global regime 判断；
+- `partial`：板子是真实的，但某些必需因子 block 或 `derived_metrics` block 仍不完整、未收口或依赖 proxy；
 - `source_gap`：批准链无法维持一张可用因子板；
 - `not_applicable`：不允许作为普通 A 股前线路径常态状态。
 
@@ -1186,7 +1187,7 @@ artifact 在语义上必须覆盖全部 v2 必需 block：
 通过的 `D17` 必须证明：
 
 - 它仍是一张 factor board，而不是 loose global summary；
-- 8 个必需语义 block 都清晰存在；
+- 8 个必需因子 block + 必需的 `derived_metrics` block 都清晰存在；
 - relative-value factors 是从真实落盘事实本地派生出来的；
 - 像 DXY history exactness、backup weakness 这种 unresolved 点会被诚实暴露，不会被隐藏。
 
