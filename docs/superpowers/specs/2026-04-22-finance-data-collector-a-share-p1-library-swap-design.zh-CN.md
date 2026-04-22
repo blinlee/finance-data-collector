@@ -105,8 +105,9 @@
 
 `D6` 在 A 股 phase-1 里是强制 **Level-1** 验收维度。
 
-它运行时可以诚实返回 `partial`、`source_gap` 或 `runtime_failed`，
-但**不能**在设计上被降级成“以后再说”的软目标。
+在 artifact-state 层，它可以诚实返回 `partial` 或 `source_gap`。
+执行过程中仍可能出现 runtime failure，但在本 spec 中这类情况归入运行诊断语义，不单独作为冻结的 artifact-state 标签。
+`D6` **不能**在设计上被降级成“以后再说”的软目标。
 
 ---
 
@@ -674,7 +675,7 @@ artifact 在语义上必须覆盖：
 
 - 目标排名 / 人气类信号；
 - 市场宽度 / breadth 指标；
-- 基于已落盘事实的 derived heat interpretation。
+- 必需的 `derived_metrics` block；若其中产出非空 derived heat interpretation，必须可追溯到已落盘事实。
 
 ### 目标库链
 
@@ -689,8 +690,8 @@ artifact 在语义上必须覆盖：
 
 ### 状态判定
 
-- `available`：目标 heat 与 market breadth 都成立，derived interpretation 也有依据；
-- `partial`：只拿到了 heat 或 breadth 其中一侧；
+- `available`：目标 heat 与 market breadth 都成立，且必需的 `derived_metrics` block 存在；若其中有非空 derived interpretation，也必须有事实依据；
+- `partial`：只拿到了 heat 或 breadth 其中一侧，或缺少必需的 `derived_metrics` block；
 - `source_gap`：批准链拿不到可用 heat 语义；
 - `not_applicable`：不应成为 A 股前线路径常态状态。
 
@@ -700,7 +701,8 @@ artifact 在语义上必须覆盖：
 
 - 它不是把成交额代理改名成 heat；
 - breadth 与 target heat 同时可见；
-- derived heat 可选，但存在时必须诚实。
+- `derived_metrics` block 是必需的；
+- 非空 derived heat 输出在 phase-1 中可以是可选增强，但一旦存在必须诚实。
 
 ---
 
@@ -1203,7 +1205,8 @@ artifact 在语义上必须覆盖 v2 要求的 **8 个因子 block + 必需的 `
 4. `partial` 可以接受，但必须是“真实但不完整”；
 5. `source_gap` 表示目标本应支持，但批准 provider 链没能拿到足够 truth；
 6. digest 维度必须同时有可读主文和可 drill-down 的证据；
-7. structured 维度必须保住必需语义 block，即便某些叶子为空。
+7. structured 维度必须保住必需语义 block，即便某些叶子为空；
+8. 本 spec 冻结的 artifact-state 词汇表只有 `available` / `partial` / `source_gap` / `not_applicable`；运行时执行失败可以出现在诊断层，但不单独作为这里的 artifact-state 标签。
 
 ---
 

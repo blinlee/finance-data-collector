@@ -107,8 +107,9 @@ It therefore does not carry a per-dimension “current drift” section.
 
 `D6` is mandatory **Level-1** acceptance in A-share phase-1.
 
-It may honestly return `partial`, `source_gap`, or `runtime_failed` at runtime.
-It may **not** be strategically downgraded out of the core delivery target.
+At the artifact-state level, it may honestly return `partial` or `source_gap`.
+Operational execution failures may still happen during a run, but in this spec they are treated as runtime diagnostics rather than a separate frozen artifact-state label.
+`D6` may **not** be strategically downgraded out of the core delivery target.
 
 ---
 
@@ -676,7 +677,7 @@ Minimum required facts include:
 
 - target ranking or popularity-style signal;
 - market-wide breadth or width indicators;
-- derived heat interpretation that is explicitly traceable to the landed facts.
+- a required `derived_metrics` block whose non-null derived heat interpretation, when produced, is explicitly traceable to the landed facts.
 
 ### Target provider chain
 
@@ -691,8 +692,8 @@ Minimum required facts include:
 
 ### Honest-state rules
 
-- `available`: target heat and market breadth are both present, and derived interpretation is grounded in those facts.
-- `partial`: only one side of the heat/breadth picture is usable.
+- `available`: target heat and market breadth are both present, the required `derived_metrics` block is present, and any non-null derived interpretation is grounded in those facts.
+- `partial`: only one side of the heat/breadth picture is usable, or the required `derived_metrics` block is missing.
 - `source_gap`: the approved routes do not yield usable heat semantics.
 - `not_applicable`: not expected for the A-share frontline path.
 
@@ -702,7 +703,8 @@ A passing `D8` implementation must prove:
 
 - it is not just a turnover proxy renamed as “heat”; 
 - breadth and target heat are both visible;
-- derived heat output is optional but must be honest when present.
+- the `derived_metrics` block is mandatory;
+- non-null derived heat output is phase-1 optional but must be honest when present.
 
 ---
 
@@ -1205,6 +1207,7 @@ The following rules apply across all dimensions:
 5. `source_gap` means the target should be supported, but the approved provider chain failed to produce enough truth.
 6. Digest dimensions must have both readable digest value and drill-down evidence.
 7. Structured dimensions must preserve the required semantic blocks even when some leaves are empty.
+8. The frozen artifact-state vocabulary in this spec is `available` / `partial` / `source_gap` / `not_applicable`; runtime execution failures may appear in operational diagnostics, but are not a separate artifact-state label here.
 
 ---
 
