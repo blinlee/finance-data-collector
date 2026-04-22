@@ -7,6 +7,28 @@
 - 范围类型：仅 A 股 phase-1、v2 对齐、以换库 / provider 替换为核心
 - 语言说明：英文版是执行真源；本文是中文镜像，供审阅与沟通
 
+## 0. 本轮目的与背景
+
+本轮工作开始时，**其实已经做完过一轮开发**。
+
+问题不在于“完全没做”，而在于那一轮做完之后发现了本 spec 现在要纠正的核心问题：
+
+- 库和 provider 链路使用得很乱；
+- 多个维度没有按冻结的 v2 标准技术栈来做，而是混入了漂移出来的本地习惯或错误选型；
+- 有些 runtime 路径在结构上看起来像完成了，但并没有达到“真实、正确、新鲜、可联网核验”的标准。
+
+所以，这份 spec 的目的不是重新发明一个新产品，
+而是把 **A 股 phase-1 的实现重新拉回到批准标准上**，重点做四件事：
+
+1. 明确纠正错误的库 / provider 使用；
+2. 明确区分 **彻底删除重构** 和 **保留骨架补丁修复** 的维度，避免开发时再次混淆；
+3. 冻结每个维度的最小数据、落盘方式与 honest-state 规则；
+4. 统一验收基线：数据必须 **真实、正确、新鲜、联网核验通过，且绝不允许用占位符糊弄**。
+
+应把这份文档理解为：**下一轮 A 股 phase-1 构建的纠偏 + 冻结 spec**，不是从零开始的 greenfield 产品宣讲稿。
+
+***
+
 ## 1. 文档角色
 
 这份 spec 定义的是 **A 股 phase-1 运行时刷新** 的正式实现目标。
@@ -28,7 +50,7 @@
 
 > 这轮核心就是 **换库 + 修正维度 truth**，并在尽量不动外壳的前提下把 runtime 拉回 v2 轨道。
 
----
+***
 
 ## 2. 真源层级
 
@@ -48,7 +70,7 @@
 - 代码不能反过来推翻冻结文档；
 - 如果本 spec 必须偏离 v2 外层 contract，必须显式写成 override，不能静默修改。
 
----
+***
 
 ## 3. 已批准的设计约束
 
@@ -109,7 +131,7 @@
 执行过程中仍可能出现 runtime failure，但在本 spec 中这类情况归入运行诊断语义，不单独作为冻结的 artifact-state 标签。
 `D6` **不能**在设计上被降级成“以后再说”的软目标。
 
----
+***
 
 ## 4. 范围与非目标
 
@@ -141,7 +163,7 @@
 
 如果不能，它就不应成为本 spec 的设计主线。
 
----
+***
 
 ## 5. 兼容策略与显式 Override
 
@@ -185,13 +207,33 @@ A 股 phase-1 默认继续把 v2 外层 contract 家族当兼容基线：
 
 除此之外，不默认授权其他 contract 偏离。
 
----
+***
 
-## 6. 实施分组与验收层级
+## 6. 实施分组、执行动作与验收层级
 
-### 6.1 重写组
+### 6.1 为什么要写这一节
 
-以下维度按目标态重写处理：
+这一节的目的就是**消灭实现歧义**。
+本工作流里，每个维度只能被分到一种执行动作里：
+
+1. `full_rebuild` —— 退役 / 删除旧实现路径，按冻结目标重新搭；
+2. `retain_and_patch` —— 保留当前有价值骨架，逐项审 required blocks / fields / provider truth，把缺的和错的补齐；
+3. `boundary_only` —— 保留维度槽位和诚实边界，但不伪装成前线已交付。
+
+开发过程中**不能**因为“补起来麻烦”就把一个 `retain_and_patch` 维度临时改成 `full_rebuild`。
+如果分组要变，必须回到设计层显式改口径。
+
+### 6.2 彻底删除重构组（`full_rebuild`）
+
+这些维度必须按 **删除 / 退役旧实现，重新构建** 的方式处理。
+原因很直接：当前实现距离冻结目标已经足够远，再在旧路径上修修补补，反而更容易把开发带偏。
+
+默认开发指令：
+- 不要把旧 provider 路径当作可靠起点；
+- 直接按冻结目标重建 provider chain 和 artifact semantics；
+- 只有当局部代码片段明确服务于新目标且不会把旧漂移带回来时，才允许复用。
+
+维度如下：
 
 - `D1`
 - `D2`
@@ -205,9 +247,18 @@ A 股 phase-1 默认继续把 v2 外层 contract 家族当兼容基线：
 - `D14`
 - `D15`
 
-### 6.2 修补组
+### 6.3 保留骨架补丁修复组（`retain_and_patch`）
 
-以下维度保留已有价值骨架，但必须修回到 v2 truth：
+这些维度属于 **功能形态已经比较接近目标，不应从零推倒重来** 的组。
+对它们，正确动作是保留现有骨架，然后逐项检查还有哪些 required blocks / fields / provider 用法缺失或错误，再补齐和修正。
+
+默认开发指令：
+- 只要当前骨架在语义上已经接近目标，就保留它；
+- 逐项审 required blocks、required fields、section skeleton、provider chain、honesty states；
+- 缺字段补字段，缺 block 补 block，provider 用错就修 provider；
+- 除非证明现有骨架不可用，否则不要把这些维度升级成 full rewrite。
+
+维度如下：
 
 - `D7`
 - `D10`
@@ -215,13 +266,45 @@ A 股 phase-1 默认继续把 v2 外层 contract 家族当兼容基线：
 - `D16`
 - `D17`
 
-### 6.3 边界组
+### 6.4 边界组（`boundary_only`）
 
 - `D13`
 
 `D13` 仍保留在完整维度词汇表里，但在 A 股 phase-1 中不是前线交付对象，不能伪装成已完成覆盖。
 
-### 6.4 验收层级
+### 6.5 逐维度执行动作总表
+
+| 维度 | Action | 开发指令 |
+|---|---|---|
+| `D1` | `full_rebuild` | 删除 / 退役旧 quote path，按批准 provider chain 重建 snapshot 路线 |
+| `D2` | `full_rebuild` | 删除 / 退役旧 price-window path，干净重建 recent bars + intraday 语义 |
+| `D3` | `full_rebuild` | 删除 / 退役旧 fundamentals path，重建 issuer/profile/reporting 语义 |
+| `D4` | `full_rebuild` | 删除 / 退役旧 valuation path，重建 valuation/profitability/growth/cashflow 这四块 |
+| `D5` | `full_rebuild` | 删除 / 退役旧 positioning path，重建 industry/board/concept/peer 语义 |
+| `D6` | `full_rebuild` | 删除 / 退役旧 fund-flow path，重建 security/sector/major-order 三层资金流 truth |
+| `D7` | `retain_and_patch` | 保留 market-structure 骨架，逐项审 6 个 required sub-meanings，并补齐缺块 / 缺字段 / provider truth |
+| `D8` | `full_rebuild` | 删除 / 退役旧 heat path，重建 heat-rank/breadth/derived-metrics truth |
+| `D9` | `full_rebuild` | 删除 / 退役旧 news digest path，围绕真实 target-facing retrieval 重建 digest + event index |
+| `D10` | `retain_and_patch` | 保留 research-digest 骨架，补 report/rating/forecast 字段与 sidecar truth |
+| `D11` | `full_rebuild` | 删除 / 退役旧 sentiment path，基于真实文本证据重建 topic-first digest + structured sidecar |
+| `D12` | `retain_and_patch` | 保留 metadata family，审 A 股相关 blocks，并补 metadata 字段 / contract 缺口 |
+| `D13` | `boundary_only` | 只保留维度槽位和诚实边界，不做前线交付伪装 |
+| `D14` | `full_rebuild` | 删除 / 退役旧 benchmark path，重建 A 股内部 benchmark/breadth truth |
+| `D15` | `full_rebuild` | 删除 / 退役旧 linkage path，按 applicability-first 逻辑重建可转债联动语义 |
+| `D16` | `retain_and_patch` | 保留 digest/sidecar 骨架，补固定 section skeleton、anchors 和缺失 external-event 字段 |
+| `D17` | `retain_and_patch` | 保留 factor-board 骨架，补 required blocks、provider truth 和 derived factor 覆盖 |
+
+### 6.6 验收层级（仅用于规划与 review 顺序，不代表质量高低）
+
+这些层级**不是不同质量档位**。
+全部维度都共用同一条全局通过线：数据必须真实、正确、新鲜、联网核验、禁止占位符作弊。
+
+之所以分层，只是为了让计划编排和 review 更顺：
+
+- Level 1 = 核心结构化 runtime 面；
+- Level 2 = digest-first 维度，需要同时看 Markdown 主文和 drill-down 证据；
+- Level 3 = 最容易在适用性 / 语义边界上作弊的维度；
+- Level 4 = 只看边界诚实。
 
 #### Level 1 —— 硬核心 runtime 验收
 
@@ -260,7 +343,7 @@ A 股 phase-1 默认继续把 v2 外层 contract 家族当兼容基线：
 
 这个维度只要求边界诚实，禁止假完成。
 
----
+***
 
 ## 7. 逐维度冻结的统一纪律
 
@@ -275,7 +358,7 @@ A 股 phase-1 默认继续把 v2 外层 contract 家族当兼容基线：
 
 本 spec 刻意不添加第 7 个“现状漂移”问题。
 
----
+***
 
 ## 8. 逐维度冻结说明
 
@@ -335,7 +418,7 @@ artifact 在语义上必须覆盖：
 - 非交易时段是显式表达，而不是伪造活跃行情；
 - `status/read/explain` 能追到 provider 与观测时间。
 
----
+***
 
 ## 8.2 D2 —— Price Window
 
@@ -388,7 +471,7 @@ artifact 在语义上必须覆盖：
 - intraday 有则落地，无则诚实报缺；
 - derived metrics 来自真实落盘 bar，而不是代表性假 payload。
 
----
+***
 
 ## 8.3 D3 —— Fundamentals
 
@@ -419,7 +502,7 @@ artifact 在语义上必须覆盖：
 ### 目标库链
 
 - **Primary**：`akshare`
-- **Fallback**：`mx-data` + `adata`
+- **Fallback**：`adata`
 - **Blocker**：拿不到 profile + reporting-aware financials 组合
 
 ### artifact 落点
@@ -429,8 +512,8 @@ artifact 在语义上必须覆盖：
 
 ### 状态判定
 
-- `available`：profile、reporting_meta、headline financials 都成立；
-- `partial`：profile 有，但财务深度或 reporting_meta 明显不足；
+- `available`：profile、reporting\_meta、headline financials 都成立；
+- `partial`：profile 有，但财务深度或 reporting\_meta 明显不足；
 - `source_gap`：批准链拿不到可用基本面包；
 - `not_applicable`：仅对确实不具备发行人语义的目标类适用。
 
@@ -442,7 +525,7 @@ artifact 在语义上必须覆盖：
 - 报告期上下文明确；
 - 下游能区分 profile truth 和 financial truth。
 
----
+***
 
 ## 8.4 D4 —— Valuation Ratios
 
@@ -495,7 +578,7 @@ artifact 在语义上必须覆盖：
 - ratio truth 可回溯到批准 provider family；
 - 缺块会诚实报缺，不会拿 placeholder 填平。
 
----
+***
 
 ## 8.5 D5 —— Industry / Board / Concept
 
@@ -526,7 +609,7 @@ artifact 在语义上必须覆盖：
 ### 目标库链
 
 - **Primary**：`adata`
-- **Fallback**：`akshare` + `mx-xuangu`
+- **Fallback**：`akshare`
 - **Blocker**：拿不到可用的板块 / 概念定位包
 
 ### artifact 落点
@@ -536,7 +619,7 @@ artifact 在语义上必须覆盖：
 
 ### 状态判定
 
-- `available`：行业、板块 / 主题、peer_context 都成立，且概念在支持时可见；
+- `available`：行业、板块 / 主题、peer\_context 都成立，且概念在支持时可见；
 - `partial`：行业 / 板块有，但概念或 peer context 明显弱；
 - `source_gap`：批准链拿不到可用定位包；
 - `not_applicable`：不应成为 A 股前线路径常态状态。
@@ -549,7 +632,7 @@ artifact 在语义上必须覆盖：
 - 概念缺失会诚实表达；
 - peer context 足够结构化，能支撑后续比较分析。
 
----
+***
 
 ## 8.6 D6 —— Fund Flow
 
@@ -579,7 +662,7 @@ artifact 在语义上必须覆盖：
 ### 目标库链
 
 - **Primary**：`adata`
-- **Fallback**：`akshare` + `mx-data`
+- **Fallback**：`akshare`
 - **Blocker**：两条链都拿不到可用 security-flow artifact
 
 ### artifact 落点
@@ -590,7 +673,7 @@ artifact 在语义上必须覆盖：
 ### 状态判定
 
 - `available`：三大语义 block 都成立；
-- `partial`：只成立了 1~2 个 block，没有形成完整三块资金流视图；
+- `partial`：只成立了 1\~2 个 block，没有形成完整三块资金流视图；
 - `source_gap`：批准链都拿不到可用 artifact；
 - `not_applicable`：不允许作为 A 股 phase-1 前线语义的战略性降级。
 
@@ -603,7 +686,7 @@ artifact 在语义上必须覆盖：
 - 个股、板块、大单三层语义是分开的；
 - 缺口是诚实暴露，而不是被降级隐藏。
 
----
+***
 
 ## 8.7 D7 —— Market Structure
 
@@ -651,7 +734,7 @@ artifact 在语义上必须保住 v2 冻结的 6 个子语义：
 - 6 个冻结子语义仍然可见；
 - 空子区块是显式的，不会被静默删掉。
 
----
+***
 
 ## 8.8 D8 —— Market Heat
 
@@ -704,7 +787,7 @@ artifact 在语义上必须覆盖：
 - `derived_metrics` block 是必需的；
 - 非空 derived heat 输出在 phase-1 中可以是可选增强，但一旦存在必须诚实。
 
----
+***
 
 ## 8.9 D9 —— News / Events Digest
 
@@ -761,7 +844,7 @@ artifact 在语义上必须覆盖：
 - sidecar 能回链主文；
 - 条目存在来自真实 retrieval，而不是 representative default。
 
----
+***
 
 ## 8.10 D10 —— Research Digest
 
@@ -820,7 +903,7 @@ artifact 在语义上必须覆盖：
 - sidecar 能支持机构 / 日期 / 评级粒度查询；
 - 它没有退化成下游不可钻取的一段泛化总结。
 
----
+***
 
 ## 8.11 D11 —— Sentiment Digest
 
@@ -881,7 +964,7 @@ artifact 在语义上必须覆盖：
 - topics 真从文本里长出来；
 - source coverage 与 uncertainty 都可见。
 
----
+***
 
 ## 8.12 D12 —— Event / Rule Metadata
 
@@ -930,7 +1013,7 @@ artifact 在语义上必须保住 v2 contract 家族：
 - A 股相关 block 真有内容；
 - 期货专属 block 的空值是诚实处理，不是假填。
 
----
+***
 
 ## 8.13 D13 —— Commodity Special
 
@@ -961,7 +1044,7 @@ artifact 在语义上必须保住 v2 contract 家族：
 
 通过的 A 股 phase-1 实现只需证明：`D13` 的边界被诚实保留，没有被伪装成已交付覆盖。
 
----
+***
 
 ## 8.14 D14 —— Internal Benchmark / Breadth
 
@@ -1015,7 +1098,7 @@ artifact 在语义上必须覆盖：
 - 它没有坍塌成 D17 式全球 regime 内容；
 - breadth 与 benchmark 语义同时可见。
 
----
+***
 
 ## 8.15 D15 —— Convertible Bond Linkage
 
@@ -1067,7 +1150,7 @@ artifact 在语义上必须覆盖：
 - mapping existence 是显式可见的；
 - source weakness 不会被 `not_applicable` 掩盖。
 
----
+***
 
 ## 8.16 D16 —— External Macro / Geopolitical Context
 
@@ -1132,7 +1215,7 @@ artifact 在语义上必须覆盖：
 - 必需的 5 段 Markdown skeleton 不是只形式存在，而是每段都有真实内容支撑；
 - sidecar entries 能回链主文。
 
----
+***
 
 ## 8.17 D17 —— Global Regime / Factor Board
 
@@ -1143,7 +1226,7 @@ artifact 在语义上必须覆盖：
 
 ### 最小必需数据 / 信息
 
-artifact 在语义上必须覆盖 v2 要求的 **8 个因子 block + 必需的 `derived_metrics` block**：
+artifact 在语义上必须覆盖 v2 要求的 **8 个因子 block + 必需的** **`derived_metrics`** **block**：
 
 - `equity_indices`
 - `index_futures`
@@ -1193,7 +1276,7 @@ artifact 在语义上必须覆盖 v2 要求的 **8 个因子 block + 必需的 `
 - relative-value factors 是从真实落盘事实本地派生出来的；
 - 像 DXY history exactness、backup weakness 这种 unresolved 点会被诚实暴露，不会被隐藏。
 
----
+***
 
 ## 9. 跨维度 Honest Rules
 
@@ -1208,19 +1291,36 @@ artifact 在语义上必须覆盖 v2 要求的 **8 个因子 block + 必需的 `
 7. structured 维度必须保住必需语义 block，即便某些叶子为空；
 8. 本 spec 冻结的 artifact-state 词汇表只有 `available` / `partial` / `source_gap` / `not_applicable`；运行时执行失败可以出现在诊断层，但不单独作为这里的 artifact-state 标签。
 
----
+***
 
 ## 10. 通用验收纪律
 
-### 10.1 Provider truth
+### 10.1 全维度统一通过线
+
+不论属于哪个组、哪个 level，全部维度都必须通过同一条验收基线：
+
+- 数据必须 **真实**；
+- 数据必须 **正确**；
+- 数据必须 **新鲜，属于当前 run 的事实**；
+- 验收必须包含 **联网核验**，要对照当前 provider 实时响应或当前公共网页 / 来源证据；
+- placeholder、sample、representative、scaffold、旧 run 复制 payload，统统不算数。
+
+### 10.2 Provider truth 与联网核验
 
 验收必须确认 artifact 来自批准的 provider family 或显式允许的 fallback。
+而且这一步必须是**联网完成**的：不能只看本地 shape 好不好看，必须核对当前 provider 响应或当前公开来源证据。
 
-### 10.2 Artifact truth
+### 10.3 Artifact truth 与正确性
 
-验收必须确认 artifact 真回答了该维度问题，而不是空壳、representative payload 或改名 placeholder。
+验收必须确认 artifact 真回答了该维度问题，而不是空壳、representative payload、陈旧结果复用或改名 placeholder。
 
-### 10.3 Downstream usability
+### 10.4 新鲜度纪律
+
+验收必须验证 freshness，而不只是验证结构完整。
+一个 payload 不能因为“看起来很完整”就通过。
+如果当前 run 不能证明自己的时间锚点和 live-source 证据，它就不是通过品。
+
+### 10.5 Downstream usability
 
 验收必须确认：
 
@@ -1228,16 +1328,17 @@ artifact 在语义上必须覆盖 v2 要求的 **8 个因子 block + 必需的 `
 - `read` / `explain` 仍有意义；
 - 后续 packet / snapshot / report 流程可以消费它，而不需要重新发明 substrate 语义。
 
-### 10.4 Anti-cheating
+### 10.6 Anti-cheating
 
 以下情况一律不算通过：
 
 - 空 scaffold digest；
 - 零值占位被当作 live data；
 - 仅凭文件存在就标 `available`；
+- 旧 payload 冒充当前 run 的新鲜 truth；
 - 字段名看似相近、实则语义错误的 artifact。
 
----
+***
 
 ## 11. 一句话收口
 

@@ -7,6 +7,28 @@
 - Scope type: A-share-only phase-1, v2-aligned library/provider replacement
 - Language: English is the execution source of truth
 
+## 0. Purpose and Background
+
+This workstream starts **after one full development round already happened**.
+
+That first round proved the project can produce artifacts and runtime flows, but it also exposed the main problem this spec is trying to correct:
+
+- libraries and provider chains were used inconsistently;
+- several dimensions were implemented against the wrong technical stack or against drifted local habits instead of the frozen v2 standard;
+- some runtime paths looked structurally complete while still failing the standard of real, correct, fresh, network-verifiable data.
+
+So the purpose of this spec is not to invent a new product from zero.
+It is to **pull the A-share phase-1 implementation back onto the approved standard** by doing four things:
+
+1. explicitly correcting wrong library/provider usage;
+2. clearly separating **full rebuild** dimensions from **retain-and-patch** dimensions so implementation cannot drift again;
+3. freezing per-dimension minimum data, landing shape, and honesty rules;
+4. enforcing one universal acceptance baseline: the data must be **real, correct, fresh, network-validated, and never padded with placeholders**.
+
+Read this document as a **correction-and-freeze spec for the next A-share phase-1 build cycle**, not as a fresh greenfield product pitch.
+
+---
+
 ## 1. Document Role
 
 This spec defines the approved implementation target for the **A-share phase-1** runtime refresh.
@@ -189,11 +211,31 @@ No other contract deviation is authorized by default.
 
 ---
 
-## 6. Delivery Groups and Acceptance Tiers
+## 6. Delivery Groups, Execution Actions, and Acceptance Tiers
 
-### 6.1 Rewrite Group
+### 6.1 Why this section exists
 
-These dimensions are treated as target-state rewrites for A-share phase-1 semantics:
+This section exists to remove implementation ambiguity.
+In this workstream, every dimension must be assigned to exactly one execution action:
+
+1. `full_rebuild` — retire/delete the old runtime implementation path and rebuild from the frozen v2 target semantics;
+2. `retain_and_patch` — keep the current useful skeleton, audit the required v2 blocks/fields/provider truth, and patch what is missing or wrong;
+3. `boundary_only` — keep the dimension slot and its honesty boundary, but do not fake frontline delivery.
+
+Developers must **not** freely switch a dimension from `retain_and_patch` to `full_rebuild` during implementation just because patching feels inconvenient.
+If the assigned action proves wrong, that needs an explicit design note.
+
+### 6.2 Full Rebuild Group (`full_rebuild`)
+
+These dimensions must be treated as **delete/retire old implementation and rebuild cleanly**.
+The reason is simple: the current implementation is far enough from the frozen target that “patching a little” would create more confusion than value.
+
+Default developer instruction:
+- do not trust the old provider path as the starting point;
+- rebuild the provider chain and artifact semantics from the frozen target;
+- only reuse local code fragments when they clearly serve the new target and do not drag old drift with them.
+
+Dimensions:
 
 - `D1`
 - `D2`
@@ -207,9 +249,18 @@ These dimensions are treated as target-state rewrites for A-share phase-1 semant
 - `D14`
 - `D15`
 
-### 6.2 Repair Group
+### 6.3 Retain-and-Patch Group (`retain_and_patch`)
 
-These dimensions keep existing useful skeletons but must be repaired to match v2 truth:
+These dimensions are **already close enough in structure or semantics** that we should not restart them from zero.
+For these dimensions, the job is to keep the current skeleton, check whether required blocks/fields/provider usage are still missing or wrong, and then patch them until they match the frozen target.
+
+Default developer instruction:
+- keep the current skeleton if it is semantically near target;
+- audit required blocks, required fields, section skeletons, provider chains, and honesty states one by one;
+- fill missing fields, add missing blocks, and correct wrong provider usage;
+- do not turn these dimensions into full rewrites unless the retained skeleton is proven unusable.
+
+Dimensions:
 
 - `D7`
 - `D10`
@@ -217,13 +268,45 @@ These dimensions keep existing useful skeletons but must be repaired to match v2
 - `D16`
 - `D17`
 
-### 6.3 Boundary Group
+### 6.4 Boundary Group (`boundary_only`)
 
 - `D13`
 
 `D13` remains part of the full dimension vocabulary, but for A-share phase-1 it is a boundary dimension and must not be faked into frontline coverage.
 
-### 6.4 Acceptance tiers
+### 6.5 Per-dimension execution action map
+
+| Dimension | Action | Implementation instruction |
+|---|---|---|
+| `D1` | `full_rebuild` | delete/retire the old quote path and rebuild the snapshot route around the approved provider chain |
+| `D2` | `full_rebuild` | delete/retire the old price-window path and rebuild recent bars + intraday semantics cleanly |
+| `D3` | `full_rebuild` | delete/retire the old fundamentals path and rebuild issuer/profile/reporting semantics from the approved chain |
+| `D4` | `full_rebuild` | delete/retire the old valuation path and rebuild the required valuation/profitability/growth/cashflow blocks |
+| `D5` | `full_rebuild` | delete/retire the old positioning path and rebuild industry/board/concept/peer semantics |
+| `D6` | `full_rebuild` | delete/retire the old fund-flow path and rebuild security/sector/major-order flow truth |
+| `D7` | `retain_and_patch` | keep the existing market-structure skeleton, audit the six required sub-meanings, and patch missing fields/blocks/provider truth |
+| `D8` | `full_rebuild` | delete/retire the old heat path and rebuild heat-rank/breadth/derived-metrics truth cleanly |
+| `D9` | `full_rebuild` | delete/retire the old news digest path and rebuild digest + event index around real target-facing retrieval |
+| `D10` | `retain_and_patch` | keep the existing research-digest skeleton, then patch missing report/rating/forecast fields and sidecar truth |
+| `D11` | `full_rebuild` | delete/retire the old sentiment path and rebuild topic-first digest + structured sidecar from real text evidence |
+| `D12` | `retain_and_patch` | keep the existing metadata family, audit A-share-relevant blocks, and patch missing metadata fields/contract gaps |
+| `D13` | `boundary_only` | keep the vocabulary slot and honest non-frontline treatment only |
+| `D14` | `full_rebuild` | delete/retire the old benchmark path and rebuild A-share-internal benchmark/breadth truth |
+| `D15` | `full_rebuild` | delete/retire the old linkage path and rebuild applicability-first convertible linkage semantics |
+| `D16` | `retain_and_patch` | keep the existing digest/sidecar skeleton, then patch the fixed section skeleton, anchors, and missing external-event fields |
+| `D17` | `retain_and_patch` | keep the existing factor-board skeleton, then patch missing required blocks, provider truth, and derived factor coverage |
+
+### 6.6 Acceptance tiers (planning and review order only)
+
+These tiers do **not** mean different quality bars.
+All dimensions still share the same global pass/fail baseline: real data, correct data, fresh data, network validation, and no placeholder cheating.
+
+The tiers exist only to make planning and review easier by grouping dimensions by **failure mode and review method**:
+
+- Level 1 = core structured runtime surfaces;
+- Level 2 = digest-first dimensions that require both readable Markdown and drill-down evidence;
+- Level 3 = dimensions where applicability/semantic cheating is the main risk;
+- Level 4 = boundary honesty only.
 
 #### Level 1 — hard core runtime acceptance
 
@@ -1213,15 +1296,32 @@ The following rules apply across all dimensions:
 
 ## 10. General Acceptance Discipline
 
-### 10.1 Provider truth
+### 10.1 Global pass/fail baseline for every dimension
+
+Every dimension, regardless of group or tier, must satisfy the same acceptance baseline:
+
+- the data must be **real**;
+- the data must be **correct**;
+- the data must be **fresh for the current run**;
+- acceptance must include **live network-backed verification** against current provider responses or current public-web/source evidence;
+- placeholder, sample, representative, scaffold, or copied-old-run payloads do **not** count.
+
+### 10.2 Provider truth and live network validation
 
 Acceptance must verify that the artifact came from the approved provider family or an explicitly allowed fallback.
+That verification must be network-backed during acceptance: the team must check live provider responses or live public evidence rather than trusting local shape alone.
 
-### 10.2 Artifact truth
+### 10.3 Artifact truth and correctness
 
-Acceptance must verify that the artifact answers the dimension question with real facts instead of shells, representative payloads, or renamed placeholders.
+Acceptance must verify that the artifact answers the dimension question with correct facts instead of shells, representative payloads, stale copied results, or renamed placeholders.
 
-### 10.3 Downstream usability
+### 10.4 Freshness discipline
+
+Acceptance must verify freshness, not just structure.
+A payload is not acceptable merely because it looks complete.
+If the run cannot show current-run time anchoring and live-source evidence, it is not a passing artifact.
+
+### 10.5 Downstream usability
 
 Acceptance must verify that:
 
@@ -1229,13 +1329,14 @@ Acceptance must verify that:
 - `read`/`explain` remain meaningful;
 - the artifact is usable by later packet/snapshot/report flows without inventing new substrate semantics.
 
-### 10.4 Anti-cheating rule
+### 10.6 Anti-cheating rule
 
 The following do **not** count as passing:
 
 - empty scaffold digests;
 - zero-valued placeholders presented as live data;
 - fake “available” states derived from file presence alone;
+- stale payloads presented as fresh current-run truth;
 - semantically wrong artifacts with field names that only look similar.
 
 ---
