@@ -450,6 +450,7 @@ git commit -m "feat: rebuild D17 factor board truth chain"
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d12_event_rule_metadata.py`
 - Create: `src/finance_data_collector/dimensions/d13_commodity_special.py`
+- Modify: `src/finance_data_collector/dimensions/__init__.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
 - Modify: `src/finance_data_collector/runtime/explain.py`
@@ -476,7 +477,7 @@ Expected: FAIL because D13 is still inline and D12 still carries legacy drift.
 
 - [ ] **Step 3: Rebuild D12 and create the D13 module**
 
-Keep D12 strictly metadata/rule-oriented and move D13 out of the runtime inline helper into a first-class builder that emits the V3-minimum contract for current scope.
+Keep D12 strictly metadata/rule-oriented and move D13 out of the runtime inline helper into a first-class builder that emits the V3-minimum contract for current scope. Update `dimensions/__init__.py` in the same task so D13 has an explicit module-level home and no D11 export path can reappear implicitly.
 
 - [ ] **Step 4: Re-run targeted tests**
 
@@ -487,7 +488,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d12_event_rule_metadata.py src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/explain.py tests/dimensions/test_d12_event_rule_metadata.py tests/dimensions/test_d13_commodity_special.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py
+git add src/finance_data_collector/dimensions/d12_event_rule_metadata.py src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/dimensions/__init__.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/explain.py tests/dimensions/test_d12_event_rule_metadata.py tests/dimensions/test_d13_commodity_special.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py
 git commit -m "feat: rebuild D12 and formalize D13 builder"
 ```
 
@@ -669,7 +670,50 @@ git add src/finance_data_collector/dimensions/d13_commodity_special.py src/finan
 git commit -m "feat: rebuild D13 to D15 special dimensions"
 ```
 
-### Task 13: Rebuild the runtime consumer chain, handoff truth, and CLI messaging
+### Task 13: Realign shared provider registry and governance truth
+
+**Files:**
+- Modify: `src/finance_data_collector/providers/registry.py`
+- Modify: `src/finance_data_collector/providers/governance.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `tests/providers/test_runtime_routes.py`
+- Modify: `tests/providers/test_governance.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
+- Modify: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
+
+- [ ] **Step 1: Write failing tests for shared route ownership, attempt evidence, and runtime-state derivation**
+
+Cover:
+- rebuilt dimensions use the intended frozen route families,
+- attempted vs not-attempted remains honest after D11 deletion and D13 promotion,
+- freshness/provenance rules are derived from execution facts rather than stale registry defaults.
+
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py -v`
+
+Expected: FAIL because the shared registry/governance layer still reflects pre-rebuild semantics.
+
+- [ ] **Step 3: Rebuild registry/governance truth logic**
+
+Update shared route ownership, provider-attempt evidence, runtime-state derivation, and freshness/provenance handling so the rebuilt dimensions inherit the correct global truth rules.
+
+- [ ] **Step 4: Re-run targeted tests**
+
+Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py -v`
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/providers/registry.py src/finance_data_collector/providers/governance.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/live_fetch.py tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py docs/audit/2026-04-24-v3-route-proof-matrix.md docs/audit/2026-04-24-v3-acceptance-checklist.md
+git commit -m "feat: realign provider registry and governance truth"
+```
+
+### Task 14: Rebuild the runtime consumer chain, handoff truth, and CLI messaging
 
 **Files:**
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
@@ -721,7 +765,7 @@ git add src/finance_data_collector/runtime/orchestrator.py src/finance_data_coll
 git commit -m "feat: align runtime consumer chain with V3 rebuild truth"
 ```
 
-### Task 14: Run full acceptance, refresh the audit pack, and freeze the rebuild
+### Task 15: Run full acceptance, refresh the audit pack, and freeze the rebuild
 
 **Files:**
 - Modify: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`

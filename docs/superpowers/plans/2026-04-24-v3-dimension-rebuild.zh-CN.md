@@ -271,6 +271,7 @@ git commit -m "feat: rebuild D17 factor board truth chain"
 **Files：**
 - Modify: `src/finance_data_collector/dimensions/d12_event_rule_metadata.py`
 - Create: `src/finance_data_collector/dimensions/d13_commodity_special.py`
+- Modify: `src/finance_data_collector/dimensions/__init__.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
 - Modify: `src/finance_data_collector/runtime/explain.py`
@@ -278,12 +279,13 @@ git commit -m "feat: rebuild D17 factor board truth chain"
 
 - [ ] **Step 1：写失败测试，锁 D12 metadata truth + D13 builder ownership**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
-- [ ] **Step 3：重建 D12，创建 D13 builder，保留当前 scope 的 honest not_applicable 最小契约**
+- [ ] **Step 3：重建 D12，创建 D13 builder，保留当前 scope 的 honest not_applicable 最小契约**  
+同时更新 `dimensions/__init__.py`，让 D13 有正式模块出口，并彻底避免 D11 路径以隐式 export 方式回流。
 - [ ] **Step 4：重跑 targeted tests，应 PASS**
 - [ ] **Step 5：Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d12_event_rule_metadata.py src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/explain.py tests/dimensions/test_d12_event_rule_metadata.py tests/dimensions/test_d13_commodity_special.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py
+git add src/finance_data_collector/dimensions/d12_event_rule_metadata.py src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/dimensions/__init__.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/explain.py tests/dimensions/test_d12_event_rule_metadata.py tests/dimensions/test_d13_commodity_special.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py
 git commit -m "feat: rebuild D12 and formalize D13 builder"
 ```
 
@@ -343,7 +345,33 @@ Run: `pytest tests/dimensions/test_d8_market_heat.py tests/dimensions/test_d9_ne
 
 Run: `pytest tests/dimensions/test_d13_commodity_special.py tests/dimensions/test_d14_index_benchmark.py tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
 
-### Task 13：重建 runtime consumer chain / handoff truth / CLI messaging
+### Task 13：校准共享 provider registry 与 governance truth
+
+**Files：**
+- Modify: `src/finance_data_collector/providers/registry.py`
+- Modify: `src/finance_data_collector/providers/governance.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `tests/providers/test_runtime_routes.py`
+- Modify: `tests/providers/test_governance.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
+- Modify: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
+
+- [ ] **Step 1：写失败测试，锁共享 route ownership / attempt evidence / runtime-state derivation**
+- [ ] **Step 2：跑 targeted tests，看它 fail**  
+Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py -v`
+- [ ] **Step 3：重建 registry/governance truth 逻辑**  
+把共享 route 归属、provider-attempt evidence、runtime-state derivation、freshness/provenance handling 收回到重建后的统一真相。
+- [ ] **Step 4：重跑 targeted tests，应 PASS**
+- [ ] **Step 5：Commit**
+
+```bash
+git add src/finance_data_collector/providers/registry.py src/finance_data_collector/providers/governance.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/live_fetch.py tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py docs/audit/2026-04-24-v3-route-proof-matrix.md docs/audit/2026-04-24-v3-acceptance-checklist.md
+git commit -m "feat: realign provider registry and governance truth"
+```
+
+### Task 14：重建 runtime consumer chain / handoff truth / CLI messaging
 
 **Files：**
 - Modify: `runtime/orchestrator.py` `runtime/handoff.py` `runtime/shared_snapshot.py` `runtime/rule_packet.py` `runtime/readers.py` `runtime/explain.py` `cli.py`
@@ -358,7 +386,7 @@ Run: `pytest tests/dimensions/test_d13_commodity_special.py tests/dimensions/tes
 
 Run: `pytest tests/runtime/test_orchestrator.py tests/runtime/test_explain.py tests/models/test_shared_snapshot.py tests/models/test_rule_packet.py tests/models/test_artifact_index.py tests/cli/test_cli_smoke.py -v`
 
-### Task 14：跑全量验收，回填 audit pack，并冻结本轮重建
+### Task 15：跑全量验收，回填 audit pack，并冻结本轮重建
 
 **Files：**
 - Modify: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
