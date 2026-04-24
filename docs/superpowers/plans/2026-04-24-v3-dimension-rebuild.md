@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Rebuild the current `finance-data-collector` repository around the V3 frozen dimension contract, deleting polluted or fake-complete behavior, removing D11 from this cycle, and restoring runtime outputs that are route-correct, real, fresh, and correct.
+**Goal:** Rebuild `finance-data-collector` around the V3 frozen dimension contract, remove fake-complete / polluted behavior, remove D11 from this cycle, and restore runtime outputs that are route-correct, real, fresh, and honest.
 
-**Architecture:** Execute the work in five layers: Phase 0 audit, decontamination deletion, retain-group rebuild, delete-and-rebuild group restoration, and final acceptance. Replace grouped contract tests with per-dimension truth-oriented tests so each dimension can be rebuilt under TDD without legacy family files forcing dirty compatibility. Keep the runtime/handoff shell only where it still preserves provenance; otherwise rewrite the consumer chain to match V3 and the new dimension truth model.
+**Architecture:** Execute the work in six layers: Phase 0 audit, D11 removal, Phase 1 decontamination for the delete-and-rebuild group, one-dimension-at-a-time rebuild tasks, shared governance/runtime truth realignment, and final acceptance. All retained/rebuilt dimensions get dedicated ownership tests; all delete-and-rebuild dimensions must first prove their old surfaces are removed before new builders are accepted.
 
-**Tech Stack:** Python 3, pytest, existing `finance_data_collector` runtime/provider/model layers, V3 frozen docs, public-source provider integrations already present in the repo (`akshare`, Tencent/Eastmoney public routes, Jin10, FRED, yfinance, existing governance helpers), git.
+**Tech Stack:** Python 3, pytest, existing `finance_data_collector` runtime/provider/model layers, V3 frozen docs, public-source provider integrations already present in the repo (`akshare`, Tencent/Eastmoney public routes, Jin10, FRED, yfinance, governance helpers), git.
 
 ---
 
@@ -14,50 +14,24 @@
 
 ### Audit outputs and acceptance governance
 - Create: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
-  - Master Phase 0 output with one fixed section per dimension: retained assets, deletions, route proof, runtime impact, test impact
 - Create: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
-  - Route/source/freshness proof table for every in-scope dimension
 - Create: `docs/audit/2026-04-24-v3-deletion-matrix.md`
-  - Explicit list of files/functions/tests deleted vs rewritten
 - Create: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
-  - Final acceptance checklist, including a concrete definition of “fresh data” by provider/dimension family
 
 ### Dimension modules
-- Modify: `src/finance_data_collector/dimensions/d1_quote_snapshot.py`
-- Modify: `src/finance_data_collector/dimensions/d2_price_window.py`
-- Modify: `src/finance_data_collector/dimensions/d3_fundamentals.py`
-- Modify: `src/finance_data_collector/dimensions/d4_valuation_ratios.py`
-- Modify: `src/finance_data_collector/dimensions/d5_industry_board_concept.py`
-- Modify: `src/finance_data_collector/dimensions/d6_fund_flow.py`
-- Modify: `src/finance_data_collector/dimensions/d7_market_structure.py`
-- Modify: `src/finance_data_collector/dimensions/d8_market_heat.py`
-- Modify: `src/finance_data_collector/dimensions/d9_news_digest.py`
-- Modify: `src/finance_data_collector/dimensions/d10_research_digest.py`
-- Delete: `src/finance_data_collector/dimensions/d11_sentiment_digest.py`
-- Modify: `src/finance_data_collector/dimensions/d12_event_rule_metadata.py`
-- Create: `src/finance_data_collector/dimensions/d13_commodity_special.py`
-- Modify: `src/finance_data_collector/dimensions/d14_index_benchmark.py`
-- Modify: `src/finance_data_collector/dimensions/d15_convertible_linkage.py`
-- Modify: `src/finance_data_collector/dimensions/d16_external_context.py`
-- Modify: `src/finance_data_collector/dimensions/d17_global_regime_factor_board.py`
+- Retained / rebuilt individually: `d7_market_structure.py`, `d10_research_digest.py`, `d12_event_rule_metadata.py`, `d16_external_context.py`, `d17_global_regime_factor_board.py`
+- Delete-and-rebuild after decontamination: `d1_quote_snapshot.py`, `d2_price_window.py`, `d3_fundamentals.py`, `d4_valuation_ratios.py`, `d5_industry_board_concept.py`, `d6_fund_flow.py`, `d8_market_heat.py`, `d9_news_digest.py`, `d13_commodity_special.py`, `d14_index_benchmark.py`, `d15_convertible_linkage.py`
+- Delete-only this cycle: `d11_sentiment_digest.py`
 - Modify: `src/finance_data_collector/dimensions/__init__.py`
-  - Export the new D13 builder entry point and remove D11 exposure if any is added during the cycle
 
-### Provider and runtime truth chain
+### Provider / runtime truth chain
 - Modify: `src/finance_data_collector/providers/registry.py`
-  - Remove D11 runtime routing and align route ownership to the V3 rebuild
-- Modify: `src/finance_data_collector/providers/ah_public.py`
-  - Restore real fetch helpers for D1-D10/D12/D14/D15 where V3 requires public-source truth
-- Modify: `src/finance_data_collector/providers/jin10.py`
-  - Keep D16 route family and any approved D17/D13 Jin10 legs aligned with frozen source rules
-- Modify: `src/finance_data_collector/providers/global_regime.py`
-  - Preserve explicit D17 provenance and local-derived boundaries
 - Modify: `src/finance_data_collector/providers/governance.py`
-  - Keep runtime-state derivation faithful to actual attempts, freshness, and evidence
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/providers/jin10.py`
+- Modify: `src/finance_data_collector/providers/global_regime.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
-  - Rebuild per-dimension fetch payloads, delete D11 wiring, preserve D16/D17 freshness and route evidence
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
-  - Remove D11, swap inline D13 scaffold for the dedicated builder, and rewire runtime assembly to the rebuilt dimensions
 - Modify: `src/finance_data_collector/runtime/explain.py`
 - Modify: `src/finance_data_collector/runtime/handoff.py`
 - Modify: `src/finance_data_collector/runtime/shared_snapshot.py`
@@ -65,48 +39,36 @@
 - Modify: `src/finance_data_collector/runtime/readers.py`
 - Modify: `src/finance_data_collector/cli.py`
 
-### Model and contract surfaces
+### Models / contract surfaces
 - Modify: `src/finance_data_collector/models/artifact_index.py`
 - Modify: `src/finance_data_collector/models/shared_snapshot.py`
 - Modify: `src/finance_data_collector/models/rule_packet.py`
-- Modify: `src/finance_data_collector/models/common.py`
-  - Only if a reusable freshness marker or validation helper is required by the acceptance checklist
+- Modify: `src/finance_data_collector/models/common.py` (only if freshness helpers truly belong there)
 
-### Test suite restructuring
-- Delete: `tests/dimensions/test_d1_d4_structured_family.py`
-- Delete: `tests/dimensions/test_d5_d8_context_family.py`
-- Delete: `tests/dimensions/test_d9_d11_digest_family.py`
-- Delete: `tests/dimensions/test_d12_d15_metadata_family.py`
-- Create: `tests/dimensions/test_d1_quote_snapshot.py`
-- Create: `tests/dimensions/test_d2_price_window.py`
-- Create: `tests/dimensions/test_d3_fundamentals.py`
-- Create: `tests/dimensions/test_d4_valuation_ratios.py`
-- Create: `tests/dimensions/test_d5_industry_board_concept.py`
-- Create: `tests/dimensions/test_d6_fund_flow.py`
-- Create: `tests/dimensions/test_d7_market_structure.py`
-- Create: `tests/dimensions/test_d8_market_heat.py`
-- Create: `tests/dimensions/test_d9_news_digest.py`
-- Create: `tests/dimensions/test_d10_research_digest.py`
-- Create: `tests/dimensions/test_d12_event_rule_metadata.py`
-- Create: `tests/dimensions/test_d13_commodity_special.py`
-- Create: `tests/dimensions/test_d14_index_benchmark.py`
-- Create: `tests/dimensions/test_d15_convertible_linkage.py`
-- Modify: `tests/dimensions/test_d16_external_context.py`
-- Modify: `tests/dimensions/test_d17_global_regime_factor_board.py`
-- Modify: `tests/runtime/test_orchestrator.py`
-- Create: `tests/runtime/test_live_fetch_d7.py`
-- Create: `tests/runtime/test_live_fetch_d10.py`
-- Modify: `tests/runtime/test_live_fetch_d4_d12.py`
-- Modify: `tests/runtime/test_live_fetch_d17.py`
-- Modify: `tests/providers/test_runtime_routes.py`
-- Modify: `tests/providers/test_governance.py`
-- Modify: `tests/models/test_dimension_artifact_contracts.py`
-- Modify: `tests/models/test_artifact_index.py`
-- Modify: `tests/models/test_shared_snapshot.py`
-- Modify: `tests/models/test_rule_packet.py`
-- Modify: `tests/e2e/test_external_truth_validation.py`
-- Modify: `tests/e2e/test_representative_targets.py`
-- Modify: `tests/cli/test_cli_smoke.py`
+### Test ownership map
+- Delete grouped legacy files:
+  - `tests/dimensions/test_d1_d4_structured_family.py`
+  - `tests/dimensions/test_d5_d8_context_family.py`
+  - `tests/dimensions/test_d9_d11_digest_family.py`
+  - `tests/dimensions/test_d12_d15_metadata_family.py`
+- One-dimension-one-file suites:
+  - `tests/dimensions/test_d1_quote_snapshot.py`
+  - `tests/dimensions/test_d2_price_window.py`
+  - `tests/dimensions/test_d3_fundamentals.py`
+  - `tests/dimensions/test_d4_valuation_ratios.py`
+  - `tests/dimensions/test_d5_industry_board_concept.py`
+  - `tests/dimensions/test_d6_fund_flow.py`
+  - `tests/dimensions/test_d7_market_structure.py`
+  - `tests/dimensions/test_d8_market_heat.py`
+  - `tests/dimensions/test_d9_news_digest.py`
+  - `tests/dimensions/test_d10_research_digest.py`
+  - `tests/dimensions/test_d12_event_rule_metadata.py`
+  - `tests/dimensions/test_d13_commodity_special.py`
+  - `tests/dimensions/test_d14_index_benchmark.py`
+  - `tests/dimensions/test_d15_convertible_linkage.py`
+  - `tests/dimensions/test_d16_external_context.py`
+  - `tests/dimensions/test_d17_global_regime_factor_board.py`
+- Runtime/provider/model/e2e/cli suites to modify as listed below per task.
 
 ---
 
@@ -117,37 +79,17 @@
 - Create: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 - Create: `docs/audit/2026-04-24-v3-deletion-matrix.md`
 - Create: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
-- Modify: `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md`
-  - Only if a cross-link to the new acceptance checklist is needed
+- Modify: `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md` (only if cross-link needed)
 
 - [ ] **Step 1: Write the failing documentation skeleton**
-
-Create empty audit/checklist docs with section headings only and a fixed per-dimension template:
-- retained assets
-- deletions
-- route proof
-- runtime impact
-- test impact
-- freshness gate
-
 - [ ] **Step 2: Verify the template is still incomplete**
 
 Run: `rg -n "TODO|TEMPLATE|freshness gate|route proof" docs/audit/2026-04-24-v3-*.md`
 
-Expected: template markers exist, proving the audit pack still needs to be filled.
+Expected: template markers exist.
 
 - [ ] **Step 3: Fill the acceptance checklist first**
-
-Define how “fresh data” will be evaluated for:
-- Jin10-backed digest dimensions,
-- quote-based snapshot dimensions,
-- D17 global factor blocks,
-- not-applicable / unresolved cases.
-
 - [ ] **Step 4: Fill the Phase 0 summary template with all 17 dimensions**
-
-Use one identical section structure for D1-D17 so later audit tasks append facts instead of inventing format.
-
 - [ ] **Step 5: Re-run the grep check**
 
 Run: `rg -n "TODO|TEMPLATE" docs/audit/2026-04-24-v3-*.md`
@@ -161,7 +103,7 @@ git add docs/audit/2026-04-24-v3-phase0-audit-summary.md docs/audit/2026-04-24-v
 git commit -m "docs: add V3 rebuild audit pack"
 ```
 
-### Task 2: Execute Phase 0 audit for the retain-and-rebuild group
+### Task 2: Execute Phase 0 audit for retained-and-rebuild dimensions
 
 **Files:**
 - Modify: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
@@ -175,21 +117,10 @@ git commit -m "docs: add V3 rebuild audit pack"
 - Read during execution: `src/finance_data_collector/dimensions/d17_global_regime_factor_board.py`
 - Read during execution: `src/finance_data_collector/runtime/live_fetch.py`
 - Read during execution: `src/finance_data_collector/runtime/orchestrator.py`
-- Read during execution: `tests/runtime/test_orchestrator.py`
-- Read during execution: `tests/providers/test_runtime_routes.py`
 
 - [ ] **Step 1: Fill D7/D10/D12/D16/D17 retained-assets sections with code evidence**
-
-Record which functions, providers, builders, and tests are actually worth preserving.
-
 - [ ] **Step 2: Record route proofs and freshness requirements for the retain group**
-
-Fill exact route ownership and what counts as fresh data for each dimension.
-
 - [ ] **Step 3: Mark polluted helpers/tests for deletion**
-
-Populate the deletion matrix with any retained-dimension code that cannot survive the rebuild.
-
 - [ ] **Step 4: Sanity-check coverage of all five retained dimensions**
 
 Run: `rg -n "## D7|## D10|## D12|## D16|## D17" docs/audit/2026-04-24-v3-phase0-audit-summary.md`
@@ -203,7 +134,7 @@ git add docs/audit/2026-04-24-v3-phase0-audit-summary.md docs/audit/2026-04-24-v
 git commit -m "docs: audit retain-group dimensions for V3 rebuild"
 ```
 
-### Task 3: Execute Phase 0 audit for the delete-and-rebuild group and D11 removal scope
+### Task 3: Execute Phase 0 audit for delete-and-rebuild dimensions and D11 removal scope
 
 **Files:**
 - Modify: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
@@ -221,23 +152,10 @@ git commit -m "docs: audit retain-group dimensions for V3 rebuild"
 - Read during execution: `src/finance_data_collector/dimensions/d14_index_benchmark.py`
 - Read during execution: `src/finance_data_collector/dimensions/d15_convertible_linkage.py`
 - Read during execution: `src/finance_data_collector/runtime/orchestrator.py`
-- Read during execution: `tests/dimensions/test_d1_d4_structured_family.py`
-- Read during execution: `tests/dimensions/test_d5_d8_context_family.py`
-- Read during execution: `tests/dimensions/test_d9_d11_digest_family.py`
-- Read during execution: `tests/dimensions/test_d12_d15_metadata_family.py`
 
-- [ ] **Step 1: Mark D1-D6/D8/D9/D14/D15 for rebuild and capture the exact polluted surfaces**
-
-Populate deletion entries for modules, helpers, grouped tests, and runtime call sites.
-
+- [ ] **Step 1: Mark D1-D6/D8/D9/D13/D14/D15 for delete-and-rebuild and capture the exact polluted surfaces**
 - [ ] **Step 2: Capture D11 deletion-only scope explicitly**
-
-List every code path, route registration, runtime matrix entry, test, and CLI/help string that still references D11.
-
 - [ ] **Step 3: Record D13’s current inline-scaffold gap**
-
-Document that D13 currently lives as an inline runtime helper rather than a dedicated dimension module and must become a first-class rebuilt builder.
-
 - [ ] **Step 4: Sanity-check D11 references before deletion starts**
 
 Run: `rg -n "D11|build_d11|d11_" src/finance_data_collector tests`
@@ -266,13 +184,6 @@ git commit -m "docs: audit rebuild-group and D11 deletion scope"
 - Modify: `tests/e2e/test_representative_targets.py`
 
 - [ ] **Step 1: Write failing tests that prove D11 is still present**
-
-Add/adjust assertions so the suite expects:
-- no D11 in runtime matrices,
-- no D11 route allocation,
-- no D11 CLI/quickstart claims,
-- no D11 artifact emission.
-
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py -v`
@@ -280,21 +191,13 @@ Run: `pytest tests/runtime/test_orchestrator.py tests/providers/test_runtime_rou
 Expected: FAIL because the repository still exposes D11.
 
 - [ ] **Step 3: Delete the D11 builder and remove all runtime wiring**
-
-Remove imports, matrix slots, artifact generation, route registry entries, and any D11-based derived behavior.
-
 - [ ] **Step 4: Re-run the D11 grep inventory**
 
 Run: `rg -n "D11|build_d11|d11_" src/finance_data_collector tests`
 
-Expected: no functional D11 references remain. Documentation references are allowed only in historical docs outside runtime truth.
+Expected: no functional D11 references remain.
 
 - [ ] **Step 5: Re-run targeted tests**
-
-Run: `pytest tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/cli/test_cli_smoke.py tests/e2e/test_representative_targets.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 6: Commit**
 
 ```bash
@@ -303,45 +206,23 @@ git rm src/finance_data_collector/dimensions/d11_sentiment_digest.py tests/dimen
 git commit -m "refactor: remove D11 from the V3 rebuild cycle"
 ```
 
-### Task 5: Replace grouped dimension-family tests with per-dimension truth suites
+### Task 5: Replace grouped dimension-family tests with one-dimension-one-file ownership suites
 
 **Files:**
 - Delete: `tests/dimensions/test_d1_d4_structured_family.py`
 - Delete: `tests/dimensions/test_d5_d8_context_family.py`
 - Delete: `tests/dimensions/test_d12_d15_metadata_family.py`
-- Create: `tests/dimensions/test_d1_quote_snapshot.py`
-- Create: `tests/dimensions/test_d2_price_window.py`
-- Create: `tests/dimensions/test_d3_fundamentals.py`
-- Create: `tests/dimensions/test_d4_valuation_ratios.py`
-- Create: `tests/dimensions/test_d5_industry_board_concept.py`
-- Create: `tests/dimensions/test_d6_fund_flow.py`
-- Create: `tests/dimensions/test_d7_market_structure.py`
-- Create: `tests/dimensions/test_d8_market_heat.py`
-- Create: `tests/dimensions/test_d9_news_digest.py`
-- Create: `tests/dimensions/test_d10_research_digest.py`
-- Create: `tests/dimensions/test_d12_event_rule_metadata.py`
-- Create: `tests/dimensions/test_d13_commodity_special.py`
-- Create: `tests/dimensions/test_d14_index_benchmark.py`
-- Create: `tests/dimensions/test_d15_convertible_linkage.py`
+- Create: all one-dimension files listed in the ownership map above
 
 - [ ] **Step 1: Write failing empty test modules with one explicit truth assertion per dimension**
-
-Each new file should begin with a small failing assertion that encodes the dimension’s V3 contract, route truth, or not-applicable rule.
-
 - [ ] **Step 2: Run dimension-only collection**
 
 Run: `pytest tests/dimensions -q`
 
-Expected: FAIL because the new per-dimension suites are incomplete and the grouped family files still encode legacy assumptions.
+Expected: FAIL because the new suites are incomplete and grouped family files still encode legacy assumptions.
 
 - [ ] **Step 3: Delete the grouped family suites**
-
-Remove the legacy family files once the new file names exist, so each dimension has a single obvious ownership test file.
-
 - [ ] **Step 4: Make the new files collect cleanly**
-
-Bring each new file to a collecting-but-failing state with targeted assertions for route truth and fresh-data behavior.
-
 - [ ] **Step 5: Re-run collection**
 
 Run: `pytest tests/dimensions -q`
@@ -356,7 +237,50 @@ git rm tests/dimensions/test_d1_d4_structured_family.py tests/dimensions/test_d5
 git commit -m "test: split dimension suites by V3 ownership"
 ```
 
-### Task 6: Rebuild D16 against frozen Jin10-first and approved search-backed evidence chains
+### Task 6: Execute Phase-1 decontamination for the delete-and-rebuild group
+
+**Files:**
+- Modify/Delete: `src/finance_data_collector/dimensions/d1_quote_snapshot.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d2_price_window.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d3_fundamentals.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d4_valuation_ratios.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d5_industry_board_concept.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d6_fund_flow.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d8_market_heat.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d9_news_digest.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d13_commodity_special.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d14_index_benchmark.py`
+- Modify/Delete: `src/finance_data_collector/dimensions/d15_convertible_linkage.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/providers/test_runtime_routes.py`
+- Modify: `docs/audit/2026-04-24-v3-deletion-matrix.md`
+- Modify: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
+
+- [ ] **Step 1: Write failing tests that assert old delete-and-rebuild surfaces must be gone before rebuild starts**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py -v`
+
+Expected: FAIL because old D1-D6/D8/D9/D13/D14/D15 runtime paths still participate.
+
+- [ ] **Step 3: Remove or neuter every old builder/helper/runtime branch for D1-D6/D8/D9/D13/D14/D15**
+- [ ] **Step 4: Prove the old surfaces are gone before any per-dimension rebuild begins**
+
+Run: `rg -n "build_d1|build_d2|build_d3|build_d4|build_d5|build_d6|build_d8|build_d9|build_d13|build_d14|build_d15|legacy|compat" src/finance_data_collector/runtime src/finance_data_collector/dimensions`
+
+Expected: no surviving old implementation branches for the delete-and-rebuild group except deliberate stubs created for rebuild entry points.
+
+- [ ] **Step 5: Re-run targeted tests**
+- [ ] **Step 6: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d1_quote_snapshot.py src/finance_data_collector/dimensions/d2_price_window.py src/finance_data_collector/dimensions/d3_fundamentals.py src/finance_data_collector/dimensions/d4_valuation_ratios.py src/finance_data_collector/dimensions/d5_industry_board_concept.py src/finance_data_collector/dimensions/d6_fund_flow.py src/finance_data_collector/dimensions/d8_market_heat.py src/finance_data_collector/dimensions/d9_news_digest.py src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/dimensions/d14_index_benchmark.py src/finance_data_collector/dimensions/d15_convertible_linkage.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py docs/audit/2026-04-24-v3-deletion-matrix.md docs/audit/2026-04-24-v3-phase0-audit-summary.md
+git commit -m "refactor: decontaminate delete-and-rebuild dimensions"
+```
+
+### Task 7: Rebuild D16 external context
 
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d16_external_context.py`
@@ -370,13 +294,6 @@ git commit -m "test: split dimension suites by V3 ownership"
 - Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 
 - [ ] **Step 1: Write failing tests for D16 route truth, section coverage, and freshness**
-
-Cover:
-- Jin10 route family must be primary,
-- approved search-backed evidence must not replace frozen Jin10 semantics,
-- section coverage and uncertainty flags must stay honest,
-- stale macro evidence must fail the freshness gate.
-
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d16_external_context.py tests/providers/test_runtime_routes.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -384,23 +301,15 @@ Run: `pytest tests/dimensions/test_d16_external_context.py tests/providers/test_
 Expected: FAIL because current D16 handling does not yet satisfy all V3 rebuild gates.
 
 - [ ] **Step 3: Rebuild D16 fetch and builder logic**
-
-Make the builder consume only frozen Jin10-first inputs plus explicitly approved search-backed evidence, preserve `entries[].event_time`, coverage blocks, uncertainty flags, and digest/source truth.
-
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/dimensions/test_d16_external_context.py tests/providers/test_runtime_routes.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/finance_data_collector/dimensions/d16_external_context.py src/finance_data_collector/providers/jin10.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d16_external_context.py tests/providers/test_runtime_routes.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py docs/audit/2026-04-24-v3-route-proof-matrix.md
-git commit -m "feat: rebuild D16 on frozen Jin10 truth"
+git commit -m "feat: rebuild D16 external context"
 ```
 
-### Task 7: Rebuild D17 around explicit provider legs, local-derived boundaries, and unresolved-item honesty
+### Task 8: Rebuild D17 global regime factor board
 
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d17_global_regime_factor_board.py`
@@ -415,13 +324,6 @@ git commit -m "feat: rebuild D16 on frozen Jin10 truth"
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
 - [ ] **Step 1: Write failing tests for D17 block coverage, unresolved-items, freshness, and local-derived disclosure**
-
-Cover:
-- each frozen block is owned by the correct route family,
-- `block_coverage.*` reflects truth rather than wishful completeness,
-- `unresolved_items.*` are emitted instead of patched with fake values,
-- local-derived relative-value factors remain clearly marked as local-derived.
-
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py -v`
@@ -429,248 +331,396 @@ Run: `pytest tests/dimensions/test_d17_global_regime_factor_board.py tests/runti
 Expected: FAIL on current truth/freshness/coverage drift.
 
 - [ ] **Step 3: Rebuild D17 provider aggregation and builder semantics**
-
-Make the builder and live fetch preserve route ownership, per-block freshness, unresolved-item transparency, and the V3-derived metrics contract.
-
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/finance_data_collector/dimensions/d17_global_regime_factor_board.py src/finance_data_collector/providers/global_regime.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/rule_packet.py tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py
-git commit -m "feat: rebuild D17 factor board truth chain"
+git commit -m "feat: rebuild D17 factor board"
 ```
 
-### Task 8: Rebuild D12 as a strict rule/metadata layer and replace the inline D13 scaffold with a dedicated builder
+### Task 9: Rebuild D12 event rule metadata
 
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d12_event_rule_metadata.py`
-- Create: `src/finance_data_collector/dimensions/d13_commodity_special.py`
-- Modify: `src/finance_data_collector/dimensions/__init__.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
 - Modify: `src/finance_data_collector/runtime/explain.py`
 - Modify: `tests/dimensions/test_d12_event_rule_metadata.py`
-- Create: `tests/dimensions/test_d13_commodity_special.py`
 - Modify: `tests/runtime/test_live_fetch_d4_d12.py`
 - Modify: `tests/runtime/test_orchestrator.py`
-- Modify: `tests/models/test_dimension_artifact_contracts.py`
-- Modify: `tests/models/test_artifact_index.py`
 
-- [ ] **Step 1: Write failing tests for D12 metadata truth and D13 builder ownership**
-
-Cover:
-- D12 only carries rule/metadata fields,
-- D13 is now built by a dedicated module,
-- current scope returns honest `not_applicable + applicability_context` for D13,
-- artifact index/shared snapshot/rule packet still surface D13 cleanly.
-
+- [ ] **Step 1: Write failing tests for D12 metadata truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
-Run: `pytest tests/dimensions/test_d12_event_rule_metadata.py tests/dimensions/test_d13_commodity_special.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py -v`
+Run: `pytest tests/dimensions/test_d12_event_rule_metadata.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py -v`
 
-Expected: FAIL because D13 is still inline and D12 still carries legacy drift.
+Expected: FAIL because D12 still carries legacy drift.
 
-- [ ] **Step 3: Rebuild D12 and create the D13 module**
-
-Keep D12 strictly metadata/rule-oriented and move D13 out of the runtime inline helper into a first-class builder that emits the V3-minimum contract for current scope. Update `dimensions/__init__.py` in the same task so D13 has an explicit module-level home and no D11 export path can reappear implicitly.
-
+- [ ] **Step 3: Rebuild D12 as rule/metadata-only**
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/dimensions/test_d12_event_rule_metadata.py tests/dimensions/test_d13_commodity_special.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d12_event_rule_metadata.py src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/dimensions/__init__.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/explain.py tests/dimensions/test_d12_event_rule_metadata.py tests/dimensions/test_d13_commodity_special.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py
-git commit -m "feat: rebuild D12 and formalize D13 builder"
+git add src/finance_data_collector/dimensions/d12_event_rule_metadata.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/explain.py tests/dimensions/test_d12_event_rule_metadata.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py
+git commit -m "feat: rebuild D12 metadata"
 ```
 
-### Task 9: Rebuild D10 and D7 as the remaining retain-group dimensions
+### Task 10: Rebuild D7 market structure
 
 **Files:**
-- Modify: `src/finance_data_collector/dimensions/d10_research_digest.py`
 - Modify: `src/finance_data_collector/dimensions/d7_market_structure.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
-- Create: `tests/dimensions/test_d10_research_digest.py`
-- Create: `tests/dimensions/test_d7_market_structure.py`
-- Create: `tests/runtime/test_live_fetch_d10.py`
-- Create: `tests/runtime/test_live_fetch_d7.py`
+- Modify: `tests/dimensions/test_d7_market_structure.py`
+- Modify: `tests/runtime/test_live_fetch_d7.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D10 and D7 route truth, freshness, and honest degradation**
-
-Cover:
-- D10 must use only frozen research/forecast/rating sources,
-- D7 must preserve northbound/margin/dragon-tiger/shareholder/pledge boundaries,
-- stale or missing data must degrade honestly instead of using placeholders.
-
+- [ ] **Step 1: Write failing tests for D7 route truth, freshness, and honest degradation**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
-Run: `pytest tests/dimensions/test_d10_research_digest.py tests/dimensions/test_d7_market_structure.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_live_fetch_d7.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
+Run: `pytest tests/dimensions/test_d7_market_structure.py tests/runtime/test_live_fetch_d7.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
 
 Expected: FAIL on current mixed old/new semantics.
 
-- [ ] **Step 3: Rebuild D10 and D7 with real-source payloads only**
-
-Restore fetch payloads, derived metrics, and builder logic around the V3-frozen routes and fields.
-
+- [ ] **Step 3: Rebuild D7 with real-source payloads only**
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/dimensions/test_d10_research_digest.py tests/dimensions/test_d7_market_structure.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_live_fetch_d7.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d10_research_digest.py src/finance_data_collector/dimensions/d7_market_structure.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d10_research_digest.py tests/dimensions/test_d7_market_structure.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_live_fetch_d7.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py
-git commit -m "feat: rebuild retained D10 and D7 dimensions"
+git add src/finance_data_collector/dimensions/d7_market_structure.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d7_market_structure.py tests/runtime/test_live_fetch_d7.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D7 market structure"
 ```
 
-### Task 10: Rebuild the structured backbone batch (D1-D6)
+### Task 11: Rebuild D10 research digest
+
+**Files:**
+- Modify: `src/finance_data_collector/dimensions/d10_research_digest.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d10_research_digest.py`
+- Modify: `tests/runtime/test_live_fetch_d10.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/providers/test_runtime_routes.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D10 route truth, freshness, and honest degradation**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL on current mixed old/new semantics.
+
+- [ ] **Step 3: Rebuild D10 with frozen research/forecast/rating sources only**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d10_research_digest.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D10 research digest"
+```
+
+### Task 12: Rebuild D1 quote snapshot
 
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d1_quote_snapshot.py`
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d1_quote_snapshot.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D1 route truth, freshness, and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d1_quote_snapshot.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL because D1 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D1 from the decontaminated baseline**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d1_quote_snapshot.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d1_quote_snapshot.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D1 quote snapshot"
+```
+
+### Task 13: Rebuild D2 price window
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d2_price_window.py`
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d2_price_window.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D2 route truth, freshness, and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d2_price_window.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL because D2 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D2 from the decontaminated baseline**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d2_price_window.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d2_price_window.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D2 price window"
+```
+
+### Task 14: Rebuild D3 fundamentals
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d3_fundamentals.py`
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d3_fundamentals.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D3 route truth, freshness, and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d3_fundamentals.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL because D3 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D3 from the decontaminated baseline**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d3_fundamentals.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d3_fundamentals.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D3 fundamentals"
+```
+
+### Task 15: Rebuild D4 valuation ratios
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d4_valuation_ratios.py`
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d4_valuation_ratios.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D4 route truth, freshness, and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d4_valuation_ratios.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL because D4 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D4 from the decontaminated baseline**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d4_valuation_ratios.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d4_valuation_ratios.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D4 valuation ratios"
+```
+
+### Task 16: Rebuild D5 industry / board / concept
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d5_industry_board_concept.py`
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d5_industry_board_concept.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D5 route truth, freshness, and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d5_industry_board_concept.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL because D5 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D5 from the decontaminated baseline**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d5_industry_board_concept.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d5_industry_board_concept.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D5 industry board concept"
+```
+
+### Task 17: Rebuild D6 fund flow
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d6_fund_flow.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
-- Create: `tests/dimensions/test_d1_quote_snapshot.py`
-- Create: `tests/dimensions/test_d2_price_window.py`
-- Create: `tests/dimensions/test_d3_fundamentals.py`
-- Create: `tests/dimensions/test_d4_valuation_ratios.py`
-- Create: `tests/dimensions/test_d5_industry_board_concept.py`
-- Create: `tests/dimensions/test_d6_fund_flow.py`
+- Modify: `tests/dimensions/test_d6_fund_flow.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing per-dimension tests for D1-D6 truth and freshness**
-
-Reject fake-complete values; require route-correct, real, fresh, and semantically correct outputs or honest degradation.
-
+- [ ] **Step 1: Write failing tests for D6 route truth, freshness, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
-Run: `pytest tests/dimensions/test_d1_quote_snapshot.py tests/dimensions/test_d2_price_window.py tests/dimensions/test_d3_fundamentals.py tests/dimensions/test_d4_valuation_ratios.py tests/dimensions/test_d5_industry_board_concept.py tests/dimensions/test_d6_fund_flow.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+Run: `pytest tests/dimensions/test_d6_fund_flow.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
 
-Expected: FAIL because legacy implementations are still in place.
+Expected: FAIL because D6 has been decontaminated and is not yet rebuilt.
 
-- [ ] **Step 3: Rebuild D1-D6 with V3-aligned route ownership and field boundaries**
-
-Use only frozen public-source routes, preserving provider-direct vs local-derived semantics.
-
+- [ ] **Step 3: Rebuild D6 from the decontaminated baseline**
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/dimensions/test_d1_quote_snapshot.py tests/dimensions/test_d2_price_window.py tests/dimensions/test_d3_fundamentals.py tests/dimensions/test_d4_valuation_ratios.py tests/dimensions/test_d5_industry_board_concept.py tests/dimensions/test_d6_fund_flow.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d1_quote_snapshot.py src/finance_data_collector/dimensions/d2_price_window.py src/finance_data_collector/dimensions/d3_fundamentals.py src/finance_data_collector/dimensions/d4_valuation_ratios.py src/finance_data_collector/dimensions/d5_industry_board_concept.py src/finance_data_collector/dimensions/d6_fund_flow.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d1_quote_snapshot.py tests/dimensions/test_d2_price_window.py tests/dimensions/test_d3_fundamentals.py tests/dimensions/test_d4_valuation_ratios.py tests/dimensions/test_d5_industry_board_concept.py tests/dimensions/test_d6_fund_flow.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
-git commit -m "feat: rebuild D1 to D6 on V3 truth"
+git add src/finance_data_collector/dimensions/d6_fund_flow.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d6_fund_flow.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D6 fund flow"
 ```
 
-### Task 11: Rebuild the context/digest batch (D8-D9)
+### Task 18: Rebuild D8 market heat
 
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d8_market_heat.py`
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d8_market_heat.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D8 route/source truth and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d8_market_heat.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL because D8 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D8 from the decontaminated baseline**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d8_market_heat.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d8_market_heat.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D8 market heat"
+```
+
+### Task 19: Rebuild D9 news digest
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d9_news_digest.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
-- Create: `tests/dimensions/test_d8_market_heat.py`
-- Create: `tests/dimensions/test_d9_news_digest.py`
+- Modify: `tests/dimensions/test_d9_news_digest.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D8 and D9 route/source truth**
-
-Require D8 breadth/heat semantics and D9 digest semantics to match V3 rather than historical convenience fields.
-
+- [ ] **Step 1: Write failing tests for D9 route/source truth and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
-Run: `pytest tests/dimensions/test_d8_market_heat.py tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+Run: `pytest tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
 
-Expected: FAIL because D8/D9 still carry legacy assumptions.
+Expected: FAIL because D9 has been decontaminated and is not yet rebuilt.
 
-- [ ] **Step 3: Rebuild D8 and D9**
-
-Restore D8 breadth ownership and D9 digest/source behavior without D11 bleed-through.
-
+- [ ] **Step 3: Rebuild D9 from the decontaminated baseline**
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/dimensions/test_d8_market_heat.py tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d8_market_heat.py src/finance_data_collector/dimensions/d9_news_digest.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d8_market_heat.py tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
-git commit -m "feat: rebuild D8 and D9 context dimensions"
+git add src/finance_data_collector/dimensions/d9_news_digest.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D9 news digest"
 ```
 
-### Task 12: Rebuild the conditional/special batch (D13-D15)
+### Task 20: Rebuild D13 commodity-special
 
 **Files:**
-- Modify: `src/finance_data_collector/dimensions/d13_commodity_special.py`
+- Modify/Create: `src/finance_data_collector/dimensions/d13_commodity_special.py`
+- Modify: `src/finance_data_collector/dimensions/__init__.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `src/finance_data_collector/runtime/explain.py`
+- Modify: `tests/dimensions/test_d13_commodity_special.py`
+- Modify: `tests/models/test_dimension_artifact_contracts.py`
+- Modify: `tests/models/test_artifact_index.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+
+- [ ] **Step 1: Write failing tests for D13 builder ownership, boundary truth, and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d13_commodity_special.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py tests/runtime/test_orchestrator.py -v`
+
+Expected: FAIL because D13 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D13 as a first-class builder with honest `not_applicable + applicability_context` semantics for current scope**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/dimensions/__init__.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/explain.py tests/dimensions/test_d13_commodity_special.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py tests/runtime/test_orchestrator.py
+git commit -m "feat: rebuild D13 commodity special"
+```
+
+### Task 21: Rebuild D14 index benchmark
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d14_index_benchmark.py`
+- Modify: `src/finance_data_collector/providers/ah_public.py`
+- Modify: `src/finance_data_collector/runtime/live_fetch.py`
+- Modify: `src/finance_data_collector/runtime/orchestrator.py`
+- Modify: `tests/dimensions/test_d14_index_benchmark.py`
+- Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/e2e/test_external_truth_validation.py`
+
+- [ ] **Step 1: Write failing tests for D14 route truth, applicability, and old-surface removal**
+- [ ] **Step 2: Run targeted tests to verify failure**
+
+Run: `pytest tests/dimensions/test_d14_index_benchmark.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+
+Expected: FAIL because D14 has been decontaminated and is not yet rebuilt.
+
+- [ ] **Step 3: Rebuild D14 from the decontaminated baseline**
+- [ ] **Step 4: Re-run targeted tests**
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/finance_data_collector/dimensions/d14_index_benchmark.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d14_index_benchmark.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D14 index benchmark"
+```
+
+### Task 22: Rebuild D15 convertible linkage
+
+**Files:**
 - Modify: `src/finance_data_collector/dimensions/d15_convertible_linkage.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
-- Create: `tests/dimensions/test_d14_index_benchmark.py`
-- Create: `tests/dimensions/test_d15_convertible_linkage.py`
-- Modify: `tests/dimensions/test_d13_commodity_special.py`
+- Modify: `tests/dimensions/test_d15_convertible_linkage.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D13/D14/D15 scope truth and applicability behavior**
-
-Cover:
-- D13 must emit honest `not_applicable + applicability_context` for current non-commodity scope,
-- D14 must use the frozen benchmark route/fields,
-- D15 must distinguish mapped vs unmapped applicability cleanly.
-
+- [ ] **Step 1: Write failing tests for D15 applicability, route truth, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
-Run: `pytest tests/dimensions/test_d13_commodity_special.py tests/dimensions/test_d14_index_benchmark.py tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+Run: `pytest tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
 
-Expected: FAIL on scope/applicability drift.
+Expected: FAIL because D15 has been decontaminated and is not yet rebuilt.
 
-- [ ] **Step 3: Rebuild D13/D14/D15 to the frozen contract**
-
-Do the minimal current-scope truthful implementation for D13, then restore D14/D15 route truth and applicability semantics.
-
+- [ ] **Step 3: Rebuild D15 from the decontaminated baseline**
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/dimensions/test_d13_commodity_special.py tests/dimensions/test_d14_index_benchmark.py tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d13_commodity_special.py src/finance_data_collector/dimensions/d14_index_benchmark.py src/finance_data_collector/dimensions/d15_convertible_linkage.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d13_commodity_special.py tests/dimensions/test_d14_index_benchmark.py tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
-git commit -m "feat: rebuild D13 to D15 special dimensions"
+git add src/finance_data_collector/dimensions/d15_convertible_linkage.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git commit -m "feat: rebuild D15 convertible linkage"
 ```
 
-### Task 13: Realign shared provider registry and governance truth
+### Task 23: Realign shared provider registry and governance truth
 
 **Files:**
 - Modify: `src/finance_data_collector/providers/registry.py`
@@ -684,12 +734,6 @@ git commit -m "feat: rebuild D13 to D15 special dimensions"
 - Modify: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
 
 - [ ] **Step 1: Write failing tests for shared route ownership, attempt evidence, and runtime-state derivation**
-
-Cover:
-- rebuilt dimensions use the intended frozen route families,
-- attempted vs not-attempted remains honest after D11 deletion and D13 promotion,
-- freshness/provenance rules are derived from execution facts rather than stale registry defaults.
-
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py -v`
@@ -697,15 +741,7 @@ Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governa
 Expected: FAIL because the shared registry/governance layer still reflects pre-rebuild semantics.
 
 - [ ] **Step 3: Rebuild registry/governance truth logic**
-
-Update shared route ownership, provider-attempt evidence, runtime-state derivation, and freshness/provenance handling so the rebuilt dimensions inherit the correct global truth rules.
-
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
@@ -713,7 +749,7 @@ git add src/finance_data_collector/providers/registry.py src/finance_data_collec
 git commit -m "feat: realign provider registry and governance truth"
 ```
 
-### Task 14: Rebuild the runtime consumer chain, handoff truth, and CLI messaging
+### Task 24: Rebuild the runtime consumer chain, handoff truth, and CLI messaging
 
 **Files:**
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
@@ -734,14 +770,6 @@ git commit -m "feat: realign provider registry and governance truth"
 - Modify: `tests/cli/test_cli_smoke.py`
 
 - [ ] **Step 1: Write failing tests for runtime provenance, freshness surfacing, and handoff truth**
-
-Require:
-- no washed-away provenance,
-- no optimism beyond actual dimension truth,
-- D11 fully absent,
-- D13 correctly surfaced,
-- CLI/explain output matches the rebuilt semantics.
-
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/runtime/test_orchestrator.py tests/runtime/test_explain.py tests/models/test_shared_snapshot.py tests/models/test_rule_packet.py tests/models/test_artifact_index.py tests/cli/test_cli_smoke.py -v`
@@ -749,15 +777,7 @@ Run: `pytest tests/runtime/test_orchestrator.py tests/runtime/test_explain.py te
 Expected: FAIL because the consumer chain still reflects legacy semantics.
 
 - [ ] **Step 3: Rebuild runtime/handoff/CLI surfaces**
-
-Align dataset truth, packet truth, shared snapshot truth, and CLI wording to the rebuilt dimensions and acceptance checklist.
-
 - [ ] **Step 4: Re-run targeted tests**
-
-Run: `pytest tests/runtime/test_orchestrator.py tests/runtime/test_explain.py tests/models/test_shared_snapshot.py tests/models/test_rule_packet.py tests/models/test_artifact_index.py tests/cli/test_cli_smoke.py -v`
-
-Expected: PASS.
-
 - [ ] **Step 5: Commit**
 
 ```bash
@@ -765,15 +785,14 @@ git add src/finance_data_collector/runtime/orchestrator.py src/finance_data_coll
 git commit -m "feat: align runtime consumer chain with V3 rebuild truth"
 ```
 
-### Task 15: Run full acceptance, refresh the audit pack, and freeze the rebuild
+### Task 25: Run full acceptance, refresh the audit pack, and freeze the rebuild
 
 **Files:**
 - Modify: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
 - Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 - Modify: `docs/audit/2026-04-24-v3-deletion-matrix.md`
 - Modify: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
-- Modify: `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md`
-  - Only if a post-implementation cross-reference is needed
+- Modify: `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md` (only if a post-implementation cross-reference is needed)
 
 - [ ] **Step 1: Run the focused non-network suite**
 
@@ -788,9 +807,6 @@ Run: `pytest tests/e2e/test_external_truth_validation.py tests/e2e/test_represen
 Expected: PASS, with failures only if real route/freshness/correctness gates are violated.
 
 - [ ] **Step 3: Update the audit pack with final facts**
-
-Mark each dimension as rebuilt, deleted-only, or retained/rebuilt; close every checklist row with route proof, freshness status, and acceptance result.
-
 - [ ] **Step 4: Run one final grep for forbidden fake-complete patterns**
 
 Run: `rg -n "placeholder|representative_fixture|demo_fixture|fake payload|pseudo-live" src/finance_data_collector tests`
@@ -811,9 +827,11 @@ git commit -m "docs: freeze V3 rebuild acceptance results"
 Before handing this plan to execution:
 
 - D11 must be explicitly marked delete-only in the audit pack and absent from runtime truth.
+- Phase-1 decontamination must complete before any delete-and-rebuild dimension is implemented.
 - The acceptance checklist must define freshness concretely per dimension family.
 - The route-proof matrix must document every frozen route and any allowed exception approval.
 - Every dimension must have a dedicated ownership test file.
+- Every delete-and-rebuild dimension must prove its old surface was removed before the new builder is accepted.
 - No task may proceed by inventing data to satisfy shape or demo expectations.
 
 ## Ready-for-execution statement
