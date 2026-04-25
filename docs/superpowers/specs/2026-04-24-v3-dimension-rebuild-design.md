@@ -32,15 +32,23 @@ It answers six things only:
 
 ## 2. One authoritative baseline
 
-### 2.1 V3 is the only implementation authority
+### 2.1 `finance-data-collector-final-freeze-V3.md` is the highest authority
 
-For this rebuild, the only authoritative baseline is:
+For this rebuild, `docs/finance-data-collector-final-freeze-V3.md` is the single highest implementation and acceptance authority.
+
+It is not a reference, not a suggested target, and not one design input among several.
+
+It is the hard baseline for:
 
 - V3 frozen fields,
 - V3 field hierarchy,
 - V3 main-artifact vs sidecar ownership,
 - V3 frozen tech stack,
-- V3 frozen route / function / method chain.
+- V3 frozen route / function / method chain,
+- runtime artifact role boundaries,
+- final acceptance of dimension outputs, runtime outputs, and tests.
+
+This document therefore treats the V3 frozen design as a **hard acceptance baseline**, not merely a planning aid.
 
 After this design is adopted, the repository must not keep three parallel truths such as:
 
@@ -48,19 +56,52 @@ After this design is adopted, the repository must not keep three parallel truths
 - one truth in code,
 - one truth in tests.
 
-The implementation truth must collapse to V3.
+The implementation truth must collapse to `finance-data-collector-final-freeze-V3.md`.
 
-### 2.2 Frozen routes are binding by default
+### 2.2 Full-conformance default
+
+The default rule for every rebuilt dimension, runtime surface, and test suite is full conformance to the complete design in `finance-data-collector-final-freeze-V3.md`.
+
+That means implementation must not align only to:
+
+- the high-level dimension concept,
+- a subset of the frozen fields,
+- a nearby route family,
+- or an approximate artifact shape.
+
+It must align to the full frozen design, including field semantics, hierarchy, route ownership, artifact role, and explicit applicability/partiality behavior.
+
+### 2.3 Deviation is allowed only with explicit evidence
+
+Deviation from the frozen design is allowed only when development produces explicit, reviewable evidence that one of the following is true:
+
+1. the frozen design itself is unreasonable,
+2. the frozen route is unreachable or no longer available,
+3. the required data cannot in fact be obtained from the frozen route,
+4. the frozen field semantics are ambiguous enough to create multiple plausible implementations.
+
+Absent that evidence, developers may **not**:
+
+- silently switch routes,
+- substitute neighboring endpoints,
+- downgrade the field target,
+- narrow the dimension responsibility,
+- reinterpret artifact ownership,
+- or reclassify local fabrication as provider output.
+
+### 2.4 Frozen routes are binding by default
 
 Frozen routes must be treated as binding.
 
-They may only be changed if development produces explicit evidence that:
+They may only be changed under the deviation rule above, with the evidence captured in audit/review artifacts rather than hidden in code edits.
 
-1. the frozen route is itself wrong,
-2. the target endpoint is no longer accessible,
-3. or the data cannot be obtained from the frozen route in reality.
+### 2.5 Acceptance must prove conformance to the frozen design
 
-Absent that evidence, developers may **not** silently switch routes, substitute neighboring endpoints, or reclassify local fabrication as provider output.
+The rebuild is not successful merely because the repository emits cleaner code or passes rewritten tests.
+
+Success requires proving that the resulting implementation, runtime outputs, and tests conform to `finance-data-collector-final-freeze-V3.md` as the final acceptance source of truth.
+
+Any implementation or test that passes while drifting away from the frozen design must be treated as a failure of the rebuild process, not as acceptable progress.
 
 ---
 
@@ -203,6 +244,8 @@ Phase 0 must produce four explicit outputs:
 2. retain-and-rebuild assets list,
 3. direct deletion list,
 4. mandatory companion rewrite list for runtime scripts and tests.
+
+In addition, the audit must explicitly identify every place where the current repository diverges from `finance-data-collector-final-freeze-V3.md`, so later rebuild work is anchored to the frozen design instead of anchored to the current codebase.
 
 Without these outputs, the rebuild phase should not start.
 
@@ -400,7 +443,8 @@ Outputs:
 - retainable assets,
 - retain-and-rebuild assets,
 - direct deletions,
-- mandatory runtime/test companion rewrites.
+- mandatory runtime/test companion rewrites,
+- an explicit frozen-design divergence inventory keyed back to `finance-data-collector-final-freeze-V3.md`.
 
 No implementation rebuild begins before this phase concludes.
 
@@ -503,13 +547,19 @@ Runtime outputs must preserve provenance instead of washing it away. The top-lev
 
 A green test suite must mean truth alignment, not merely valid shape.
 
+### 11.8 Frozen-design acceptance authority
+
+Final acceptance must be judged against `finance-data-collector-final-freeze-V3.md` as the hard baseline for fields, routes, artifact ownership, and semantic boundaries.
+
+If code or tests pass while drifting away from that frozen design, the rebuild must be treated as not accepted.
+
 ---
 
 ## 12. Success conditions and explicit non-success
 
 This cycle succeeds only if the repository reaches the following state:
 
-- V3 becomes the only implementation truth,
+- `finance-data-collector-final-freeze-V3.md` becomes the only implementation and acceptance truth,
 - route/source truth is traceable,
 - old pollution chains are removed,
 - top-level runtime code is clean enough to not teach wrong semantics,
