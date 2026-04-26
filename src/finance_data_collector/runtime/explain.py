@@ -28,8 +28,24 @@ def _reason_for_status(status: CoverageStatus) -> str:
     return "fallback context requested"
 
 
+def _clean_reasons(missing_reasons: list[str] | None = None) -> list[str]:
+    return [reason.strip() for reason in (missing_reasons or []) if reason and reason.strip()]
+
+
+def _partial_gap_suffix(missing_reasons: list[str] | None = None) -> str:
+    reasons = _clean_reasons(missing_reasons)
+    concrete_reasons = [
+        reason for reason in reasons if reason.startswith("missing_block:") or reason.startswith("local_governance_only:")
+    ]
+    surfaced_reasons = concrete_reasons or reasons
+    if not surfaced_reasons:
+        return ""
+    label = "gap" if len(surfaced_reasons) == 1 else "gaps"
+    return f"; {label}: {', '.join(reason.rstrip('.') for reason in surfaced_reasons)}"
+
+
 def _not_applicable_message(missing_reasons: list[str] | None = None) -> str:
-    reasons = [reason.strip() for reason in (missing_reasons or []) if reason and reason.strip()]
+    reasons = _clean_reasons(missing_reasons)
     if any("convertible bond mapping is not available for this target" in reason for reason in reasons):
         return (
             "not_applicable: target is CN A-share, but convertible bond mapping is unavailable "
@@ -70,10 +86,7 @@ def status_payload(
         else:
             message = "available"
     elif status is CoverageStatus.PARTIAL:
-        detail_suffix = ""
-        reasons = [reason.strip() for reason in (missing_reasons or []) if reason and reason.strip()]
-        if reasons:
-            detail_suffix = f"; gap: {reasons[0].rstrip('.')}"
+        detail_suffix = _partial_gap_suffix(missing_reasons)
         if primary is not None:
             primary_policy = provider_meta(primary).activation_policy.value
             message = (
@@ -219,10 +232,11 @@ def explain_runtime_state(
             if attempt.attempted
             or _enum_value(attempt.outcome) == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
         ]
-        detail_suffix = f"; evidence: {', '.join(details)}" if details else ""
+        evidence_suffix = f"; evidence: {', '.join(details)}" if details else ""
+        gap_suffix = _partial_gap_suffix(missing_reasons)
         return (
             f"partial: attempted providers {', '.join(attempted_providers)} produced usable but incomplete coverage"
-            f"{detail_suffix}"
+            f"{gap_suffix}{evidence_suffix}"
         )
 
     return explain_status(

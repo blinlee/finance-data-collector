@@ -484,6 +484,43 @@ def test_runtime_decontaminates_delete_and_rebuild_dimensions_before_rebuild(tmp
     assert "missing_block:buybacks" in d12_payload["state"]["missing_reasons"]
 
 
+def test_run_collection_d12_explain_surfaces_concrete_missing_block_reasons(tmp_path, monkeypatch):
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=True,
+        outcome="available",
+        detail="AKShare D12 route executed",
+    )
+
+    def fake_d12_payload(_target_context):
+        return runtime_live_fetch.D12RuntimePayload(
+            actions=[{"action_type": "dividend", "effective_date": "2026-04-20"}],
+            earnings_calendar={},
+            contract_specs={},
+            rolling_schedule={},
+            delivery_rules={},
+            trading_rules={"lot_size": 100},
+            derived_metrics={},
+            provider_attempts=[attempted],
+            source_providers=["akshare"],
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
+
+    result = run_collection("600519", root=tmp_path)
+    explanation = explain_artifact(tmp_path, result["run_id"], "D12")
+    payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D12_event_rule_metadata.json").read_text(encoding="utf-8")
+    )
+
+    assert "missing_block:earnings_calendar" in payload["state"]["missing_reasons"]
+    assert "missing_block:buybacks" in payload["state"]["missing_reasons"]
+    assert "missing_block:earnings_calendar" in explanation["message"]
+    assert "missing_block:buybacks" in explanation["message"]
+    assert "usable but incomplete coverage" in explanation["message"]
+
+
 def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_path, monkeypatch):
     attempted = runtime_orchestrator.ProviderAttempt(
         provider="akshare",

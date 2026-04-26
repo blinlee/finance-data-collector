@@ -192,3 +192,37 @@ def test_d12_meta_only_or_representative_payloads_degrade_to_honest_source_gap(
     assert artifact.state.missing_reasons == ["public event/rule metadata route did not return usable data"]
     assert artifact.data["actions"] == []
     assert artifact.data["earnings_calendar"] == {}
+
+
+@pytest.mark.parametrize(
+    ("payload", "missing_active_leg"),
+    [
+        (
+            {"actions": [{"action_type": "dividend", "announcement_date": "2026-04-17"}]},
+            "missing_block:earnings_calendar",
+        ),
+        (
+            {"earnings_calendar": {"next_report_period": "2026-03-31", "next_disclosure_date": "2026-04-25"}},
+            "missing_block:actions",
+        ),
+    ],
+)
+def test_d12_partial_payloads_keep_missing_active_leg_reasons_explicit(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    payload: dict[str, object],
+    missing_active_leg: str,
+):
+    artifact = build_d12(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        **payload,
+    )
+
+    assert artifact.coverage_status is CoverageStatus.PARTIAL
+    assert missing_active_leg in artifact.state.missing_reasons
+    assert "missing_block:buybacks" in artifact.state.missing_reasons
+    assert "missing_block:share_unlocks" in artifact.state.missing_reasons
+    assert "missing_block:other_corporate_actions" in artifact.state.missing_reasons
+    assert "missing_block:trading_rules" in artifact.state.missing_reasons

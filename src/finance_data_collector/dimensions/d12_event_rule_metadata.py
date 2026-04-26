@@ -150,7 +150,12 @@ def build_d12(
     has_provider_payload = bool(projected["actions"] or projected["earnings_calendar"])
     if has_provider_payload:
         coverage_status = CoverageStatus.PARTIAL
-        missing_reasons = list(_D12_RETAINED_GAP_REASONS)
+        missing_reasons = ["public event/rule metadata retained path is only partially rebuilt"]
+        if not projected["actions"]:
+            missing_reasons.append("missing_block:actions")
+        if not projected["earnings_calendar"]:
+            missing_reasons.append("missing_block:earnings_calendar")
+        missing_reasons.extend(_D12_RETAINED_GAP_REASONS[1:])
         if projected["trading_rules"]:
             missing_reasons.append("local_governance_only:trading_rules")
         else:
