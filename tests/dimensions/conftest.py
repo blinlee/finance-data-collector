@@ -69,10 +69,6 @@ def fake_etf_target() -> TargetContext:
     )
 
 
-@pytest.fixture
-def fake_convertible_mapping_target(fake_a_share_equity: TargetContext) -> TargetContext:
-    return fake_a_share_equity
-
 
 @pytest.fixture
 def fake_a_share_equity_without_cbond(fake_a_share_equity: TargetContext) -> TargetContext:

@@ -23,6 +23,55 @@ def test_d15_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext,
     assert artifact.sources[0].provider_id == D15_PUBLIC_ADAPTER.provider_id
 
 
+def test_d15_available_branch_cleans_public_payloads(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d15(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        convertible_mapping={
+            "bond_code": "110000",
+            "bond_symbol": "SH110059",
+            "bond_name": "Moutai Convertible",
+            "listing_board": "SSE",
+            "placeholder_note": "Representative broker",
+            "empty_value": "   ",
+        },
+        linkage_snapshot={
+            "conversion_premium": 0.18,
+            "double_low_score": 92.4,
+            "status": "available",
+            "comment": " ",
+        },
+        arbitrage_context={
+            "carry_signal": "positive",
+            "hedge_ratio": 0.73,
+            "message": "representative benchmark",
+        },
+    )
+
+    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.data["convertible_mapping"] == {
+        "bond_code": "110000",
+        "bond_symbol": "SH110059",
+        "bond_name": "Moutai Convertible",
+        "listing_board": "SSE",
+    }
+    assert artifact.data["linkage_snapshot"] == {
+        "conversion_premium": 0.18,
+        "double_low_score": 92.4,
+        "status": "available",
+    }
+    assert artifact.data["arbitrage_context"] == {
+        "carry_signal": "positive",
+        "hedge_ratio": 0.73,
+    }
+    assert [source.provider_id for source in artifact.sources] == [D15_PUBLIC_ADAPTER.provider_id]
+
+
+
 def test_d15_without_mapping_for_cn_a_equity_is_not_applicable(
     fake_a_share_equity_without_cbond: TargetContext,
     as_of: datetime,
@@ -40,11 +89,11 @@ def test_d15_without_mapping_for_cn_a_equity_is_not_applicable(
 
 
 def test_d15_with_mapping_but_missing_payload_is_source_gap(
-    fake_convertible_mapping_target: TargetContext,
+    fake_a_share_equity: TargetContext,
     as_of: datetime,
 ):
     artifact = build_d15(
-        fake_convertible_mapping_target,
+        fake_a_share_equity,
         run_id="run_demo_001",
         as_of=as_of,
         convertible_mapping={"bond_code": "110000", "bond_symbol": "SH110059", "bond_name": "茅台转债"},
