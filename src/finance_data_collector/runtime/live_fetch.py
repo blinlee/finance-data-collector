@@ -7,7 +7,7 @@ import os
 import re
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from hashlib import sha1
 from typing import Any
 
@@ -98,6 +98,16 @@ class ExternalRuntimeBundle:
     global_inputs: dict[str, Any]
     dimension_attempts: dict[str, list[ProviderAttempt]]
     dimension_sources: dict[str, list[str]]
+
+
+@dataclass(frozen=True)
+class D1RuntimePayload:
+    quote: dict[str, Any]
+    order_book: dict[str, Any]
+    trading_status: dict[str, Any]
+    meta: dict[str, Any]
+    provider_attempts: list[ProviderAttempt]
+    source_providers: list[str]
 
 
 @dataclass(frozen=True)
@@ -1887,7 +1897,12 @@ def _benchmark_symbol(target_context: TargetContext) -> tuple[str, str]:
 
 
 def _fetch_eastmoney_quote(target_context: TargetContext) -> dict[str, Any]:
-    fields = "f43,f44,f45,f46,f47,f48,f57,f58,f60,f116,f117,f127,f162,f167,f168,f169,f170,f171,f173,f189"
+    fields = (
+        "f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,"
+        "f31,f32,f33,f34,f35,f36,f37,f38,f39,f40,"
+        "f43,f44,f45,f46,f47,f48,f51,f52,f57,f58,f60,"
+        "f116,f117,f127,f162,f167,f168,f169,f170,f171,f173,f189"
+    )
     secid = _eastmoney_secid(target_context)
     payload = _http_get_json(
         f"https://push2delay.eastmoney.com/api/qt/stock/get?secid={secid}&fields={fields}",
@@ -1931,6 +1946,263 @@ def _parse_tencent_quote(raw: str) -> dict[str, Any]:
 def _fetch_tencent_quote(symbol: str) -> dict[str, Any]:
     raw = _http_get_text(f"https://qt.gtimg.cn/q={symbol}", headers=_TENCENT_HEADERS)
     return _parse_tencent_quote(raw.strip())
+
+
+def _fetch_cn_a_halt_rows(trade_date: str) -> list[dict[str, Any]]:
+    ak = _akshare_module()
+    df = _run_silently(lambda: ak.stock_tfp_em(date=trade_date.replace("-", "")))
+    if df is None or df.empty:
+        return []
+    return df.to_dict("records")
+
+
+def _observed_at_local(observed_at: str) -> datetime:
+    return datetime.fromisoformat(observed_at).astimezone(timezone(timedelta(hours=8)))
+
+
+def _trade_date_from_observed_at(observed_at: str) -> str:
+    return _observed_at_local(observed_at).date().isoformat()
+
+
+def _eastmoney_volume_shares(value: Any) -> int | None:
+    volume = _to_float(value)
+    if volume is None:
+        return None
+    return int(volume * 100)
+
+
+def _eastmoney_quote_payload(target_context: TargetContext, eastmoney_data: dict[str, Any], *, observed_at: str) -> dict[str, Any]:
+    price_scale = _price_scale(target_context)
+    quote = {
+        "last_price": _to_float(eastmoney_data.get("f43"), scale=price_scale),
+        "prev_close": _to_float(eastmoney_data.get("f60"), scale=price_scale),
+        "open": _to_float(eastmoney_data.get("f46"), scale=price_scale),
+        "high": _to_float(eastmoney_data.get("f44"), scale=price_scale),
+        "low": _to_float(eastmoney_data.get("f45"), scale=price_scale),
+        "change_amount": _to_float(eastmoney_data.get("f169"), scale=price_scale),
+        "change_pct": _to_float(eastmoney_data.get("f170"), scale=100),
+        "volume_shares": _eastmoney_volume_shares(eastmoney_data.get("f47")),
+        "turnover_cny": _to_float(eastmoney_data.get("f48")),
+        "quote_timestamp": observed_at,
+        "trade_date": _trade_date_from_observed_at(observed_at),
+        "currency": target_context.currency,
+        "turnover_ratio": _to_float(eastmoney_data.get("f168"), scale=100),
+    }
+    return {key: value for key, value in quote.items() if value is not None}
+
+
+def _tencent_quote_payload(target_context: TargetContext, target_quote: dict[str, Any], *, observed_at: str) -> dict[str, Any]:
+    quote = {
+        "last_price": target_quote.get("last_price"),
+        "prev_close": target_quote.get("prev_close"),
+        "open": target_quote.get("open"),
+        "high": target_quote.get("high"),
+        "low": target_quote.get("low"),
+        "change_amount": target_quote.get("change_amount"),
+        "change_pct": target_quote.get("pct_change"),
+        "volume_shares": target_quote.get("volume"),
+        "quote_timestamp": observed_at,
+        "trade_date": _trade_date_from_observed_at(observed_at),
+        "currency": target_context.currency,
+    }
+    return {key: value for key, value in quote.items() if value is not None}
+
+
+def _quote_has_truth(payload: dict[str, Any]) -> bool:
+    return any(
+        isinstance(payload.get(field), (int, float)) and float(payload.get(field)) > 0
+        for field in ("last_price", "prev_close", "open", "high", "low")
+    )
+
+
+def _eastmoney_order_book(target_context: TargetContext, eastmoney_data: dict[str, Any]) -> dict[str, Any]:
+    price_scale = _price_scale(target_context)
+
+    def level_row(*, level: int, price_key: str, volume_key: str) -> dict[str, Any] | None:
+        price = _to_float(eastmoney_data.get(price_key), scale=price_scale)
+        volume_shares = _eastmoney_volume_shares(eastmoney_data.get(volume_key))
+        if price is None or volume_shares is None:
+            return None
+        return {"level": level, "price": price, "volume_shares": volume_shares}
+
+    bids = [
+        row
+        for row in (
+            level_row(level=1, price_key="f19", volume_key="f20"),
+            level_row(level=2, price_key="f17", volume_key="f18"),
+            level_row(level=3, price_key="f15", volume_key="f16"),
+            level_row(level=4, price_key="f13", volume_key="f14"),
+            level_row(level=5, price_key="f11", volume_key="f12"),
+        )
+        if row is not None
+    ]
+    asks = [
+        row
+        for row in (
+            level_row(level=1, price_key="f39", volume_key="f40"),
+            level_row(level=2, price_key="f37", volume_key="f38"),
+            level_row(level=3, price_key="f35", volume_key="f36"),
+            level_row(level=4, price_key="f33", volume_key="f34"),
+            level_row(level=5, price_key="f31", volume_key="f32"),
+        )
+        if row is not None
+    ]
+    order_book = {
+        "bids": bids,
+        "asks": asks,
+        "best_bid": bids[0]["price"] if bids else None,
+        "best_ask": asks[0]["price"] if asks else None,
+    }
+    return {key: value for key, value in order_book.items() if value not in (None, [], {})}
+
+
+def _session_phase(target_context: TargetContext, observed_at: str) -> str:
+    observed_local = _observed_at_local(observed_at)
+    current = observed_local.timetz().replace(tzinfo=None)
+    market = target_context.market
+    if market is Market.HK:
+        if current < time(9, 0):
+            return "pre_open"
+        if current < time(9, 30):
+            return "auction"
+        if current < time(12, 0):
+            return "continuous_auction"
+        if current < time(13, 0):
+            return "midday_break"
+        if current < time(16, 0):
+            return "continuous_auction"
+        return "closed"
+
+    if current < time(9, 15):
+        return "pre_open"
+    if current < time(9, 30):
+        return "auction"
+    if current < time(11, 30):
+        return "continuous_auction"
+    if current < time(13, 0):
+        return "midday_break"
+    if current < time(14, 57):
+        return "continuous_auction"
+    if current < time(15, 0):
+        return "auction"
+    return "closed"
+
+
+def _market_status_from_phase(session_phase: str, *, is_halted: bool) -> str:
+    if is_halted:
+        return "halted"
+    if session_phase == "continuous_auction":
+        return "trading"
+    return session_phase
+
+
+def _limit_state(last_price: Any, limit_up: Any, limit_down: Any) -> str:
+    last = _to_float(last_price)
+    upper = _to_float(limit_up)
+    lower = _to_float(limit_down)
+    if last is not None and upper is not None and abs(last - upper) <= max(0.0001, upper * 0.0001):
+        return "limit_up"
+    if last is not None and lower is not None and abs(last - lower) <= max(0.0001, lower * 0.0001):
+        return "limit_down"
+    return "normal"
+
+
+def _trading_status_payload(
+    target_context: TargetContext,
+    *,
+    observed_at: str,
+    eastmoney_data: dict[str, Any],
+    halt_rows: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    session_phase = _session_phase(target_context, observed_at)
+    halt_rows = halt_rows or []
+    code = _numeric_code(target_context.symbol)
+    halt_row = next((row for row in halt_rows if str(row.get("代码") or "") == code), None)
+    is_halted = halt_row is not None
+    payload = {
+        "market_status": _market_status_from_phase(session_phase, is_halted=is_halted),
+        "session_phase": session_phase,
+        "is_halted": is_halted,
+        "halt_reason": halt_row.get("停牌原因") if halt_row is not None else None,
+        "tradable": not is_halted and session_phase == "continuous_auction",
+        "limit_state": _limit_state(eastmoney_data.get("f43"), eastmoney_data.get("f51"), eastmoney_data.get("f52")),
+    }
+    return {key: value for key, value in payload.items() if value is not None}
+
+
+def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
+    if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+        return D1RuntimePayload(
+            quote={},
+            order_book={},
+            trading_status={},
+            meta={},
+            provider_attempts=[],
+            source_providers=[],
+        )
+
+    observed_at = _now_iso()
+    eastmoney_data, eastmoney_attempt = _attempt(
+        "eastmoney_public",
+        lambda: _fetch_eastmoney_quote(target_context),
+        detail="eastmoney quote snapshot route executed",
+    )
+    tencent_symbol = _tencent_symbol(target_context)
+    target_quote, target_quote_attempt = _attempt(
+        "tencent_quote",
+        lambda: _fetch_tencent_quote(tencent_symbol),
+        detail="tencent quote route executed",
+    )
+    halt_rows = []
+    halt_attempt = None
+    if target_context.market is Market.CN_A:
+        halt_rows, halt_attempt = _attempt(
+            "eastmoney_public",
+            lambda: _fetch_cn_a_halt_rows(_trade_date_from_observed_at(observed_at)),
+            detail="eastmoney halt registry route executed",
+        )
+
+    eastmoney_data = eastmoney_data or {}
+    target_quote = target_quote or {}
+    halt_rows = halt_rows or []
+
+    quote = _eastmoney_quote_payload(target_context, eastmoney_data, observed_at=observed_at) if eastmoney_data else {}
+    if not _quote_has_truth(quote) and target_quote:
+        quote = _tencent_quote_payload(target_context, target_quote, observed_at=observed_at)
+    if not _quote_has_truth(quote):
+        quote = {}
+
+    order_book = _eastmoney_order_book(target_context, eastmoney_data) if eastmoney_data else {}
+    trading_status = _trading_status_payload(
+        target_context,
+        observed_at=observed_at,
+        eastmoney_data=eastmoney_data,
+        halt_rows=halt_rows,
+    ) if quote else {}
+
+    meta = {}
+    if quote:
+        meta = {
+            "provider_observed_at": observed_at,
+            "quote_source_family": "eastmoney_public_quote_snapshot" if eastmoney_data else "tencent_quote_snapshot",
+            "order_book_source_family": "eastmoney_public_quote_snapshot" if order_book else None,
+            "trading_status_source_family": "market_clock+halt_registry",
+        }
+        meta = {key: value for key, value in meta.items() if value is not None}
+
+    source_providers = ["eastmoney_public"] if eastmoney_data and quote else (["tencent_quote"] if quote else [])
+    provider_attempts = [eastmoney_attempt, target_quote_attempt]
+    if halt_attempt is not None:
+        provider_attempts.append(halt_attempt)
+
+    return D1RuntimePayload(
+        quote=quote,
+        order_book=order_book,
+        trading_status=trading_status,
+        meta=meta,
+        provider_attempts=provider_attempts,
+        source_providers=source_providers,
+    )
 
 
 def _fetch_tencent_bars(symbol: str, *, limit: int = 65) -> list[dict[str, Any]]:

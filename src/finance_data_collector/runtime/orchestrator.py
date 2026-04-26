@@ -63,6 +63,7 @@ from finance_data_collector.runtime.live_fetch import (
     fetch_a_share_d10_runtime_payload,
     fetch_a_share_d12_runtime_payload,
     fetch_a_share_d7_runtime_payload,
+    fetch_d1_runtime_payload,
     fetch_external_runtime_bundle,
 )
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
@@ -1299,6 +1300,16 @@ def _rule_packet_input_refs(records: list[DimensionRecord]) -> list[str]:
     ]
 
 
+def _rule_packet_payloads(payloads: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    compat_payloads = deepcopy(payloads)
+    d1_payload = compat_payloads.get("D1")
+    if isinstance(d1_payload, dict):
+        data = d1_payload.get("data")
+        if isinstance(data, dict) and "quote_snapshot" not in data and isinstance(data.get("quote"), dict):
+            data["quote_snapshot"] = dict(data["quote"])
+    return compat_payloads
+
+
 def _build_rule_packet(
     *,
     layout: RuntimeLayout,
@@ -1308,7 +1319,7 @@ def _build_rule_packet(
     records: list[DimensionRecord],
     payloads: dict[str, dict[str, Any]],
 ) -> RulePacket:
-    truth = build_rule_packet_truth(records, payloads)
+    truth = build_rule_packet_truth(records, _rule_packet_payloads(payloads))
     return RulePacket(
         schema_version=SCHEMA_VERSION,
         master_id=packet_master_id,
@@ -1386,6 +1397,7 @@ def _build_dimension_records(
     records: list[DimensionRecord] = []
     payloads: dict[str, dict[str, Any]] = {}
 
+    d1_payload = fetch_d1_runtime_payload(target_context) if target_context.asset_type is AssetType.EQUITY else None
     d7_payload = fetch_a_share_d7_runtime_payload(target_context) if target_class == "a_share_equity" else None
     d10_payload = fetch_a_share_d10_runtime_payload(target_context) if target_class == "a_share_equity" else None
     external_bundle = fetch_external_runtime_bundle(target_context)
@@ -1418,7 +1430,24 @@ def _build_dimension_records(
         records.append(record)
         payloads[record.dimension_id] = _persist_dimension_payload(record, sidecar.model_dump(mode="json"))
 
-    add_structured(build_d1(target_context, run_id=layout.run_id, as_of=generated_at))
+    d1_kwargs: dict[str, Any] = {}
+    d1_execution_truth = None
+    if d1_payload is not None:
+        d1_kwargs = {
+            "quote": d1_payload.quote,
+            "order_book": d1_payload.order_book,
+            "trading_status": d1_payload.trading_status,
+            "meta": d1_payload.meta,
+            "source_providers": d1_payload.source_providers,
+        }
+        d1_execution_truth = live_truth(
+            sources=d1_payload.source_providers,
+            attempts=d1_payload.provider_attempts,
+        )
+    add_structured(
+        build_d1(target_context, run_id=layout.run_id, as_of=generated_at, **d1_kwargs),
+        execution_truth=d1_execution_truth,
+    )
     add_structured(build_d2(target_context, run_id=layout.run_id, as_of=generated_at))
 
     add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at))

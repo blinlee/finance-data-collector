@@ -20,9 +20,9 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D10", "D16")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D10", "D16")
 REAL_FETCH_PARTIAL_DIMENSIONS = ("D12", "D17")
-DECONTAMINATED_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14")
+DECONTAMINATED_DIMENSIONS = ("D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14")
 REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
 REMOVED_SENTIMENT_SIDECAR = REMOVED_SENTIMENT_DIMENSION + "_sentiment_scores.json"
 
@@ -67,6 +67,55 @@ def stub_runtime_fetches(monkeypatch):
             derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
+        )
+
+    def fake_d1_payload(target_context):
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+            return runtime_live_fetch.D1RuntimePayload(
+                quote={},
+                order_book={},
+                trading_status={},
+                meta={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_live_fetch.D1RuntimePayload(
+            quote={
+                "last_price": 1688.0,
+                "prev_close": 1672.3,
+                "open": 1675.0,
+                "high": 1692.5,
+                "low": 1668.2,
+                "change_amount": 15.7,
+                "change_pct": 0.939,
+                "volume_shares": 3520180,
+                "turnover_cny": 5943000000,
+                "quote_timestamp": "2026-04-27T09:35:00+08:00",
+                "trade_date": "2026-04-27",
+                "currency": "CNY",
+                "turnover_ratio": 0.84,
+            },
+            order_book={
+                "bids": [{"level": 1, "price": 1687.9, "volume_shares": 3200}],
+                "asks": [{"level": 1, "price": 1688.1, "volume_shares": 2100}],
+                "best_bid": 1687.9,
+                "best_ask": 1688.1,
+            },
+            trading_status={
+                "market_status": "trading",
+                "session_phase": "continuous_auction",
+                "is_halted": False,
+                "tradable": True,
+                "limit_state": "normal",
+            },
+            meta={
+                "provider_observed_at": "2026-04-27T01:35:00+00:00",
+                "quote_source_family": "eastmoney_public_quote_snapshot",
+                "order_book_source_family": "eastmoney_public_quote_snapshot",
+                "trading_status_source_family": "market_clock+halt_registry",
+            },
+            provider_attempts=[available_attempt("eastmoney_public", "Eastmoney D1 quote snapshot route executed")],
+            source_providers=["eastmoney_public"],
         )
 
     def fake_d10_payload(target_context):
@@ -392,6 +441,7 @@ def stub_runtime_fetches(monkeypatch):
             source_providers=["akshare"],
         )
 
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
@@ -424,10 +474,10 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     assert packet["time_range"]["start_date"]
     assert packet["time_range"]["end_date"]
     assert any(ref.endswith("D16_external_macro_geopolitical_context.md") for ref in packet["input_refs"]["artifacts"])
-    assert packet["dimension_states"]["D1"] == "not_attempted_yet"
+    assert packet["dimension_states"]["D1"] == "available"
     assert packet["dimension_states"]["D13"] == "not_applicable"
-    assert "last_price" not in packet["key_metrics"]
-    assert packet["sub_analyses"].get("market", {}).get("quote_snapshot") in (None, {})
+    assert packet["key_metrics"]["last_price"] == 1688.0
+    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] == 1688.0
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
     assert packet["sub_analyses"]["macro"]["global_regime"]["fx_source_resolution"] == {
@@ -1123,7 +1173,7 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert snapshot["metadata"]["dimension_matrix"]["D16"]["path"].endswith("D16_external_macro_geopolitical_context.md")
     assert snapshot["metadata"]["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert packet["dimension_states"]["D13"] == "not_applicable"
-    assert packet["dimension_states"]["D1"] == "not_attempted_yet"
+    assert packet["dimension_states"]["D1"] == "available"
     assert packet["dimension_states"]["D12"] == "partial"
     assert packet["dimension_states"]["D16"] == "available"
     assert packet["dimension_coverages"]["D16"] == "available"

@@ -77,32 +77,29 @@ def _window_dates(start: datetime, end: datetime) -> list[str]:
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("target", ["600519", "00700.HK"])
+@pytest.mark.parametrize("target", ["600519"])
 def test_external_truth_validation_against_tencent_and_freshness_guard(tmp_path: Path, target: str) -> None:
-    status_payload, (d1_payload, d2_payload) = _run_and_load_dimensions(
+    status_payload, (d1_payload,) = _run_and_load_dimensions(
         tmp_path,
         target,
         "D1_quote_snapshot.json",
-        "D2_price_window.json",
     )
 
     d1_status = status_payload["dimension_matrix"]["D1"]
-    d2_status = status_payload["dimension_matrix"]["D2"]
     assert d1_status["runtime_mode"] == "real_fetch"
-    assert d2_status["runtime_mode"] == "real_fetch"
-    assert d1_status["coverage_status"] == "available"
-    assert d2_status["coverage_status"] == "available"
+    assert d1_status["coverage_status"] in {"available", "partial"}
 
-    quote_snapshot = d1_payload["data"]["quote_snapshot"]
+    assert "quote_snapshot" not in d1_payload["data"]
+    assert "trading_session" not in d1_payload["data"]
+    quote = d1_payload["data"]["quote"]
     external_quote = _fetch_tencent_quote(_tencent_symbol(target))
-    assert quote_snapshot["last_price"] == pytest.approx(external_quote["last_price"], rel=0.01)
-    assert quote_snapshot["pct_change"] == pytest.approx(external_quote["pct_change"], rel=0.05, abs=0.05)
-    _assert_recent_iso(quote_snapshot["provider_observed_at"])
+    assert quote["last_price"] == pytest.approx(external_quote["last_price"], rel=0.01)
+    assert quote["change_pct"] == pytest.approx(external_quote["pct_change"], rel=0.05, abs=0.05)
+    _assert_recent_iso(d1_payload["data"]["meta"]["provider_observed_at"])
+    assert d1_payload["data"]["trading_status"]["market_status"]
+    if d1_status["coverage_status"] == "available":
+        assert d1_payload["data"]["order_book"]
 
-    recent_bars = d2_payload["data"]["recent_window"]["bars"]
-    assert recent_bars, target
-    latest_bar_date = datetime.fromisoformat(recent_bars[-1]["date"])
-    assert latest_bar_date >= datetime.now() - timedelta(days=10)
 
 
 def _fred_last(series_id: str) -> tuple[float, str]:

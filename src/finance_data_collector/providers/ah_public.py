@@ -127,6 +127,13 @@ def clean_public_string_list(value: Any) -> list[str]:
     return [item for item in cleaned if isinstance(item, str) and item]
 
 
+def clean_public_scalar(value: Any) -> Any | None:
+    cleaned = _clean_public_value(value)
+    if isinstance(cleaned, (dict, list)):
+        return None
+    return cleaned
+
+
 def has_placeholder_literal(value: Any) -> bool:
     if not isinstance(value, str):
         return False
