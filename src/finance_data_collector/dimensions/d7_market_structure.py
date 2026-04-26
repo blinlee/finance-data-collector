@@ -61,7 +61,7 @@ def _d7_southbound_boundary(
     cleaned = clean_public_mapping(southbound)
     if cleaned:
         return cleaned
-    if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
+    if _d7_is_applicable(target_context):
         return {
             "applicable": False,
             "reason": "southbound holdings apply to Hong Kong targets only",

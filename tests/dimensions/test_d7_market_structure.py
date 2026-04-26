@@ -74,6 +74,21 @@ def test_d7_hk_equity_is_not_applicable(fake_hk_equity: TargetContext, as_of: da
     }
 
 
+def test_d7_cn_a_fund_preserves_explicit_southbound_boundary(
+    fake_etf_target: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d7(fake_etf_target, run_id="run_demo_001", as_of=as_of)
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.data["southbound"] == {
+        "applicable": False,
+        "reason": "southbound holdings apply to Hong Kong targets only",
+        "current_target_market": "cn_a",
+    }
+    assert artifact.state.missing_reasons == ["public market-structure route did not return usable data"]
+
+
 @pytest.mark.parametrize(
     "payload",
     [

@@ -630,6 +630,23 @@ def test_non_equity_and_gated_dimensions_do_not_claim_route_metadata_as_executio
         assert dimension["attempted_providers"] == []
 
 
+def test_run_collection_keeps_cn_a_fund_d7_southbound_boundary_explicit(tmp_path):
+    result = run_collection("510300", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D7"]
+    payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D7_market_structure.json").read_text(encoding="utf-8")
+    )
+
+    assert status["coverage_status"] == "not_attempted_yet"
+    assert status["runtime_mode"] == "deferred_runtime"
+    assert status["attempted_providers"] == []
+    assert payload["data"]["southbound"] == {
+        "applicable": False,
+        "reason": "southbound holdings apply to Hong Kong targets only",
+        "current_target_market": "cn_a",
+    }
+
+
 def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_execution():
     truth = runtime_orchestrator._dimension_execution_truth(
         dimension_id="D1",

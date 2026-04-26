@@ -24,6 +24,20 @@ def fake_a_share_equity() -> TargetContext:
     )
 
 
+@pytest.fixture
+def fake_etf_target() -> TargetContext:
+    return TargetContext(
+        canonical_id="fund.cn_a.510300",
+        symbol="SH510300",
+        display_name="CSI 300 ETF",
+        asset_type=AssetType.FUND,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+
 def test_fetch_a_share_d7_runtime_payload_adds_southbound_governance_boundary(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
@@ -49,6 +63,20 @@ def test_fetch_a_share_d7_runtime_payload_adds_southbound_governance_boundary(
     assert payload.derived_metrics["expected_block_count"] == 7
     assert payload.derived_metrics["provider_backed_block_count"] == 6
     assert payload.source_providers == ["akshare"]
+
+
+def test_fetch_a_share_d7_runtime_payload_keeps_cn_a_fund_southbound_boundary_honest(
+    fake_etf_target: TargetContext,
+) -> None:
+    payload = live_fetch.fetch_a_share_d7_runtime_payload(fake_etf_target)
+
+    assert payload.southbound == {
+        "applicable": False,
+        "reason": "southbound holdings apply to Hong Kong targets only",
+        "current_target_market": "cn_a",
+    }
+    assert payload.provider_attempts == []
+    assert payload.source_providers == []
 
 
 def test_fetch_a_share_pledge_returns_empty_payload_when_current_queries_find_no_live_record(

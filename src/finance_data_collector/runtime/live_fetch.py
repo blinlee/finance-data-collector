@@ -1444,7 +1444,7 @@ def _fetch_a_share_shareholder_changes(target_context: TargetContext) -> list[di
 
 
 def _d7_southbound_boundary(target_context: TargetContext) -> dict[str, Any]:
-    if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
+    if target_context.market is Market.CN_A and target_context.asset_type in {AssetType.EQUITY, AssetType.FUND}:
         return {
             "applicable": False,
             "reason": "southbound holdings apply to Hong Kong targets only",
@@ -1556,7 +1556,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D7RuntimePayload(
             northbound={},
-            southbound={},
+            southbound=_d7_southbound_boundary(target_context),
             margin={},
             dragon_tiger=[],
             shareholder_changes=[],
