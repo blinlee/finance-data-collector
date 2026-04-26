@@ -53,3 +53,33 @@ def fake_index_target() -> TargetContext:
         currency="CNY",
         timezone="Asia/Shanghai",
     )
+
+
+@pytest.fixture
+def fake_etf_target() -> TargetContext:
+    return TargetContext(
+        canonical_id="fund.cn_a.510300",
+        symbol="SH510300",
+        display_name="CSI 300 ETF",
+        asset_type=AssetType.FUND,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+
+@pytest.fixture
+def fake_convertible_mapping_target(fake_a_share_equity: TargetContext) -> TargetContext:
+    return fake_a_share_equity
+
+
+@pytest.fixture
+def fake_a_share_equity_without_cbond(fake_a_share_equity: TargetContext) -> TargetContext:
+    return fake_a_share_equity.model_copy(
+        update={
+            "canonical_id": "equity.cn_a.000001",
+            "symbol": "SZ000001",
+            "display_name": "Ping An Bank",
+        }
+    )
