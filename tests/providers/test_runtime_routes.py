@@ -31,6 +31,7 @@ def stub_runtime_fetches(monkeypatch):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
             return runtime_live_fetch.D7RuntimePayload(
                 northbound={},
+                southbound={},
                 margin={},
                 dragon_tiger=[],
                 shareholder_changes=[],
@@ -42,12 +43,17 @@ def stub_runtime_fetches(monkeypatch):
             )
         return runtime_live_fetch.D7RuntimePayload(
             northbound={"holding_value": 12000000000},
+            southbound={
+                "applicable": False,
+                "reason": "southbound holdings apply to Hong Kong targets only",
+                "current_target_market": "cn_a",
+            },
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
             shareholder_changes=[{"holder_name": "Test Holder"}],
             pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
-            derived_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
+            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
         )
@@ -157,6 +163,23 @@ def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp
     assert payload["top_topics"][0]["topic"] == "Fed guidance"
     assert payload["linked_d9_event_ids"] == []
     assert "linked_d9_event_ids_unavailable_d9_digest" in payload["uncertainty_flags"]
+
+
+def test_default_runtime_route_persists_d7_market_boundary_and_real_source_blocks(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D7_market_structure.json").read_text(encoding="utf-8"))
+
+    assert payload["data"]["southbound"] == {
+        "applicable": False,
+        "reason": "southbound holdings apply to Hong Kong targets only",
+        "current_target_market": "cn_a",
+    }
+    assert payload["data"]["seat_or_structure_meta"]["source_family"] == "dragon_tiger_public_seat_stats"
+    assert payload["derived_metrics"] == {
+        "populated_block_count": 7,
+        "expected_block_count": 7,
+        "provider_backed_block_count": 6,
+    }
 
 
 def test_jin10_macro_bundle_fetches_each_date_touched_by_72h_window_and_dedupes(monkeypatch):

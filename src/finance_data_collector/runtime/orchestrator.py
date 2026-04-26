@@ -1435,6 +1435,7 @@ def _build_dimension_records(
             run_id=layout.run_id,
             as_of=generated_at,
             northbound=d7_payload.northbound if d7_payload is not None else None,
+            southbound=d7_payload.southbound if d7_payload is not None else None,
             margin=d7_payload.margin if d7_payload is not None else None,
             dragon_tiger=d7_payload.dragon_tiger if d7_payload is not None else None,
             shareholder_changes=d7_payload.shareholder_changes if d7_payload is not None else None,

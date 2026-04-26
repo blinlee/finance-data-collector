@@ -27,7 +27,7 @@ def test_d7_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext, 
     assert artifact.sources[0].provenance is ProvenanceClass.PUBLIC_API
 
 
-def test_d7_a_share_equity_preserves_v2_market_structure_blocks(
+def test_d7_a_share_equity_preserves_frozen_market_structure_families(
     fake_a_share_equity: TargetContext,
     as_of: datetime,
 ):
@@ -45,11 +45,17 @@ def test_d7_a_share_equity_preserves_v2_market_structure_blocks(
 
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
     assert artifact.data["northbound"]["holding_value"] == 12000000000
+    assert artifact.data["southbound"] == {
+        "applicable": False,
+        "reason": "southbound holdings apply to Hong Kong targets only",
+        "current_target_market": "cn_a",
+    }
     assert artifact.data["margin"]["financing_balance"] == 2800000000
     assert artifact.data["dragon_tiger"][0]["reason"] == "日涨幅偏离值达7%"
     assert artifact.data["shareholder_changes"][0]["holder_name"] == "Test Holder"
     assert artifact.data["pledge"]["pledged_ratio"] == 0.0
     assert artifact.data["seat_or_structure_meta"]["trading_seats"][0]["seat_name"] == "机构专用"
+    assert artifact.data["seat_or_structure_meta"]["source_family"] == "dragon_tiger_public_seat_stats"
 
 
 def test_d7_hk_equity_is_not_applicable(fake_hk_equity: TargetContext, as_of: datetime):
@@ -59,6 +65,7 @@ def test_d7_hk_equity_is_not_applicable(fake_hk_equity: TargetContext, as_of: da
     assert artifact.state.missing_reasons == ["market-structure baseline is not a P1 artifact for this target class"]
     assert artifact.data == {
         "northbound": {},
+        "southbound": {},
         "margin": {},
         "dragon_tiger": [],
         "shareholder_changes": [],
@@ -85,6 +92,11 @@ def test_d7_note_or_status_only_payloads_do_not_report_available(
     assert artifact.state.missing_reasons == ["public market-structure route did not return usable data"]
     assert artifact.data == {
         "northbound": {},
+        "southbound": {
+            "applicable": False,
+            "reason": "southbound holdings apply to Hong Kong targets only",
+            "current_target_market": "cn_a",
+        },
         "margin": {},
         "dragon_tiger": [],
         "shareholder_changes": [],
@@ -110,6 +122,11 @@ def test_d7_representative_literals_degrade_to_honest_source_gap(
     assert artifact.state.missing_reasons == ["public market-structure route did not return usable data"]
     assert artifact.data == {
         "northbound": {},
+        "southbound": {
+            "applicable": False,
+            "reason": "southbound holdings apply to Hong Kong targets only",
+            "current_target_market": "cn_a",
+        },
         "margin": {},
         "dragon_tiger": [],
         "shareholder_changes": [],

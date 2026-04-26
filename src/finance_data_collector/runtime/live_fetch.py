@@ -123,6 +123,7 @@ class D10RuntimePayload:
 @dataclass(frozen=True)
 class D7RuntimePayload:
     northbound: dict[str, Any]
+    southbound: dict[str, Any]
     margin: dict[str, Any]
     dragon_tiger: list[dict[str, Any]]
     shareholder_changes: list[dict[str, Any]]
@@ -1442,6 +1443,16 @@ def _fetch_a_share_shareholder_changes(target_context: TargetContext) -> list[di
     return entries
 
 
+def _d7_southbound_boundary(target_context: TargetContext) -> dict[str, Any]:
+    if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
+        return {
+            "applicable": False,
+            "reason": "southbound holdings apply to Hong Kong targets only",
+            "current_target_market": target_context.market.value,
+        }
+    return {}
+
+
 def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
     query_target = _numeric_code(target_context.symbol)
     mx_rows, mx_query_succeeded = _pledge_mx_rows(f"{query_target} 股票质押 质押比例 质押股数 最新")
@@ -1459,16 +1470,7 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
         if payload:
             return payload
     if mx_query_succeeded:
-        observed_at = _now_iso()
-        return {
-            "trade_date": observed_at[:10],
-            "pledged_ratio": 0.0,
-            "pledged_shares": 0.0,
-            "pledge_count": 0,
-            "data_basis": "mx_data_empty_current_pledge_query",
-            "provider_variant": "mx_data",
-            "provider_observed_at": observed_at,
-        }
+        return {}
 
     ak = _akshare_module()
     symbol = query_target
@@ -1547,22 +1549,14 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
             if payload:
                 return payload
 
-    observed_at = _now_iso()
-    return {
-        "trade_date": observed_at[:10],
-        "pledged_ratio": 0.0,
-        "pledged_shares": 0.0,
-        "pledge_count": 0,
-        "data_basis": "cross_source_empty_current_pledge_query",
-        "provider_variant": "eastmoney_or_mx_absent",
-        "provider_observed_at": observed_at,
-    }
+    return {}
 
 
 def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D7RuntimePayload(
             northbound={},
+            southbound={},
             margin={},
             dragon_tiger=[],
             shareholder_changes=[],
@@ -1606,7 +1600,14 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
     elif isinstance(dragon_tiger_bundle, list):
         dragon_tiger = dragon_tiger_bundle
 
-    block_count = sum(
+    southbound = _d7_southbound_boundary(target_context)
+    if seat_or_structure_meta and "trading_seats" in seat_or_structure_meta and "source_family" not in seat_or_structure_meta:
+        seat_or_structure_meta = {
+            **seat_or_structure_meta,
+            "source_family": "dragon_tiger_public_seat_stats",
+        }
+
+    provider_backed_block_count = sum(
         1
         for block in (
             northbound or {},
@@ -1618,15 +1619,18 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
         )
         if block
     )
+    block_count = provider_backed_block_count + (1 if southbound else 0)
 
     derived_metrics = {
         "populated_block_count": block_count,
-        "expected_block_count": 6,
+        "expected_block_count": 7,
+        "provider_backed_block_count": provider_backed_block_count,
     }
 
-    has_provider_payload = block_count > 0
+    has_provider_payload = provider_backed_block_count > 0
     return D7RuntimePayload(
         northbound=northbound or {},
+        southbound=southbound,
         margin=margin or {},
         dragon_tiger=dragon_tiger or [],
         shareholder_changes=shareholder_changes or [],
@@ -1915,6 +1919,7 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
     d10_attempt = None
     d7_payload = D7RuntimePayload(
         northbound={},
+        southbound={},
         margin={},
         dragon_tiger=[],
         shareholder_changes=[],

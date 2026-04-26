@@ -42,6 +42,7 @@ def stub_runtime_fetches(monkeypatch):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
             return runtime_live_fetch.D7RuntimePayload(
                 northbound={},
+                southbound={},
                 margin={},
                 dragon_tiger=[],
                 shareholder_changes=[],
@@ -53,12 +54,17 @@ def stub_runtime_fetches(monkeypatch):
             )
         return runtime_live_fetch.D7RuntimePayload(
             northbound={"holding_value": 12000000000},
+            southbound={
+                "applicable": False,
+                "reason": "southbound holdings apply to Hong Kong targets only",
+                "current_target_market": "cn_a",
+            },
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
             shareholder_changes=[{"holder_name": "Test Holder"}],
             pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
-            derived_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
+            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
         )
@@ -536,12 +542,17 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
     def fake_d7_payload(_target_context):
         return runtime_live_fetch.D7RuntimePayload(
             northbound={"holding_value": 12000000000},
+            southbound={
+                "applicable": False,
+                "reason": "southbound holdings apply to Hong Kong targets only",
+                "current_target_market": "cn_a",
+            },
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
             shareholder_changes=[{"holder_name": "Test Holder"}],
             pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
-            derived_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
+            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
             provider_attempts=[attempted],
             source_providers=["akshare"],
         )
@@ -579,11 +590,17 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
         (tmp_path / "runs" / result["run_id"] / "dimensions" / "D7_market_structure.json").read_text(encoding="utf-8")
     )
     assert payload["data"]["northbound"]["holding_value"] == 12000000000
+    assert payload["data"]["southbound"] == {
+        "applicable": False,
+        "reason": "southbound holdings apply to Hong Kong targets only",
+        "current_target_market": "cn_a",
+    }
     assert payload["data"]["margin"]["financing_balance"] == 2800000000
     assert payload["data"]["dragon_tiger"][0]["net_buy"] == 95000000
     assert payload["data"]["shareholder_changes"][0]["holder_name"] == "Test Holder"
     assert payload["data"]["pledge"]["pledged_ratio"] == 0.0
     assert payload["data"]["seat_or_structure_meta"]["trading_seats"][0]["seat_name"] == "机构专用"
+    assert payload["data"]["seat_or_structure_meta"]["source_family"] == "dragon_tiger_public_seat_stats"
 
 
 @pytest.mark.parametrize(

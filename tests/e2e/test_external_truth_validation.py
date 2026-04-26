@@ -10,6 +10,10 @@ from pathlib import Path
 import httpx
 import pytest
 
+from finance_data_collector.enums import AssetType, Market
+from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+
 ROOT = Path(__file__).resolve().parents[2]
 CLI = [sys.executable, "-m", "finance_data_collector.cli"]
 BASE_ENV = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
@@ -171,6 +175,42 @@ def test_d16_external_truth_validation_against_jin10_calendar_and_event_timing(t
         else:
             observed_at = datetime.fromisoformat(event_time.replace("Z", "+00:00"))
         assert observed_at.date() >= datetime.now().date() - timedelta(days=10)
+
+
+@pytest.mark.e2e
+def test_d7_external_truth_validation_avoids_fake_zero_pledge_and_surfaces_market_boundary() -> None:
+    target_context = TargetContext(
+        canonical_id="equity.cn_a.600519",
+        symbol="SH600519",
+        display_name="Kweichow Moutai",
+        asset_type=AssetType.EQUITY,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+    payload = runtime_live_fetch.fetch_a_share_d7_runtime_payload(target_context)
+
+    assert payload.source_providers == ["akshare"]
+    assert payload.southbound == {
+        "applicable": False,
+        "reason": "southbound holdings apply to Hong Kong targets only",
+        "current_target_market": "cn_a",
+    }
+
+    northbound = payload.northbound or {}
+    if northbound.get("provider_observed_at"):
+        _assert_recent_iso(northbound["provider_observed_at"], max_age_minutes=120)
+    if northbound.get("trade_date"):
+        trade_date = datetime.fromisoformat(northbound["trade_date"])
+        assert trade_date >= datetime.now() - timedelta(days=10)
+
+    pledge = payload.pledge or {}
+    assert pledge.get("data_basis") not in {
+        "mx_data_empty_current_pledge_query",
+        "cross_source_empty_current_pledge_query",
+    }
 
 
 @pytest.mark.e2e
