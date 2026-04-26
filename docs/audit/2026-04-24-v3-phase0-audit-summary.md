@@ -114,11 +114,7 @@
 
 ## 6. Task 2 retained-and-rebuild audit findings (current code, evidence-backed)
 
-The RED check is now explicit:
-
-- The current Phase 0 summary had no completed retained-dimension sections such as `## D7`, `## D10`, `## D12`, `## D16`, or `## D17`.
-- The route-proof and deletion matrices were still frozen templates and contained no current-code conclusions for the retain group.
-- The findings below are therefore the first concrete retained-dimension audit layer for Task 2.
+The findings below record the current retained-group code reality for D7 / D10 / D12 / D16 / D17 and should be maintained as the living audit layer for later rebuild tasks.
 
 ## D7
 
