@@ -8,6 +8,9 @@ from finance_data_collector.runtime.orchestrator import run_collection, status_f
 import pytest
 
 
+REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
+
+
 def test_source_gap_requires_attempted_route_evidence():
     attempts = build_provider_attempts_from_routes(
         [build_ah_public_route(dimension_id="D1", target_class="a_share_equity")],
@@ -84,7 +87,6 @@ def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_exe
     [
         ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote"]),
         ("D9", "a_share_equity", ["akshare"]),
-        ("D11", "hk_equity", ["akshare"]),
         ("D16", "hk_equity", ["jin10_public_macro"]),
         ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"]),
     ],
@@ -103,3 +105,8 @@ def test_default_ah_runtime_routes_do_not_fall_back_to_demo_fixtures(
     assert [attempt.provider for attempt in attempts] == expected_providers
     assert all(attempt.attempted is True for attempt in attempts)
     assert all(attempt.outcome == "insufficient" for attempt in attempts)
+
+
+def test_removed_sentiment_runtime_routes_are_removed_from_registry():
+    assert resolve_runtime_routes(REMOVED_SENTIMENT_DIMENSION, "a_share_equity") == []
+    assert resolve_runtime_routes(REMOVED_SENTIMENT_DIMENSION, "hk_equity") == []

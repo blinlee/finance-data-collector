@@ -9,10 +9,6 @@ import secrets
 from typing import Any
 
 from finance_data_collector.dimensions.d10_research_digest import build_d10
-from finance_data_collector.dimensions.d11_sentiment_digest import (
-    build_d11,
-    derive_d11_runtime_payload_from_research_entries,
-)
 from finance_data_collector.dimensions.d12_event_rule_metadata import build_d12
 from finance_data_collector.dimensions.d14_index_benchmark import build_d14
 from finance_data_collector.dimensions.d15_convertible_linkage import build_d15
@@ -95,7 +91,6 @@ _DELIVERY_MATRIX = {
     "D8": "must_implement",
     "D9": "must_implement",
     "D10": "must_implement",
-    "D11": "must_implement",
     "D12": "must_implement",
     "D13": "conditional_must_implement",
     "D14": "must_implement",
@@ -116,7 +111,6 @@ _APPLICABILITY_MATRIX = {
         "D8": "A",
         "D9": "A",
         "D10": "A",
-        "D11": "A",
         "D12": "A",
         "D13": "D",
         "D14": "A",
@@ -135,7 +129,6 @@ _APPLICABILITY_MATRIX = {
         "D8": "A",
         "D9": "A",
         "D10": "G",
-        "D11": "A",
         "D12": "A",
         "D13": "D",
         "D14": "A",
@@ -154,7 +147,6 @@ _APPLICABILITY_MATRIX = {
         "D8": "A",
         "D9": "A",
         "D10": "N",
-        "D11": "A",
         "D12": "A",
         "D13": "D",
         "D14": "A",
@@ -173,7 +165,6 @@ _APPLICABILITY_MATRIX = {
         "D8": "A",
         "D9": "A",
         "D10": "G",
-        "D11": "A",
         "D12": "A",
         "D13": "D",
         "D14": "A",
@@ -184,7 +175,7 @@ _APPLICABILITY_MATRIX = {
 }
 
 
-_DIGEST_DIMENSIONS = {"D9", "D10", "D11", "D16"}
+_DIGEST_DIMENSIONS = {"D9", "D10", "D16"}
 _TARGET_SCOPE_PREFIX = "scope_"
 _LEGACY_RUN_PREFIX = "run_"
 _SHARED_REGISTRY_ARTIFACT_ID = "shared_canonical_identity_registry"
@@ -1074,7 +1065,6 @@ def _shared_snapshot_sections(
     d8 = payloads["D8"]
     d9 = payloads["D9"]
     d10 = payloads["D10"]
-    d11 = payloads["D11"]
     d12 = payloads["D12"]
     d14 = payloads["D14"]
     d15 = payloads["D15"]
@@ -1173,11 +1163,6 @@ def _shared_snapshot_sections(
             d10,
             entry_count=len(d10["entries"]),
         ),
-        "sentiment_digest": section_surface(
-            "D11",
-            d11,
-            topic_count=len(d11["top_topics"]),
-        ),
         "external_context": section_surface(
             "D16",
             d16,
@@ -1253,7 +1238,7 @@ def _build_shared_snapshot(
             *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D3", "D4", "D5", "D6", "D7", "D12", "D14", "D15"])
         ),
         "news_or_sentiment": dataset_coverage_from_dimensions(
-            *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D9", "D10", "D11", "D16"])
+            *(surfaced_dimension_coverage.get(dimension_id) for dimension_id in ["D9", "D10", "D16"])
         ),
     }
 
@@ -1538,26 +1523,6 @@ def _build_dimension_records(
         attempted_providers=d10_attempted_providers,
     )
     add_digest(d10_sidecar, execution_truth=d10_execution_truth)
-
-    d11_kwargs: dict[str, Any] = {}
-    d11_execution_truth = None
-    if target_class == "a_share_equity" and ah_bundle is not None:
-        d11_kwargs = derive_d11_runtime_payload_from_research_entries(
-            target_context,
-            research_entries=ah_bundle.research_entries,
-        )
-        d11_execution_truth = _real_fetch_execution_truth(
-            source_providers=["akshare"] if ah_bundle.research_entries else [],
-            provider_attempts=ah_bundle.dimension_attempts.get("D10", []),
-        )
-    _, d11_sidecar = build_d11(
-        target_context,
-        run_id=layout.run_id,
-        output_dir=layout.run_dir,
-        as_of=generated_at,
-        **d11_kwargs,
-    )
-    add_digest(d11_sidecar, execution_truth=d11_execution_truth)
 
     d12_kwargs: dict[str, Any] = {}
     d12_execution_truth = None

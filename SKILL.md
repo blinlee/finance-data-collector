@@ -1,6 +1,6 @@
 ---
 name: finance-data-collector
-description: Artifact-centered finance data collection and drill-down CLI for the A/H P1 baseline. Use when you need to normalize supported CN/HK securities targets, run the representative 17-artifact collection flow, inspect run status, or explain why an artifact is available, source-gapped, or not applicable. Supported target families in the current runtime are CN A-share equities, HK equities, CN indexes, and CN ETFs; provider coverage inside those families still includes explicit gated / partial / degraded gaps.
+description: Artifact-centered finance data collection and drill-down CLI for the A/H P1 baseline. Use when you need to normalize supported CN/HK securities targets, run the representative 16-artifact collection flow, inspect run status, or explain why an artifact is available, source-gapped, or not applicable. Supported target families in the current runtime are CN A-share equities, HK equities, CN indexes, and CN ETFs; provider coverage inside those families still includes explicit gated / partial / degraded gaps.
 ---
 
 # Finance Data Collector
@@ -77,7 +77,7 @@ Provider activation policies also matter:
 
 ## Artifact expectations
 
-- A representative `run` returns **17 indexed artifacts**, including the persisted D13 `not_applicable` artifact.
+- A representative `run` returns **16 indexed artifacts**, including the persisted D13 `not_applicable` artifact.
 - The shared registry ref is stable across runs, while `run_id` changes on every execution.
 - Structured-first dimensions persist JSON artifacts.
 - D13 persists as a structured JSON artifact even when it surfaces `runtime_state = not_applicable`.

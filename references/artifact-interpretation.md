@@ -70,7 +70,6 @@ Current digest-first set:
 
 - `D9` news / announcements / events digest
 - `D10` research / ratings digest
-- `D11` sentiment digest
 - `D16` external macro / geopolitical context digest
 
 ### Why two files exist
@@ -137,7 +136,7 @@ What that means:
 
 ## Artifact-count interpretation
 
-A representative run returns `artifact_count == 17` because the runtime now materializes indexed artifacts for all 17 dimensions, including the persisted `D13` `not_applicable` artifact.
+A representative run returns `artifact_count == 16` because the runtime now materializes indexed artifacts for all 16 dimensions, including the persisted `D13` `not_applicable` artifact.
 
 ## Rule packet interpretation
 

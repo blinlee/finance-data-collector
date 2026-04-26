@@ -45,7 +45,7 @@ def run(
         help="Master/consumer id used when --packet is enabled.",
     ),
 ) -> None:
-    """Run the skeleton orchestration flow for a target."""
+    """Run the representative orchestration flow for a target."""
 
     _echo_json(
         run_collection(

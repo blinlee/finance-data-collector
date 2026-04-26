@@ -17,8 +17,10 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D10", "D11", "D12", "D14", "D16")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D10", "D12", "D14", "D16")
 REAL_FETCH_PARTIAL_DIMENSIONS = ("D17",)
+REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
+REMOVED_SENTIMENT_SIDECAR = REMOVED_SENTIMENT_DIMENSION + "_sentiment_scores.json"
 
 
 def test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload(tmp_path):
@@ -26,7 +28,7 @@ def test_run_collection_preserves_required_runtime_order_and_returns_lightweight
 
     assert result["stage_order"] == ["request", "resolve", "build", "index", "shared_registry", "snapshot"]
     assert result["packet_ref"] is None
-    assert result["artifact_count"] == 17
+    assert result["artifact_count"] == 16
     assert len(result["artifact_refs"]) == result["artifact_count"]
     assert (tmp_path / result["request_ref"]).exists()
     assert (tmp_path / result["artifact_index_ref"]).exists()
@@ -248,99 +250,12 @@ def test_run_collection_emits_real_d10_digest_entries_for_a_share_equity(tmp_pat
 
 
 
-def test_run_collection_wires_real_d11_sentiment_payload_from_a_share_research_entries(tmp_path, monkeypatch):
-    attempted = runtime_orchestrator.ProviderAttempt(
-        provider="akshare",
-        route_role="mainline_public",
-        attempted=True,
-        outcome="available",
-        detail="AKShare Eastmoney research digest route executed",
-    )
-
-    def fake_ah_bundle(_target_context):
-        return SimpleNamespace(
-            quote_snapshot={},
-            basics={},
-            ratios={},
-            context={},
-            recent_bars=[],
-            history_bars=[],
-            price_metrics={},
-            d7_northbound={},
-            d7_margin={},
-            d7_dragon_tiger=[],
-            d7_shareholder_changes=[],
-            d7_pledge={},
-            d7_seat_or_structure_meta={},
-            d7_metrics={},
-            heat_snapshot={},
-            heat_metrics={},
-            research_entries=[
-                {
-                    "report_id": "rp-001",
-                    "date": "2026-04-18",
-                    "title": "Kweichow Moutai: Demand remains resilient after holiday sell-through",
-                    "source": "Eastmoney Data Center / 个股研报",
-                    "rating": "买入",
-                    "rating_action": "maintain_buy",
-                    "summary": "行业=食品饮料 | 渠道动销和宴席需求维持韧性。",
-                    "derived_metrics": {"monthly_report_count": 8, "importance": 8},
-                    "evidence_refs": ["https://example.com/rp-001.pdf"],
-                },
-                {
-                    "report_id": "rp-002",
-                    "date": "2026-04-20",
-                    "title": "Kweichow Moutai: Earnings forecast lifted on stronger margin outlook",
-                    "source": "Eastmoney Data Center / 个股研报",
-                    "rating": "增持",
-                    "rating_action": "raise",
-                    "summary": "行业=食品饮料 | 盈利预测上修，利润率弹性继续释放。",
-                    "derived_metrics": {"monthly_report_count": 6, "importance": 6},
-                    "evidence_refs": ["https://example.com/rp-002.pdf"],
-                },
-            ],
-            benchmark_snapshot={},
-            relative_strength={},
-            benchmark_metrics={},
-            dimension_attempts={"D10": [attempted]},
-            dimension_sources={"D10": ["akshare"]},
-        )
-
-    def fake_external_bundle(target_context):
-        return SimpleNamespace(
-            macro_bundle=runtime_orchestrator._representative_macro_bundle(target_context),
-            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
-            dimension_attempts={},
-            dimension_sources={},
-        )
-
-    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
-
+def test_run_collection_excludes_removed_sentiment_runtime_surfaces(tmp_path):
     result = run_collection("600519", root=tmp_path)
-    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D11"]
+    status = status_for_run(result["run_id"], root=tmp_path)
 
-    assert status["coverage_status"] == "available"
-    assert status["runtime_state"] == "available"
-    assert status["runtime_mode"] == "real_fetch"
-    assert status["source_providers"] == ["akshare"]
-    assert status["attempted_providers"] == ["akshare"]
-
-    sidecar_payload = json.loads(
-        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D11_sentiment_scores.json").read_text(encoding="utf-8")
-    )
-    assert sidecar_payload["source_breakdown"][0]["effective_item_count"] == 2
-    assert sidecar_payload["coverage_window"] == "2026-04-18 → 2026-04-20"
-    assert sidecar_payload["top_topics"]
-    assert sidecar_payload["entries"]
-    assert sidecar_payload["linked_d9_event_ids"] == []
-    assert sidecar_payload["derived_metrics"]["overall_sentiment"] > 0
-    assert sidecar_payload["derived_metrics"]["news_sentiment"] > 0
-    assert sidecar_payload["uncertainty_flags"] == [
-        "analyst_research_proxy_only",
-        "social_sentiment_unavailable",
-        "d9_event_linkage_unavailable",
-    ]
+    assert REMOVED_SENTIMENT_DIMENSION not in status["dimension_matrix"]
+    assert not (tmp_path / "runs" / result["run_id"] / "dimensions" / REMOVED_SENTIMENT_SIDECAR).exists()
 
 
 

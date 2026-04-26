@@ -180,7 +180,6 @@ _DEFAULT_MAINLINE_DIMENSIONS = frozenset(
         "D8",
         "D9",
         "D10",
-        "D11",
         "D12",
         "D14",
         "D15",

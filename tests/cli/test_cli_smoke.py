@@ -11,6 +11,9 @@ from typer.testing import CliRunner
 from finance_data_collector.cli import app
 
 
+REMOVED_SENTIMENT_DIMENSION = "`D" + str(11) + "`"
+
+
 @pytest.fixture()
 def runner() -> CliRunner:
     return CliRunner()
@@ -35,7 +38,7 @@ def test_active_entry_docs_match_persisted_d13_runtime_truth():
     skill = Path("SKILL.md").read_text()
 
     assert "D13 persists as a real `not_applicable` artifact with surfaced `delivery_class = conditional_must_implement`" in readme
-    assert "representative runs currently return `artifact_count = 17`, including the persisted D13 artifact" in readme
+    assert "representative runs currently return `artifact_count = 16`, including the persisted D13 artifact" in readme
     assert "per-dimension `delivery_class`" in readme
     assert "dimensions/D13_commodity_special.json" in readme
     assert "runtime_state = not_applicable" in readme
@@ -44,7 +47,7 @@ def test_active_entry_docs_match_persisted_d13_runtime_truth():
     assert "planned_path" not in readme
     assert "does not materialize a runtime file" not in readme
 
-    assert "run the representative 17-artifact collection flow" in skill
+    assert "run the representative 16-artifact collection flow" in skill
     assert "Explaining honesty states such as `partial`, `source_gap`, and `not_applicable`." in skill
     assert "Read `delivery_class`, `runtime_state`, `coverage_status`, and provider-governance metadata together." in skill
     assert "`D13` surfaces `delivery_class = conditional_must_implement` and `runtime_state = not_applicable` in the current runtime." in skill
@@ -52,11 +55,11 @@ def test_active_entry_docs_match_persisted_d13_runtime_truth():
         "`locate` / `read` / `explain` resolve a real `dimensions/D13_commodity_special.json` artifact for D13; "
         "this is a persisted scope-truth artifact, not a planned placeholder."
     ) in skill
-    assert "A representative `run` returns **17 indexed artifacts**, including the persisted D13 `not_applicable` artifact." in skill
+    assert "A representative `run` returns **16 indexed artifacts**, including the persisted D13 `not_applicable` artifact." in skill
     assert "deferred_runtime" not in skill
     assert "planned_ref" not in skill
     assert "planned_path" not in skill
-    assert "**16 indexed artifacts**" not in skill
+    assert "**17 indexed artifacts**" not in skill
 
 
 def test_operator_docs_match_hardened_representative_runtime_truths():
@@ -64,7 +67,7 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     limitations = Path("references/known-limitations.md").read_text()
     artifact_interpretation = Path("references/artifact-interpretation.md").read_text()
 
-    assert "artifact_count` (currently `17`, including the persisted D13 `not_applicable` artifact)" in quickstart
+    assert "artifact_count` (currently `16`, including the persisted D13 `not_applicable` artifact)" in quickstart
     assert "`D16/D17` now default to `partial + real_fetch`; status/read/explain agree on the same partial truth instead of claiming `available + source_gap`" in quickstart
     assert (
         "`D13` persists as a `not_applicable` artifact with a real ref/path, because commodity-special semantics "
@@ -76,21 +79,22 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
         "because convertible bond mapping is unavailable"
     ) in quickstart
     assert "fdc read 600519 rule_packet:technical_analyst --out artifacts" in quickstart
-    assert "`D11` is derived from retained AKShare / Eastmoney research entries into a topic-first sentiment digest" in quickstart
+    assert REMOVED_SENTIMENT_DIMENSION not in quickstart
     assert "`D7` now restores provider-backed A-share market-structure payloads; `D6/D9` still stay honest until their own provider-backed route is actually restored, and `D12` carries provider-backed A-share actions / earnings calendar / trading rules payloads" in quickstart
     assert "`D6` still surfaces `gated_before_enablement` and is not mislabeled as a successful fetch" in quickstart
     assert "`D16/D17` now default to `partial + real_fetch`" in quickstart
     assert "deferred_runtime" not in quickstart
     assert "planned_ref" not in quickstart
     assert "planned_path" not in quickstart
-    assert "artifact_count` (currently `16`" not in quickstart
+    assert "artifact_count` (currently `17`" not in quickstart
 
     assert "`D13` (`commodity_special`) stays in the dimension matrix as `runtime_state = not_applicable`." in limitations
-    assert "`run` returns `artifact_count = 17`, including D13" in limitations
+    assert "`run` returns `artifact_count = 16`, including D13" in limitations
     assert "dimensions/D13_commodity_special.json" in limitations
     assert "commodity-special semantics are outside the current frozen v2 A/H runtime scope" in limitations
     assert "`D6` fund flow currently surfaces `gated_before_enablement`" in limitations
-    assert "the restored core path (`D1/D2/D3/D4/D5/D8/D10/D11/D14`) now surfaces provider-backed runtime truth" in limitations
+    assert REMOVED_SENTIMENT_DIMENSION not in limitations
+    assert "the restored core path (`D1/D2/D3/D4/D5/D8/D10/D14`) now surfaces provider-backed runtime truth" in limitations
     assert "`D16` / `D17` currently surface honest `partial + real_fetch`" in limitations
     assert (
         "`D15` uses a split contract: mapped CN A-share names may surface `source_gap` or `available`; "
@@ -108,12 +112,12 @@ def test_operator_docs_match_hardened_representative_runtime_truths():
     assert "`read` previews `coverage_status = not_applicable`" in artifact_interpretation
     assert "dimensions/D13_commodity_special.json" in artifact_interpretation
     assert "commodity-special semantics are outside the current frozen v2 A/H runtime scope" in artifact_interpretation
-    assert "artifact_count == 17" in artifact_interpretation
+    assert "artifact_count == 16" in artifact_interpretation
     assert "deferred_runtime" not in artifact_interpretation
     assert "planned_ref" not in artifact_interpretation
     assert "planned_path" not in artifact_interpretation
     assert "no materialized runtime artifact file for D13" not in artifact_interpretation
-    assert "artifact_count == 16" not in artifact_interpretation
+    assert "artifact_count == 17" not in artifact_interpretation
 
 
 def test_cli_exposes_required_command_families(runner: CliRunner):
@@ -157,7 +161,7 @@ def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_pa
     assert payload["run_id"].startswith("run_")
     assert payload["target_scope_id"].startswith("scope_")
     assert payload["target_scope_id"] != payload["run_id"]
-    assert payload["artifact_count"] == 17
+    assert payload["artifact_count"] == 16
     assert len(payload["artifact_refs"]) == payload["artifact_count"]
     assert payload["packet_ref"] is None
     assert "request" not in payload
