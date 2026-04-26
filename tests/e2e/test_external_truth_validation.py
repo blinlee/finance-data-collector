@@ -114,6 +114,7 @@ def test_d16_external_truth_validation_against_jin10_calendar_and_event_timing(t
     assert d16_status["coverage_status"] in {"available", "partial"}
     assert d16_payload["source_providers"] == ["jin10_public_macro"]
     assert d16_payload["linked_d9_event_ids"] == []
+    assert "linked_d9_event_ids_unavailable_d9_digest" in d16_payload["uncertainty_flags"]
 
     coverage_window = d16_payload["coverage_window"]
     _assert_recent_iso(coverage_window["end"], max_age_minutes=120)

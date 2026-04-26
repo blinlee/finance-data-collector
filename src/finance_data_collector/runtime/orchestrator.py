@@ -1513,8 +1513,16 @@ def _build_dimension_records(
         )
     )
 
+    macro_bundle = dict(external_bundle.macro_bundle)
+    if not macro_bundle.get("linked_d9_event_ids") and not macro_bundle.get("linked_d9_event_ids_status"):
+        macro_bundle["linked_d9_event_ids_status"] = (
+            "d9_digest_unavailable"
+            if d9_sidecar.coverage_status is not CoverageStatus.AVAILABLE
+            else "linker_not_implemented"
+        )
+
     _, d16_sidecar = build_d16(
-        external_bundle.macro_bundle,
+        macro_bundle,
         run_id=layout.run_id,
         output_dir=layout.run_dir,
         as_of=generated_at,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence
@@ -174,6 +174,39 @@ def _normalize_coverage_window(value: Any, *, as_of: datetime | None = None) -> 
     }
 
 
+def _parse_datetime_like(value: Any) -> datetime | None:
+    text = _string_or_none(value)
+    if text is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _coverage_bounds(coverage_window: Mapping[str, Any] | None) -> tuple[datetime, datetime] | None:
+    if not coverage_window:
+        return None
+    start = _parse_datetime_like(coverage_window.get("start"))
+    end = _parse_datetime_like(coverage_window.get("end"))
+    if start is None or end is None or start > end:
+        return None
+    return start, end
+
+
+def _is_within_coverage_window(event_time: Any, coverage_window: Mapping[str, Any] | None) -> bool:
+    bounds = _coverage_bounds(coverage_window)
+    if bounds is None:
+        return True
+    observed_at = _parse_datetime_like(event_time)
+    if observed_at is None:
+        return False
+    return bounds[0] <= observed_at <= bounds[1]
+
+
 def _section_entry_counts(entries: Sequence[D16SidecarEntry]) -> dict[str, int]:
     counts = {
         "macro_releases": 0,
@@ -191,6 +224,45 @@ def _section_entry_counts(entries: Sequence[D16SidecarEntry]) -> dict[str, int]:
         else:
             counts["policy_or_geopolitical"] += 1
     return counts
+
+
+def _normalize_section_items(value: Any) -> list[dict[str, str | None]]:
+    normalized: list[dict[str, str | None]] = []
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return normalized
+    for item in value:
+        if isinstance(item, Mapping):
+            text = (
+                _string_or_none(item.get("text"))
+                or _string_or_none(item.get("title"))
+                or _string_or_none(item.get("summary"))
+            )
+            event_time = (
+                _string_or_none(item.get("event_time"))
+                or _string_or_none(item.get("time"))
+                or _string_or_none(item.get("date"))
+            )
+        else:
+            text = _string_or_none(item)
+            event_time = None
+        if text is None:
+            continue
+        normalized.append({"text": text, "event_time": event_time})
+    return normalized
+
+
+
+def _filter_section_items(
+    items: Sequence[Mapping[str, str | None]],
+    *,
+    coverage_window: Mapping[str, Any] | None,
+) -> list[dict[str, str | None]]:
+    return [
+        {"text": item.get("text"), "event_time": item.get("event_time")}
+        for item in items
+        if _is_within_coverage_window(item.get("event_time"), coverage_window)
+    ]
+
 
 
 def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list[D16SidecarEntry]:
@@ -225,6 +297,108 @@ def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list
     return normalized
 
 
+def _filter_event_entries(
+    entries: Sequence[D16SidecarEntry],
+    *,
+    coverage_window: Mapping[str, Any] | None,
+) -> list[D16SidecarEntry]:
+    return [entry for entry in entries if _is_within_coverage_window(entry.event_time, coverage_window)]
+
+
+
+def _source_breakdown_counts(entries: Sequence[D16SidecarEntry]) -> dict[tuple[str, str], int]:
+    counts: dict[tuple[str, str], int] = {}
+    for entry in entries:
+        entry_type = "policy_or_geopolitical"
+        if entry.category == "macro_release":
+            entry_type = "macro_release"
+        elif entry.category == "holiday":
+            entry_type = "holiday_time_context"
+        elif entry.category == "background_explainer":
+            entry_type = "background_explainer"
+        counts[(entry.source, entry_type)] = counts.get((entry.source, entry_type), 0) + 1
+    return counts
+
+
+
+def _reconcile_source_breakdown(
+    provided: Sequence[DigestSourceBreakdown],
+    *,
+    raw_entries: Sequence[D16SidecarEntry],
+    filtered_entries: Sequence[D16SidecarEntry],
+) -> list[DigestSourceBreakdown]:
+    if provided and len(raw_entries) == len(filtered_entries):
+        return list(provided)
+
+    raw_counts = _source_breakdown_counts(raw_entries)
+    effective_counts = _source_breakdown_counts(filtered_entries)
+    normalized: list[DigestSourceBreakdown] = []
+    seen: set[tuple[str, str]] = set()
+
+    for item in provided:
+        key = (item.source, item.type)
+        seen.add(key)
+        normalized.append(
+            DigestSourceBreakdown(
+                source=item.source,
+                type=item.type,
+                item_count=item.item_count,
+                effective_item_count=effective_counts.get(key, 0),
+            )
+        )
+
+    for key, item_count in raw_counts.items():
+        if key in seen:
+            continue
+        normalized.append(
+            DigestSourceBreakdown(
+                source=key[0],
+                type=key[1],
+                item_count=item_count,
+                effective_item_count=effective_counts.get(key, 0),
+            )
+        )
+
+    return sorted(normalized, key=lambda item: (-item.effective_item_count, item.source, item.type))
+
+
+
+def _recompute_top_topics(entries: Sequence[D16SidecarEntry]) -> list[DigestTopTopic]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        topic = {
+            "macro_release": "Macro releases",
+            "holiday": "Holiday timing",
+            "background_explainer": "Background explainers",
+        }.get(entry.category or "", "Policy / geopolitical shocks")
+        bucket = grouped.setdefault(
+            topic,
+            {
+                "topic": topic,
+                "topic_scope": "market_wide",
+                "stance": entry.derived_metrics.get("global_risk_bias") or "neutral_or_mixed",
+                "mention_count": 0,
+            },
+        )
+        bucket["mention_count"] += 1
+    return [
+        DigestTopTopic(**payload)
+        for payload in sorted(grouped.values(), key=lambda item: (-item["mention_count"], item["topic"]))[:4]
+    ]
+
+
+
+def _linked_d9_uncertainty_flags(status: str | None, linked_ids: Sequence[str]) -> list[str]:
+    if linked_ids:
+        return []
+    if status == "d9_digest_unavailable":
+        return ["linked_d9_event_ids_unavailable_d9_digest"]
+    if status == "linker_not_implemented":
+        return ["linked_d9_event_ids_unavailable_linker_not_implemented"]
+    return []
+
+
+
 def _entry_source_providers(entries: Sequence[Any] | None) -> list[str]:
     providers: list[str] = []
     seen: set[str] = set()
@@ -241,9 +415,8 @@ def _entry_source_providers(entries: Sequence[Any] | None) -> list[str]:
     return providers
 
 
-def _section_lines(items: Sequence[str], *, fallback: str | None = "- 暂无保留条目。") -> list[str]:
-    normalized = [item for item in list_of_non_empty_strings_or_empty(items)]
-    lines = [f"- {item}" for item in normalized]
+def _section_lines(items: Sequence[Mapping[str, str | None]], *, fallback: str | None = "- 暂无保留条目。") -> list[str]:
+    lines = [f"- {item['text']}" for item in items if item.get("text")]
     return lines or ([fallback] if fallback is not None else [])
 
 
@@ -285,11 +458,25 @@ def build_d16(
     if not isinstance(target_context, TargetContext):
         raise TypeError("macro_bundle must include a TargetContext under 'target_context'")
 
-    normalized_entries = _normalize_event_entries(macro_bundle.get("events"))
-    macro_releases = _normalize_string_list(macro_bundle.get("macro_releases"))
-    policy_risk_events = _normalize_string_list(macro_bundle.get("policy_risk_events"))
-    holiday_context = _normalize_string_list(macro_bundle.get("holiday_context"))
-    background_explainers = _normalize_string_list(macro_bundle.get("background_explainers"))
+    coverage_window = _normalize_coverage_window(macro_bundle.get("coverage_window"), as_of=as_of)
+    raw_entries = _normalize_event_entries(macro_bundle.get("events"))
+    normalized_entries = _filter_event_entries(raw_entries, coverage_window=coverage_window)
+    macro_releases = _filter_section_items(
+        _normalize_section_items(macro_bundle.get("macro_releases")),
+        coverage_window=coverage_window,
+    )
+    policy_risk_events = _filter_section_items(
+        _normalize_section_items(macro_bundle.get("policy_risk_events")),
+        coverage_window=coverage_window,
+    )
+    holiday_context = _filter_section_items(
+        _normalize_section_items(macro_bundle.get("holiday_context")),
+        coverage_window=coverage_window,
+    )
+    background_explainers = _filter_section_items(
+        _normalize_section_items(macro_bundle.get("background_explainers")),
+        coverage_window=coverage_window,
+    )
     section_entry_counts = _section_entry_counts(normalized_entries)
     section_coverage = {
         "macro_releases": CoverageStatus.AVAILABLE.value if (macro_releases or section_entry_counts["macro_releases"]) else CoverageStatus.SOURCE_GAP.value,
@@ -317,10 +504,25 @@ def build_d16(
 
     top_level_metrics = _metrics(macro_bundle.get("derived_metrics"))
     top_level_metrics["section_coverage"] = section_coverage
-    source_breakdown = _normalize_source_breakdown(macro_bundle.get("source_breakdown"))
-    top_topics = _normalize_top_topics(macro_bundle.get("top_topics"))
+    source_breakdown = _reconcile_source_breakdown(
+        _normalize_source_breakdown(macro_bundle.get("source_breakdown")),
+        raw_entries=raw_entries,
+        filtered_entries=normalized_entries,
+    )
+    top_topics = (
+        _normalize_top_topics(macro_bundle.get("top_topics"))
+        if len(raw_entries) == len(normalized_entries)
+        else _recompute_top_topics(normalized_entries)
+    )
     linked_d9_event_ids = list_of_non_empty_strings_or_empty(macro_bundle.get("linked_d9_event_ids"))
-    coverage_window = _normalize_coverage_window(macro_bundle.get("coverage_window"), as_of=as_of)
+    uncertainty_flags = list_of_non_empty_strings_or_empty(macro_bundle.get("uncertainty_flags"))
+    uncertainty_flags.extend(
+        _linked_d9_uncertainty_flags(
+            _string_or_none(macro_bundle.get("linked_d9_event_ids_status")),
+            linked_d9_event_ids,
+        )
+    )
+    uncertainty_flags = list(dict.fromkeys(uncertainty_flags))
     naming = digest_artifact_naming(
         "D16",
         artifact_slug="external_macro_geopolitical_context",
@@ -357,7 +559,7 @@ def build_d16(
         coverage_window=coverage_window,
         derived_metrics=top_level_metrics,
         missing_reasons=missing_reasons,
-        uncertainty_flags=list_of_non_empty_strings_or_empty(macro_bundle.get("uncertainty_flags")),
+        uncertainty_flags=uncertainty_flags,
     )
 
     grouped = {

@@ -61,10 +61,10 @@ def fake_macro_bundle(fake_target_context: TargetContext) -> dict[str, object]:
                 "evidence_refs": ["macro/tariff-note.md"],
             },
         ],
-        "macro_releases": ["Fed speakers stressed patience and data dependence."],
-        "policy_risk_events": ["Tariff rhetoric may keep export-sensitive sectors volatile."],
-        "holiday_context": ["No major market holiday mismatch today."],
-        "background_explainers": ["A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets."],
+        "macro_releases": [{"text": "Fed speakers stressed patience and data dependence.", "event_time": "2026-04-19T02:00:00+00:00"}],
+        "policy_risk_events": [{"text": "Tariff rhetoric may keep export-sensitive sectors volatile.", "event_time": "2026-04-19T05:00:00+00:00"}],
+        "holiday_context": [{"text": "No major market holiday mismatch today.", "event_time": "2026-04-19T00:00:00+00:00"}],
+        "background_explainers": [{"text": "A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets.", "event_time": "2026-04-19T06:00:00+00:00"}],
         "source_breakdown": [
             {"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1},
             {"source": "macro_note", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
@@ -126,6 +126,110 @@ def test_d16_outputs_digest_and_sidecar(fake_macro_bundle: dict[str, object], as
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "## 宏观发布与 jiedu" in digest_text
     assert "## 政策 / 地缘 / 风险事件" in digest_text
+
+
+def test_d16_enforces_coverage_window_on_entries_section_honesty_and_breakdown(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d16(
+        {
+            "target_context": fake_target_context,
+            "events": [
+                {
+                    "event_id": "macro-001",
+                    "event_time": "2026-04-19T02:00:00+00:00",
+                    "region": "US",
+                    "category": "macro_release",
+                    "title": "Federal Reserve speakers reinforce data dependence",
+                    "source": "jin10_calendar",
+                },
+                {
+                    "event_id": "macro-002",
+                    "event_time": "2026-04-15T08:00:00+00:00",
+                    "region": "Global",
+                    "category": "policy",
+                    "title": "Old tariff headline should be excluded",
+                    "source": "jin10_flash",
+                },
+            ],
+            "macro_releases": [
+                {
+                    "text": "Fed speakers stressed patience and data dependence.",
+                    "event_time": "2026-04-19T02:00:00+00:00",
+                }
+            ],
+            "policy_risk_events": [
+                {
+                    "text": "Old tariff headline should be excluded.",
+                    "event_time": "2026-04-15T08:00:00+00:00",
+                }
+            ],
+            "coverage_window": {
+                "start": "2026-04-16T09:30:00+00:00",
+                "end": "2026-04-19T09:30:00+00:00",
+            },
+        },
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.PARTIAL
+    assert [entry.event_id for entry in sidecar.entries] == ["macro-001"]
+    assert sidecar.derived_metrics["section_coverage"] == {
+        "macro_releases": "available",
+        "policy_or_geopolitical": "source_gap",
+        "holiday_time_context": "source_gap",
+        "background_explainers": "source_gap",
+    }
+    assert [(item.source, item.type, item.item_count, item.effective_item_count) for item in sidecar.source_breakdown] == [
+        ("jin10_calendar", "macro_release", 1, 1),
+        ("jin10_flash", "policy_or_geopolitical", 1, 0),
+    ]
+
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "Federal Reserve speakers reinforce data dependence" in digest_text
+    assert "Old tariff headline should be excluded" not in digest_text
+
+
+
+def test_d16_surfaces_explicit_d9_linkage_unavailability_without_faking_links(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    _, sidecar = build_d16(
+        {
+            "target_context": fake_target_context,
+            "events": [
+                {
+                    "event_id": "macro-001",
+                    "event_time": "2026-04-19T02:00:00+00:00",
+                    "region": "US",
+                    "category": "macro_release",
+                    "title": "Federal Reserve speakers reinforce data dependence",
+                    "source": "jin10_calendar",
+                }
+            ],
+            "macro_releases": [
+                {
+                    "text": "Fed speakers stressed patience and data dependence.",
+                    "event_time": "2026-04-19T02:00:00+00:00",
+                }
+            ],
+            "linked_d9_event_ids": [],
+            "linked_d9_event_ids_status": "d9_digest_unavailable",
+        },
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert sidecar.linked_d9_event_ids == []
+    assert "linked_d9_event_ids_unavailable_d9_digest" in sidecar.uncertainty_flags
+
 
 
 def test_d16_source_gap_still_preserves_derived_metrics_reserve(

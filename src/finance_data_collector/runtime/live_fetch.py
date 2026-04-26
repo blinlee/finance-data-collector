@@ -2288,10 +2288,10 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     observed_at = datetime.now(timezone.utc)
     date_str = observed_at.date().isoformat()
     events: list[dict[str, Any]] = []
-    macro_releases: list[str] = []
-    policy_risk_events: list[str] = []
-    holiday_context: list[str] = []
-    background_explainers: list[str] = []
+    macro_releases: list[dict[str, Any]] = []
+    policy_risk_events: list[dict[str, Any]] = []
+    holiday_context: list[dict[str, Any]] = []
+    background_explainers: list[dict[str, Any]] = []
     uncertainty_flags: list[str] = []
     jiedu_partial = False
 
@@ -2320,7 +2320,12 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
                 if jiedu_summary:
                     summary = _text_blob(summary, jiedu_summary)
                 evidence_refs.append(f"jin10://jiedu/{data_id}")
-        macro_releases.append(title if not summary else f"{title} | {summary}")
+        macro_releases.append(
+            {
+                "text": title if not summary else f"{title} | {summary}",
+                "event_time": row.get("pub_time") or row.get("time") or row.get("public_time"),
+            }
+        )
         events.append(
             _d16_event(
                 event_id=f"jin10-calendar-{data_id or len(events)+1}",
@@ -2343,7 +2348,12 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         title = " ".join(title.strip().split()) if title else ""
         if not title:
             continue
-        policy_risk_events.append(title)
+        policy_risk_events.append(
+            {
+                "text": title,
+                "event_time": row.get("event_time") or row.get("pub_time") or row.get("time"),
+            }
+        )
         events.append(
             _d16_event(
                 event_id=f"jin10-event-{row.get('id') or len(events)+1}",
@@ -2365,7 +2375,12 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
             text = " ".join(str(content).split())
         if not text or not any(keyword in text.lower() for keyword in _JIN10_FLASH_KEYWORDS):
             continue
-        policy_risk_events.append(text)
+        policy_risk_events.append(
+            {
+                "text": text,
+                "event_time": row.get("time") or row.get("created_at"),
+            }
+        )
         events.append(
             _d16_event(
                 event_id=f"jin10-flash-{row.get('id') or len(events)+1}",
@@ -2392,7 +2407,12 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
             title = _text_blob(row.get("country") or row.get("region"), row.get("name") or row.get("holiday_name"), row.get("description"))
             if not title:
                 continue
-            holiday_context.append(title)
+            holiday_context.append(
+                {
+                    "text": title,
+                    "event_time": row.get("date") or row.get("day"),
+                }
+            )
             events.append(
                 _d16_event(
                     event_id=f"jin10-holiday-{row.get('id') or len(events)+1}",
@@ -2416,7 +2436,12 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
             if not title:
                 continue
             summary = detail.get("summary") or detail.get("content")
-            background_explainers.append(title if not summary else f"{title} | {summary[:120]}")
+            background_explainers.append(
+                {
+                    "text": title if not summary else f"{title} | {summary[:120]}",
+                    "event_time": detail.get("published_at"),
+                }
+            )
             events.append(
                 _d16_event(
                     event_id=f"jin10-xnews-{item['article_id']}",

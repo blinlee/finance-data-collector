@@ -119,10 +119,10 @@ def stub_runtime_fetches(monkeypatch):
                     "evidence_refs": ["macro/tariff-note.md"],
                 },
             ],
-            "macro_releases": ["Fed speakers stressed patience and data dependence."],
-            "policy_risk_events": ["Tariff rhetoric may keep export-sensitive sectors volatile."],
-            "holiday_context": ["No major market holiday mismatch today."],
-            "background_explainers": ["A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets."],
+            "macro_releases": [{"text": "Fed speakers stressed patience and data dependence.", "event_time": "2026-04-19T02:00:00+00:00"}],
+            "policy_risk_events": [{"text": "Tariff rhetoric may keep export-sensitive sectors volatile.", "event_time": "2026-04-19T05:00:00+00:00"}],
+            "holiday_context": [{"text": "No major market holiday mismatch today.", "event_time": "2026-04-19T00:00:00+00:00"}],
+            "background_explainers": [{"text": "A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets.", "event_time": "2026-04-19T06:00:00+00:00"}],
             "source_breakdown": [
                 {"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1},
                 {"source": "macro_note", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
@@ -594,6 +594,80 @@ def test_run_collection_excludes_removed_sentiment_runtime_surfaces(tmp_path):
 
 
 
+def test_run_collection_filters_d16_entries_to_coverage_window_before_section_honesty(monkeypatch, tmp_path):
+    def available_attempt(provider: str, detail: str):
+        return runtime_orchestrator.ProviderAttempt(
+            provider=provider,
+            route_role="mainline_public",
+            attempted=True,
+            outcome="available",
+            detail=detail,
+        )
+
+    def fake_external_bundle(target_context):
+        return runtime_live_fetch.ExternalRuntimeBundle(
+            macro_bundle={
+                "target_context": target_context,
+                "events": [
+                    {
+                        "event_id": "macro-001",
+                        "event_time": "2026-04-19T02:00:00+00:00",
+                        "region": "US",
+                        "category": "macro_release",
+                        "title": "Federal Reserve speakers reinforce data dependence",
+                        "source": "jin10_calendar",
+                    },
+                    {
+                        "event_id": "macro-002",
+                        "event_time": "2026-04-15T08:00:00+00:00",
+                        "region": "Global",
+                        "category": "policy",
+                        "title": "Old tariff headline should be excluded",
+                        "source": "jin10_flash",
+                    },
+                ],
+                "macro_releases": [
+                    {
+                        "text": "Fed speakers stressed patience and data dependence.",
+                        "event_time": "2026-04-19T02:00:00+00:00",
+                    }
+                ],
+                "policy_risk_events": [
+                    {
+                        "text": "Old tariff headline should be excluded.",
+                        "event_time": "2026-04-15T08:00:00+00:00",
+                    }
+                ],
+                "holiday_context": [],
+                "background_explainers": [],
+                "coverage_window": {
+                    "start": "2026-04-16T09:30:00+00:00",
+                    "end": "2026-04-19T09:30:00+00:00",
+                },
+            },
+            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
+            dimension_attempts={
+                "D16": [available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
+                "D17": [available_attempt("yfinance", "YFinance D17 route executed")],
+            },
+            dimension_sources={"D16": ["jin10_public_macro"], "D17": ["yfinance"]},
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
+
+    result = run_collection("600519", root=tmp_path)
+    payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D16_external_macro_events_index.json").read_text(encoding="utf-8"))
+
+    assert payload["coverage_status"] == "partial"
+    assert [entry["event_id"] for entry in payload["entries"]] == ["macro-001"]
+    assert payload["derived_metrics"]["section_coverage"]["policy_or_geopolitical"] == "source_gap"
+    assert payload["source_breakdown"] == [
+        {"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1},
+        {"source": "jin10_flash", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 0},
+    ]
+
+
+
 def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
     packet = build_rule_packet_truth(
         records=[],
@@ -766,7 +840,7 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert snapshot["market_data"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
 
 
-def test_d16_digest_sidecar_persists_route_breakdown_topics_and_window(tmp_path):
+def test_d16_digest_sidecar_persists_route_breakdown_topics_window_and_honest_d9_linkage_status(tmp_path):
     result = run_collection("600519", root=tmp_path)
 
     payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D16_external_macro_events_index.json").read_text(encoding="utf-8"))
@@ -780,6 +854,7 @@ def test_d16_digest_sidecar_persists_route_breakdown_topics_and_window(tmp_path)
         {"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 1, "llm_digest": None},
     ]
     assert payload["linked_d9_event_ids"] == []
+    assert "linked_d9_event_ids_unavailable_d9_digest" in payload["uncertainty_flags"]
 
 
 @pytest.mark.parametrize(

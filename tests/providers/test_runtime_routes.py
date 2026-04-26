@@ -79,6 +79,10 @@ def stub_runtime_fetches(monkeypatch):
                 "top_topics": [
                     {"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 2},
                 ],
+                "macro_releases": [{"text": "Fed speakers stressed patience and data dependence.", "event_time": "2026-04-19T02:00:00+00:00"}],
+                "policy_risk_events": [{"text": "Tariff rhetoric may keep export-sensitive sectors volatile.", "event_time": "2026-04-19T05:00:00+00:00"}],
+                "holiday_context": [{"text": "No major market holiday mismatch today.", "event_time": "2026-04-19T00:00:00+00:00"}],
+                "background_explainers": [{"text": "A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets.", "event_time": "2026-04-19T06:00:00+00:00"}],
                 "linked_d9_event_ids": [],
                 "coverage_window": {
                     "start": "2026-04-16T09:30:00+00:00",
@@ -150,6 +154,7 @@ def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp
     ]
     assert payload["top_topics"][0]["topic"] == "Fed guidance"
     assert payload["linked_d9_event_ids"] == []
+    assert "linked_d9_event_ids_unavailable_d9_digest" in payload["uncertainty_flags"]
 
 
 def test_default_runtime_route_is_not_reported_as_available_for_etf_digest_without_execution(tmp_path):
