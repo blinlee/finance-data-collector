@@ -472,7 +472,7 @@ def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_exe
     assert all(attempt["attempted"] is False for attempt in status["provider_attempts"])
 
 
-@pytest.mark.parametrize("dimension_id", ["D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14"])
+@pytest.mark.parametrize("dimension_id", ["D3", "D4", "D5", "D6", "D8", "D9", "D14"])
 def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_rebuild(tmp_path, dimension_id: str):
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"][dimension_id]
@@ -490,6 +490,7 @@ def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_reb
     ("dimension_id", "target_class", "expected_providers"),
     [
         ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote", "akshare"]),
+        ("D2", "a_share_equity", ["akshare"]),
         ("D9", "a_share_equity", ["akshare"]),
         ("D16", "hk_equity", ["jin10_public_macro"]),
         ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"]),

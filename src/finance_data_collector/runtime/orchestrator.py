@@ -64,6 +64,7 @@ from finance_data_collector.runtime.live_fetch import (
     fetch_a_share_d12_runtime_payload,
     fetch_a_share_d7_runtime_payload,
     fetch_d1_runtime_payload,
+    fetch_d2_runtime_payload,
     fetch_external_runtime_bundle,
 )
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
@@ -1401,6 +1402,7 @@ def _build_dimension_records(
     payloads: dict[str, dict[str, Any]] = {}
 
     d1_payload = fetch_d1_runtime_payload(target_context) if target_context.asset_type is AssetType.EQUITY else None
+    d2_payload = fetch_d2_runtime_payload(target_context) if target_class == "a_share_equity" else None
     d7_payload = fetch_a_share_d7_runtime_payload(target_context) if target_class == "a_share_equity" else None
     d10_payload = fetch_a_share_d10_runtime_payload(target_context) if target_class == "a_share_equity" else None
     external_bundle = fetch_external_runtime_bundle(target_context)
@@ -1451,7 +1453,24 @@ def _build_dimension_records(
         build_d1(target_context, run_id=layout.run_id, as_of=generated_at, **d1_kwargs),
         execution_truth=d1_execution_truth,
     )
-    add_structured(build_d2(target_context, run_id=layout.run_id, as_of=generated_at))
+
+    d2_kwargs: dict[str, Any] = {}
+    d2_execution_truth = None
+    if d2_payload is not None:
+        d2_kwargs = {
+            "recent_bars": d2_payload.recent_bars,
+            "intraday_window": d2_payload.intraday_window,
+            "derived_metrics": d2_payload.derived_metrics,
+            "source_providers": d2_payload.source_providers,
+        }
+        d2_execution_truth = live_truth(
+            sources=d2_payload.source_providers,
+            attempts=d2_payload.provider_attempts,
+        )
+    add_structured(
+        build_d2(target_context, run_id=layout.run_id, as_of=generated_at, **d2_kwargs),
+        execution_truth=d2_execution_truth,
+    )
 
     add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at))
 

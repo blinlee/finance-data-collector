@@ -66,6 +66,34 @@ def _assert_recent_iso(timestamp: str, *, max_age_minutes: int = 30) -> None:
     assert age <= timedelta(minutes=max_age_minutes)
 
 
+def _assert_recent_trade_date(date_text: str, *, max_age_days: int = 10) -> None:
+    observed_date = datetime.fromisoformat(date_text).date()
+    age = datetime.now().date() - observed_date
+    assert age <= timedelta(days=max_age_days)
+
+
+def _fetch_akshare_daily_bar(target: str) -> dict[str, float | str]:
+    import akshare as ak
+    import requests
+
+    try:
+        df = ak.stock_zh_a_hist(symbol=target, period="daily", adjust="qfq")
+        latest = df.iloc[-1]
+        return {
+            "date": str(latest["日期"])[:10],
+            "close": float(latest["收盘"]),
+            "volume_shares": float(latest["成交量"]),
+        }
+    except requests.RequestException:
+        df = ak.stock_zh_a_hist_tx(symbol=f"sh{target}", start_date="19700101", end_date="20500101", adjust="qfq")
+        latest = df.iloc[-1]
+        return {
+            "date": str(latest["date"]),
+            "close": float(latest["close"]),
+            "volume_shares": float(latest["amount"]) * 100,
+        }
+
+
 def _window_dates(start: datetime, end: datetime) -> list[str]:
     cursor = start.date()
     end_date = end.date()
@@ -99,6 +127,47 @@ def test_external_truth_validation_against_tencent_and_freshness_guard(tmp_path:
     assert d1_payload["data"]["trading_status"]["market_status"]
     if d1_status["coverage_status"] == "available":
         assert d1_payload["data"]["order_book"]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("target", ["600519"])
+def test_d2_external_truth_validation_against_akshare_and_window_freshness(tmp_path: Path, target: str) -> None:
+    status_payload, (d2_payload,) = _run_and_load_dimensions(
+        tmp_path,
+        target,
+        "D2_price_window.json",
+    )
+
+    d2_status = status_payload["dimension_matrix"]["D2"]
+    assert d2_status["runtime_mode"] == "real_fetch"
+    assert d2_status["coverage_status"] in {"available", "partial"}
+
+    recent_bars = d2_payload["data"]["recent_bars"]
+    assert recent_bars["frequency"] == "1d"
+    assert recent_bars["adjustment"] == "forward"
+    assert recent_bars["bars"]
+    assert "history_bars" not in d2_payload["data"]
+    assert "window_meta" not in recent_bars
+    assert [source["provider_id"] for source in d2_payload["sources"]] == ["akshare"]
+
+    external_bar = _fetch_akshare_daily_bar(target)
+    latest_bar = recent_bars["bars"][-1]
+    assert latest_bar["date"] == external_bar["date"]
+    assert latest_bar["close"] == pytest.approx(external_bar["close"], rel=0.01)
+    assert latest_bar["volume_shares"] == pytest.approx(external_bar["volume_shares"], rel=0.05)
+    _assert_recent_trade_date(latest_bar["date"], max_age_days=10)
+    assert d2_payload["derived_metrics"]["return_5d"] is not None
+
+    intraday_window = d2_payload["data"]["intraday_window"]
+    if d2_status["coverage_status"] == "available":
+        assert intraday_window["frequency"] == "1m"
+        assert intraday_window["session_date"]
+        assert intraday_window["bars"]
+        assert intraday_window["bars"][-1]["timestamp"].startswith(intraday_window["session_date"])
+        _assert_recent_trade_date(intraday_window["session_date"], max_age_days=10)
+    else:
+        assert intraday_window == {}
+        assert "missing_block:intraday_window" in d2_payload["state"]["missing_reasons"]
 
 
 

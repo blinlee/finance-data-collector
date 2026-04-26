@@ -20,9 +20,9 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D10", "D16")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D10", "D16")
 REAL_FETCH_PARTIAL_DIMENSIONS = ("D12", "D17")
-DECONTAMINATED_DIMENSIONS = ("D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14")
+DECONTAMINATED_DIMENSIONS = ("D3", "D4", "D5", "D6", "D8", "D9", "D14")
 REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
 REMOVED_SENTIMENT_SIDECAR = REMOVED_SENTIMENT_DIMENSION + "_sentiment_scores.json"
 
@@ -120,6 +120,45 @@ def stub_runtime_fetches(monkeypatch):
                 available_attempt("akshare", "AKShare D1 halt registry route executed"),
             ],
             source_providers=["eastmoney_public", "akshare"],
+        )
+
+    def fake_d2_payload(target_context):
+        if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+            return SimpleNamespace(
+                recent_bars={},
+                intraday_window={},
+                derived_metrics={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return SimpleNamespace(
+            recent_bars={
+                "frequency": "1d",
+                "adjustment": "forward",
+                "bars": [
+                    {"date": "2026-04-21", "open": 1662.0, "high": 1669.0, "low": 1658.0, "close": 1668.0, "volume_shares": 3100000, "turnover_cny": 5200000000.0, "change_pct": 0.61},
+                    {"date": "2026-04-22", "open": 1668.0, "high": 1674.0, "low": 1661.0, "close": 1671.0, "volume_shares": 3180000, "turnover_cny": 5280000000.0, "change_pct": 0.18},
+                    {"date": "2026-04-23", "open": 1671.0, "high": 1678.0, "low": 1665.0, "close": 1675.5, "volume_shares": 3250000, "turnover_cny": 5360000000.0, "change_pct": 0.27},
+                    {"date": "2026-04-24", "open": 1675.5, "high": 1683.0, "low": 1670.0, "close": 1679.0, "volume_shares": 3320000, "turnover_cny": 5480000000.0, "change_pct": 0.21},
+                    {"date": "2026-04-25", "open": 1679.0, "high": 1688.0, "low": 1673.0, "close": 1684.0, "volume_shares": 3410000, "turnover_cny": 5620000000.0, "change_pct": 0.3},
+                    {"date": "2026-04-26", "open": 1684.0, "high": 1692.5, "low": 1678.0, "close": 1688.0, "volume_shares": 3520180, "turnover_cny": 5943000000.0, "change_pct": 0.2375},
+                ],
+            },
+            intraday_window={
+                "frequency": "1m",
+                "session_date": "2026-04-26",
+                "bars": [
+                    {"timestamp": "2026-04-26T14:54:00+08:00", "open": 1687.1, "high": 1687.8, "low": 1686.9, "close": 1687.6, "volume_shares": 14800, "turnover_cny": 24900000.0},
+                    {"timestamp": "2026-04-26T14:55:00+08:00", "open": 1687.6, "high": 1688.2, "low": 1687.4, "close": 1688.0, "volume_shares": 15200, "turnover_cny": 25600000.0},
+                ],
+                "coverage_note": "latest trading session intraday bars",
+            },
+            derived_metrics={"recent_bar_count": 6, "return_5d": 1.1998, "vs_ma5_pct": 0.7888},
+            provider_attempts=[
+                available_attempt("akshare", "AKShare D2 daily route executed"),
+                available_attempt("akshare", "AKShare D2 intraday route executed"),
+            ],
+            source_providers=["akshare"],
         )
 
     def fake_d10_payload(target_context):
@@ -446,6 +485,7 @@ def stub_runtime_fetches(monkeypatch):
         )
 
     monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", fake_d2_payload, raising=False)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
@@ -693,6 +733,29 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
     assert payload["data"]["pledge"]["pledged_ratio"] == 0.0
     assert payload["data"]["seat_or_structure_meta"]["trading_seats"][0]["seat_name"] == "机构专用"
     assert payload["data"]["seat_or_structure_meta"]["source_family"] == "dragon_tiger_public_seat_stats"
+
+
+def test_runtime_restores_d2_price_window_with_real_fetch_payloads(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D2"]
+
+    assert status["coverage_status"] == "available"
+    assert status["runtime_state"] == "available"
+    assert status["runtime_mode"] == "real_fetch"
+    assert status["source_providers"] == ["akshare"]
+    assert status["attempted_providers"] == ["akshare"]
+    assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["akshare", "akshare"]
+
+    payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D2_price_window.json").read_text(encoding="utf-8")
+    )
+    assert payload["data"]["recent_bars"]["frequency"] == "1d"
+    assert payload["data"]["recent_bars"]["adjustment"] == "forward"
+    assert payload["data"]["intraday_window"]["frequency"] == "1m"
+    assert payload["data"]["intraday_window"]["coverage_note"] == "latest trading session intraday bars"
+    assert "history_bars" not in payload["data"]
+    assert "window_meta" not in payload["data"]["recent_bars"]
+    assert payload["derived_metrics"]["return_5d"] == pytest.approx(1.1998)
 
 
 @pytest.mark.parametrize(
