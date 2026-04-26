@@ -113,6 +113,13 @@ class D12RuntimePayload:
 
 
 @dataclass(frozen=True)
+class D10RuntimePayload:
+    entries: list[dict[str, Any]]
+    provider_attempts: list[ProviderAttempt]
+    source_providers: list[str]
+
+
+@dataclass(frozen=True)
 class D7RuntimePayload:
     northbound: dict[str, Any]
     margin: dict[str, Any]
@@ -1631,6 +1638,27 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
             pledge_attempt,
         ],
         source_providers=["akshare"] if has_provider_payload else [],
+    )
+
+
+def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10RuntimePayload:
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return D10RuntimePayload(
+            entries=[],
+            provider_attempts=[],
+            source_providers=[],
+        )
+
+    research_entries, d10_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_research_digest_entries(target_context),
+        detail="AKShare Eastmoney research digest route executed",
+    )
+    research_entries = research_entries or []
+    return D10RuntimePayload(
+        entries=research_entries,
+        provider_attempts=[d10_attempt],
+        source_providers=["akshare"] if research_entries else [],
     )
 
 

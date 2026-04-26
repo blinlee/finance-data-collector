@@ -59,7 +59,12 @@ from finance_data_collector.providers.registry import resolve_runtime_routes
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
 from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_runtime_state, explain_status
-from finance_data_collector.runtime.live_fetch import fetch_a_share_d12_runtime_payload, fetch_ah_runtime_bundle, fetch_external_runtime_bundle
+from finance_data_collector.runtime.live_fetch import (
+    fetch_a_share_d10_runtime_payload,
+    fetch_a_share_d12_runtime_payload,
+    fetch_a_share_d7_runtime_payload,
+    fetch_external_runtime_bundle,
+)
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 from finance_data_collector.runtime.shared_snapshot import dataset_coverage_from_dimensions
 from finance_data_collector.runtime.paths import (
@@ -1375,13 +1380,14 @@ def _build_dimension_records(
     records: list[DimensionRecord] = []
     payloads: dict[str, dict[str, Any]] = {}
 
-    ah_bundle = fetch_ah_runtime_bundle(target_context) if target_class in {"a_share_equity", "hk_equity"} else None
+    d7_payload = fetch_a_share_d7_runtime_payload(target_context) if target_class == "a_share_equity" else None
+    d10_payload = fetch_a_share_d10_runtime_payload(target_context) if target_class == "a_share_equity" else None
     external_bundle = fetch_external_runtime_bundle(target_context)
 
-    def live_truth(dimension_id: str, *, sources: dict[str, list[str]], attempts: dict[str, list[ProviderAttempt]]) -> DimensionExecutionTruth:
+    def live_truth(*, sources: list[str], attempts: list[ProviderAttempt]) -> DimensionExecutionTruth:
         return _real_fetch_execution_truth(
-            source_providers=sources.get(dimension_id, []),
-            provider_attempts=attempts.get(dimension_id, []),
+            source_providers=sources,
+            provider_attempts=attempts,
         )
 
     def add_structured(artifact, *, execution_truth: DimensionExecutionTruth | None = None) -> None:
@@ -1422,15 +1428,19 @@ def _build_dimension_records(
             target_context,
             run_id=layout.run_id,
             as_of=generated_at,
-            northbound=ah_bundle.d7_northbound if ah_bundle is not None else None,
-            margin=ah_bundle.d7_margin if ah_bundle is not None else None,
-            dragon_tiger=ah_bundle.d7_dragon_tiger if ah_bundle is not None else None,
-            shareholder_changes=ah_bundle.d7_shareholder_changes if ah_bundle is not None else None,
-            pledge=ah_bundle.d7_pledge if ah_bundle is not None else None,
-            seat_or_structure_meta=ah_bundle.d7_seat_or_structure_meta if ah_bundle is not None else None,
-            derived_metrics=ah_bundle.d7_metrics if ah_bundle is not None else None,
+            northbound=d7_payload.northbound if d7_payload is not None else None,
+            margin=d7_payload.margin if d7_payload is not None else None,
+            dragon_tiger=d7_payload.dragon_tiger if d7_payload is not None else None,
+            shareholder_changes=d7_payload.shareholder_changes if d7_payload is not None else None,
+            pledge=d7_payload.pledge if d7_payload is not None else None,
+            seat_or_structure_meta=d7_payload.seat_or_structure_meta if d7_payload is not None else None,
+            derived_metrics=d7_payload.derived_metrics if d7_payload is not None else None,
         ),
-        execution_truth=live_truth("D7", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
+        execution_truth=(
+            live_truth(sources=d7_payload.source_providers, attempts=d7_payload.provider_attempts)
+            if d7_payload is not None
+            else None
+        ),
     )
 
     add_structured(build_d8(target_context, run_id=layout.run_id, as_of=generated_at))
@@ -1446,10 +1456,13 @@ def _build_dimension_records(
     d10_entries = _representative_d10_entries(target_context) if target_class == "a_share_equity" else None
     d10_attempted_providers = None
     d10_execution_truth = None
-    if target_class == "a_share_equity" and ah_bundle is not None:
-        d10_entries = ah_bundle.research_entries
-        d10_attempted_providers = attempted_provider_ids(ah_bundle.dimension_attempts.get("D10", []))
-        d10_execution_truth = live_truth("D10", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts)
+    if target_class == "a_share_equity" and d10_payload is not None:
+        d10_entries = d10_payload.entries
+        d10_attempted_providers = attempted_provider_ids(d10_payload.provider_attempts)
+        d10_execution_truth = live_truth(
+            sources=d10_payload.source_providers,
+            attempts=d10_payload.provider_attempts,
+        )
     _, d10_sidecar = build_d10(
         target_context,
         run_id=layout.run_id,
@@ -1504,7 +1517,10 @@ def _build_dimension_records(
     )
     add_digest(
         d16_sidecar,
-        execution_truth=live_truth("D16", sources=external_bundle.dimension_sources, attempts=external_bundle.dimension_attempts),
+        execution_truth=live_truth(
+            sources=external_bundle.dimension_sources.get("D16", []),
+            attempts=external_bundle.dimension_attempts.get("D16", []),
+        ),
     )
 
     add_structured(
@@ -1513,7 +1529,10 @@ def _build_dimension_records(
             run_id=layout.run_id,
             as_of=generated_at,
         ),
-        execution_truth=live_truth("D17", sources=external_bundle.dimension_sources, attempts=external_bundle.dimension_attempts),
+        execution_truth=live_truth(
+            sources=external_bundle.dimension_sources.get("D17", []),
+            attempts=external_bundle.dimension_attempts.get("D17", []),
+        ),
     )
 
     return records, payloads

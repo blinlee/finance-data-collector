@@ -37,13 +37,36 @@ def stub_runtime_fetches(monkeypatch):
             detail=detail,
         )
 
-    def fake_ah_bundle(target_context):
-        d7_attempt = available_attempt("akshare", "AKShare D7 route executed")
-        research_entries = []
-        dimension_attempts = {"D7": [d7_attempt]}
-        dimension_sources = {"D7": ["akshare"]}
-        if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
-            research_entries = [
+    def fake_d7_payload(target_context):
+        if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+            return runtime_live_fetch.D7RuntimePayload(
+                northbound={},
+                margin={},
+                dragon_tiger=[],
+                shareholder_changes=[],
+                pledge={},
+                seat_or_structure_meta={},
+                derived_metrics={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_live_fetch.D7RuntimePayload(
+            northbound={"holding_value": 12000000000},
+            margin={"financing_balance": 2800000000},
+            dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
+            shareholder_changes=[{"holder_name": "Test Holder"}],
+            pledge={"pledged_ratio": 0.0},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
+            derived_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
+            source_providers=["akshare"],
+        )
+
+    def fake_d10_payload(target_context):
+        if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+            return runtime_live_fetch.D10RuntimePayload(entries=[], provider_attempts=[], source_providers=[])
+        return runtime_live_fetch.D10RuntimePayload(
+            entries=[
                 {
                     "date": "2026-04-17",
                     "institution": "Test Securities",
@@ -52,32 +75,9 @@ def stub_runtime_fetches(monkeypatch):
                     "source": "Eastmoney Data Center / 个股研报",
                     "summary": "Research coverage stub for Task 6 runtime tests.",
                 }
-            ]
-            dimension_attempts["D10"] = [available_attempt("akshare", "AKShare D10 route executed")]
-            dimension_sources["D10"] = ["akshare"]
-        return runtime_live_fetch.AhRuntimeBundle(
-            quote_snapshot={},
-            basics={},
-            ratios={},
-            context={},
-            recent_bars=[],
-            history_bars=[],
-            price_metrics={},
-            d7_northbound={"holding_value": 12000000000},
-            d7_margin={"financing_balance": 2800000000},
-            d7_dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
-            d7_shareholder_changes=[{"holder_name": "Test Holder"}],
-            d7_pledge={"pledged_ratio": 0.0},
-            d7_seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
-            d7_metrics={"populated_block_count": 6, "expected_block_count": 6},
-            heat_snapshot={},
-            heat_metrics={},
-            research_entries=research_entries,
-            benchmark_snapshot={},
-            relative_strength={},
-            benchmark_metrics={},
-            dimension_attempts=dimension_attempts,
-            dimension_sources=dimension_sources,
+            ],
+            provider_attempts=[available_attempt("akshare", "AKShare D10 route executed")],
+            source_providers=["akshare"],
         )
 
     def fake_external_bundle(target_context):
@@ -338,7 +338,8 @@ def stub_runtime_fetches(monkeypatch):
             source_providers=["akshare"],
         )
 
-    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
 
@@ -448,30 +449,27 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
         detail="AKShare A-share D7 route executed",
     )
 
-    def fake_ah_bundle(_target_context):
+    def fail_legacy_bundle(_target_context):
+        raise AssertionError("legacy AH runtime bundle should not execute after Task 6 decontamination")
+
+    def fake_d7_payload(_target_context):
+        return runtime_live_fetch.D7RuntimePayload(
+            northbound={"holding_value": 12000000000},
+            margin={"financing_balance": 2800000000},
+            dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
+            shareholder_changes=[{"holder_name": "Test Holder"}],
+            pledge={"pledged_ratio": 0.0},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
+            derived_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            provider_attempts=[attempted],
+            source_providers=["akshare"],
+        )
+
+    def fake_d10_payload(_target_context):
         return SimpleNamespace(
-            quote_snapshot={},
-            basics={},
-            ratios={},
-            context={},
-            recent_bars=[],
-            history_bars=[],
-            price_metrics={},
-            d7_northbound={"holding_value": 12000000000},
-            d7_margin={"financing_balance": 2800000000},
-            d7_dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
-            d7_shareholder_changes=[{"holder_name": "Test Holder"}],
-            d7_pledge={"pledged_ratio": 0.0},
-            d7_seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
-            d7_metrics={"populated_block_count": 6, "expected_block_count": 6},
-            heat_snapshot={},
-            heat_metrics={},
-            research_entries=[],
-            benchmark_snapshot={},
-            relative_strength={},
-            benchmark_metrics={},
-            dimension_attempts={"D7": [attempted]},
-            dimension_sources={"D7": ["akshare"]},
+            entries=[],
+            provider_attempts=[],
+            source_providers=[],
         )
 
     def fake_external_bundle(target_context):
@@ -482,7 +480,9 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
             dimension_sources={},
         )
 
-    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fail_legacy_bundle, raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload, raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload, raising=False)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
 
     result = run_collection("600519", root=tmp_path)
@@ -603,6 +603,48 @@ def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
     assert packet["key_metrics"]["gold"] == 2388.2
     assert packet["key_metrics"]["global_risk_mode"] == "mixed"
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] == "source_gap"
+
+
+def test_rule_packet_truth_gates_legacy_schema_reads_for_decontaminated_dimensions():
+    decontaminated_reason = "Task 6 decontamination removed the legacy implementation"
+    packet = build_rule_packet_truth(
+        records=[],
+        payloads={
+            "D1": {
+                "coverage_status": "source_gap",
+                "missing_reasons": [decontaminated_reason],
+                "data": {
+                    "quote_snapshot": {"last_price": 999.0, "pct_change": 9.9},
+                    "quote": {"last_price": 123.0},
+                },
+            },
+            "D3": {
+                "coverage_status": "source_gap",
+                "missing_reasons": [decontaminated_reason],
+                "data": {"issuer_basics": {"industry": "Legacy", "listing_board": "Legacy Board"}},
+            },
+            "D4": {
+                "coverage_status": "source_gap",
+                "missing_reasons": [decontaminated_reason],
+                "data": {"ratios": {"pe_ttm": 18.5, "pb": 3.2, "market_cap": 1000000000}},
+            },
+            "D14": {
+                "coverage_status": "source_gap",
+                "missing_reasons": [decontaminated_reason],
+                "data": {
+                    "benchmark_snapshot": {"benchmark_pct_change": 1.5},
+                    "relative_strength": {"vs_benchmark_20d": 0.3},
+                },
+            },
+            "D17": {
+                "data": {"block_coverage": {}, "unresolved_items": {}},
+                "derived_metrics": {"global_risk_mode": "mixed"},
+            },
+        },
+    )
+
+    assert packet["key_metrics"] == {"global_risk_mode": "mixed"}
+    assert packet["sub_analyses"] == {"macro": {"global_regime": {"global_risk_mode": "mixed"}}}
 
 
 def test_shared_snapshot_builder_sees_persisted_registry_for_current_run(tmp_path, monkeypatch):

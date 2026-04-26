@@ -23,12 +23,36 @@ def stub_runtime_fetches(monkeypatch):
             detail=detail,
         )
 
-    def fake_ah_bundle(target_context):
-        dimension_attempts = {"D7": [available_attempt("akshare", "AKShare D7 route executed")]}
-        dimension_sources = {"D7": ["akshare"]}
-        research_entries = []
-        if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
-            research_entries = [
+    def fake_d7_payload(target_context):
+        if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+            return runtime_live_fetch.D7RuntimePayload(
+                northbound={},
+                margin={},
+                dragon_tiger=[],
+                shareholder_changes=[],
+                pledge={},
+                seat_or_structure_meta={},
+                derived_metrics={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_live_fetch.D7RuntimePayload(
+            northbound={"holding_value": 12000000000},
+            margin={"financing_balance": 2800000000},
+            dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
+            shareholder_changes=[{"holder_name": "Test Holder"}],
+            pledge={"pledged_ratio": 0.0},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
+            derived_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
+            source_providers=["akshare"],
+        )
+
+    def fake_d10_payload(target_context):
+        if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+            return runtime_live_fetch.D10RuntimePayload(entries=[], provider_attempts=[], source_providers=[])
+        return runtime_live_fetch.D10RuntimePayload(
+            entries=[
                 {
                     "date": "2026-04-17",
                     "institution": "Test Securities",
@@ -37,32 +61,9 @@ def stub_runtime_fetches(monkeypatch):
                     "source": "Eastmoney Data Center / 个股研报",
                     "summary": "Research coverage stub for Task 6 route tests.",
                 }
-            ]
-            dimension_attempts["D10"] = [available_attempt("akshare", "AKShare D10 route executed")]
-            dimension_sources["D10"] = ["akshare"]
-        return runtime_live_fetch.AhRuntimeBundle(
-            quote_snapshot={},
-            basics={},
-            ratios={},
-            context={},
-            recent_bars=[],
-            history_bars=[],
-            price_metrics={},
-            d7_northbound={"holding_value": 12000000000},
-            d7_margin={"financing_balance": 2800000000},
-            d7_dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
-            d7_shareholder_changes=[{"holder_name": "Test Holder"}],
-            d7_pledge={"pledged_ratio": 0.0},
-            d7_seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
-            d7_metrics={"populated_block_count": 6, "expected_block_count": 6},
-            heat_snapshot={},
-            heat_metrics={},
-            research_entries=research_entries,
-            benchmark_snapshot={},
-            relative_strength={},
-            benchmark_metrics={},
-            dimension_attempts=dimension_attempts,
-            dimension_sources=dimension_sources,
+            ],
+            provider_attempts=[available_attempt("akshare", "AKShare D10 route executed")],
+            source_providers=["akshare"],
         )
 
     def fake_external_bundle(target_context):
@@ -89,7 +90,8 @@ def stub_runtime_fetches(monkeypatch):
             source_providers=["akshare"],
         )
 
-    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
 

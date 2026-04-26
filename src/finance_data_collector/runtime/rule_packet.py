@@ -43,6 +43,20 @@ def _positive_or_fallback(*values: Any) -> Any:
             return value
     return None
 
+
+def _is_decontaminated_payload(payload: Mapping[str, Any] | None) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    reasons: list[str] = []
+    top_level_reasons = payload.get("missing_reasons")
+    if isinstance(top_level_reasons, Sequence) and not isinstance(top_level_reasons, (str, bytes, bytearray)):
+        reasons.extend(str(reason) for reason in top_level_reasons if reason)
+    state_reasons = _deep_get(payload, "state", "missing_reasons")
+    if isinstance(state_reasons, Sequence) and not isinstance(state_reasons, (str, bytes, bytearray)):
+        reasons.extend(str(reason) for reason in state_reasons if reason)
+    return any("decontaminat" in reason.lower() for reason in reasons)
+
+
 def _score_and_signal(payloads: Mapping[str, Mapping[str, Any]] | None) -> tuple[float, float, str]:
     payloads = payloads or {}
     pct_change = _deep_get(payloads.get("D1"), "data", "quote_snapshot", "pct_change")
@@ -70,18 +84,23 @@ def build_rule_packet_truth(
     retained_records = list(records)
     payloads = payloads or {}
 
+    d1_payload = None if _is_decontaminated_payload(payloads.get("D1")) else payloads.get("D1")
+    d3_payload = None if _is_decontaminated_payload(payloads.get("D3")) else payloads.get("D3")
+    d4_payload = None if _is_decontaminated_payload(payloads.get("D4")) else payloads.get("D4")
+    d14_payload = None if _is_decontaminated_payload(payloads.get("D14")) else payloads.get("D14")
+
     key_metrics = _compact_mapping(
         {
-            "last_price": _positive_or_fallback(_deep_get(payloads.get("D1"), "data", "quote_snapshot", "last_price"), _deep_get(payloads.get("D1"), "data", "quote_snapshot", "prev_close")),
-            "pct_change": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "pct_change"),
-            "pe_ttm": _deep_get(payloads.get("D4"), "data", "ratios", "pe_ttm"),
-            "pb": _deep_get(payloads.get("D4"), "data", "ratios", "pb"),
+            "last_price": _positive_or_fallback(_deep_get(d1_payload, "data", "quote_snapshot", "last_price"), _deep_get(d1_payload, "data", "quote_snapshot", "prev_close")),
+            "pct_change": _deep_get(d1_payload, "data", "quote_snapshot", "pct_change"),
+            "pe_ttm": _deep_get(d4_payload, "data", "ratios", "pe_ttm"),
+            "pb": _deep_get(d4_payload, "data", "ratios", "pb"),
             "industry": _deep_get(payloads.get("D5"), "data", "industry", "level_1")
             or _deep_get(payloads.get("D5"), "data", "industry", "name"),
             "benchmark_pct_change": _deep_get(
-                payloads.get("D14"), "data", "benchmark_snapshot", "benchmark_pct_change"
+                d14_payload, "data", "benchmark_snapshot", "benchmark_pct_change"
             ),
-            "vs_benchmark_20d": _deep_get(payloads.get("D14"), "data", "relative_strength", "vs_benchmark_20d"),
+            "vs_benchmark_20d": _deep_get(d14_payload, "data", "relative_strength", "vs_benchmark_20d"),
             "global_risk_mode": _deep_get(payloads.get("D17"), "derived_metrics", "global_risk_mode"),
             "us10y": _deep_get(payloads.get("D17"), "data", "rates", "us10y", "last"),
             "us2y": _deep_get(payloads.get("D17"), "data", "rates", "us2y", "last"),
@@ -94,9 +113,9 @@ def build_rule_packet_truth(
         {
             "quote_snapshot": _compact_mapping(
                 {
-                    "last_price": _positive_or_fallback(_deep_get(payloads.get("D1"), "data", "quote_snapshot", "last_price"), _deep_get(payloads.get("D1"), "data", "quote_snapshot", "prev_close")),
-                    "pct_change": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "pct_change"),
-                    "turnover_ratio": _deep_get(payloads.get("D1"), "data", "quote_snapshot", "turnover_ratio"),
+                    "last_price": _positive_or_fallback(_deep_get(d1_payload, "data", "quote_snapshot", "last_price"), _deep_get(d1_payload, "data", "quote_snapshot", "prev_close")),
+                    "pct_change": _deep_get(d1_payload, "data", "quote_snapshot", "pct_change"),
+                    "turnover_ratio": _deep_get(d1_payload, "data", "quote_snapshot", "turnover_ratio"),
                 }
             ),
             "price_window": _compact_mapping(
@@ -108,10 +127,10 @@ def build_rule_packet_truth(
             "benchmark": _compact_mapping(
                 {
                     "benchmark_pct_change": _deep_get(
-                        payloads.get("D14"), "data", "benchmark_snapshot", "benchmark_pct_change"
+                        d14_payload, "data", "benchmark_snapshot", "benchmark_pct_change"
                     ),
                     "vs_benchmark_20d": _deep_get(
-                        payloads.get("D14"), "data", "relative_strength", "vs_benchmark_20d"
+                        d14_payload, "data", "relative_strength", "vs_benchmark_20d"
                     ),
                 }
             ),
@@ -121,17 +140,17 @@ def build_rule_packet_truth(
         {
             "profile": _compact_mapping(
                 {
-                    "industry": _deep_get(payloads.get("D3"), "data", "issuer_basics", "industry")
-                    or _deep_get(payloads.get("D3"), "data", "product_basics", "industry"),
-                    "listing_board": _deep_get(payloads.get("D3"), "data", "issuer_basics", "listing_board")
-                    or _deep_get(payloads.get("D3"), "data", "product_basics", "listing_board"),
+                    "industry": _deep_get(d3_payload, "data", "issuer_basics", "industry")
+                    or _deep_get(d3_payload, "data", "product_basics", "industry"),
+                    "listing_board": _deep_get(d3_payload, "data", "issuer_basics", "listing_board")
+                    or _deep_get(d3_payload, "data", "product_basics", "listing_board"),
                 }
             ),
             "valuation": _compact_mapping(
                 {
-                    "pe_ttm": _deep_get(payloads.get("D4"), "data", "ratios", "pe_ttm"),
-                    "pb": _deep_get(payloads.get("D4"), "data", "ratios", "pb"),
-                    "market_cap": _deep_get(payloads.get("D4"), "data", "ratios", "market_cap"),
+                    "pe_ttm": _deep_get(d4_payload, "data", "ratios", "pe_ttm"),
+                    "pb": _deep_get(d4_payload, "data", "ratios", "pb"),
+                    "market_cap": _deep_get(d4_payload, "data", "ratios", "market_cap"),
                 }
             ),
         }
@@ -176,7 +195,15 @@ def build_rule_packet_truth(
         }
     )
 
-    score, max_score, preliminary_signal = _score_and_signal(payloads)
+    score, max_score, preliminary_signal = _score_and_signal(
+        {
+            **payloads,
+            "D1": d1_payload,
+            "D3": d3_payload,
+            "D4": d4_payload,
+            "D14": d14_payload,
+        }
+    )
 
     return {
         "score": score,
