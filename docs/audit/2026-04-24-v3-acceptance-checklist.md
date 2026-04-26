@@ -20,10 +20,11 @@
 
 ## 2. 使用方式
 
-1. 先完成本清单，再填写 `phase0-audit-summary` / `route-proof-matrix` / `deletion-matrix`。
-2. 每一项 gate 都要落到**可核对证据**：冻结文档位置、代码入口、provider route、测试约束、运行时产物。
-3. 任何一项无法证明，都按 **不通过** 处理；不得用“看起来合理”替代证据。
-4. 偏离冻结路由、字段语义或 artifact 主次边界时，必须在 `route-proof-matrix` 中留下例外审批位，不得悄悄在代码里改口径。
+1. `phase0-audit-summary` / `route-proof-matrix` / `deletion-matrix` 负责先沉淀证据；本清单负责在证据齐备后做统一收口。
+2. 审计过程中可并行维护本清单，但只有在三份证据文档已补齐后，才可将本清单标记为完成。
+3. 每一项 gate 都要落到**可核对证据**：冻结文档位置、代码入口、provider route、测试约束、运行时产物。
+4. 任何一项无法证明，都按 **不通过** 处理；不得用“看起来合理”替代证据。
+5. 偏离冻结路由、字段语义或 artifact 主次边界时，必须在 `route-proof-matrix` 中留下例外审批位，不得悄悄在代码里改口径。
 
 ---
 
