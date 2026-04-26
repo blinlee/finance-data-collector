@@ -109,3 +109,109 @@
 - 每个维度的反造假检查结果；
 - 每个维度对 runtime / tests 的伴随改写要求；
 - D11 删除边界的完整 inventory。
+
+---
+
+## 6. Task 2 retained-and-rebuild audit findings (current code, evidence-backed)
+
+The RED check is now explicit:
+
+- The current Phase 0 summary had no completed retained-dimension sections such as `## D7`, `## D10`, `## D12`, `## D16`, or `## D17`.
+- The route-proof and deletion matrices were still frozen templates and contained no current-code conclusions for the retain group.
+- The findings below are therefore the first concrete retained-dimension audit layer for Task 2.
+
+## D7
+
+- **What is actually implemented now**
+  - `src/finance_data_collector/dimensions/d7_market_structure.py::build_d7()` only projects six blocks: `northbound`, `margin`, `dragon_tiger`, `shareholder_changes`, `pledge`, and `seat_or_structure_meta`.
+  - `src/finance_data_collector/runtime/live_fetch.py::fetch_a_share_d7_runtime_payload()` only fetches CN A-share equity data via `_fetch_a_share_northbound()`, `_fetch_a_share_margin()`, `_fetch_a_share_dragon_tiger()`, `_fetch_a_share_shareholder_changes()`, and `_fetch_a_share_pledge()`.
+  - `seat_or_structure_meta` is currently filled from the dragon-tiger tuple payload, not from a dedicated free-float / top-shareholder / unlock route family.
+- **Whether current routes match frozen route truth**
+  - Partial match only. Northbound, margin, dragon-tiger, shareholder-change, and pledge families have real fetchers.
+  - Frozen `southbound` is missing entirely from both the runtime payload and the builder contract.
+  - Frozen structure metadata (free float, top shareholders, limited-share structure) is not implemented as its own route-backed subtree.
+  - Applicability is inconsistent: `build_d7()` marks CN funds as applicable, but the live fetch path only supports CN A-share equities.
+- **Fake-complete / polluted / stale / local-derived-boundary risks**
+  - `_fetch_a_share_pledge()` emits zero-valued fallback payloads (`mx_data_empty_current_pledge_query`, `cross_source_empty_current_pledge_query`) when the current query is empty; this is a fake-complete risk because an empty observation becomes a synthetic zero state.
+  - Coverage is derived from a populated-block count, so the absence of `southbound` is invisible to the current builder.
+  - `seat_or_structure_meta` is polluted by mixed ownership: the name suggests structure metadata, but the runtime currently feeds mostly dragon-tiger seat metadata.
+  - Freshness is only partially surfaced through ad hoc trade-date fields inside blocks; there is no retained-group proof that all structure blocks share the correct disclosure date semantics.
+- **Retain / rebuild judgment**
+  - **Partially reusable only.** Retain the real fetchers for northbound, margin, dragon-tiger, shareholder changes, and pledge as evidence-bearing assets.
+  - Rebuild the dimension contract, add frozen `southbound`, split structure metadata away from dragon-tiger payloads, and remove zero-valued fake-complete fallbacks.
+
+## D10
+
+- **What is actually implemented now**
+  - `src/finance_data_collector/dimensions/d10_research_digest.py::build_d10()` writes a Markdown digest plus JSON sidecar from a single `entries` list.
+  - The normalized entry schema currently keeps `entry_id`, `title`, `source`, `date`, `institution`, `rating`, `rating_action`, `summary`, `evidence_refs`, and generic `derived_metrics`.
+  - `src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_research_digest_entries()` only uses `ak.stock_research_report_em(symbol)` and converts yearly forecast values into generic `derived_metrics` keys such as `forecast_2025_profit` / `forecast_2026_pe`.
+- **Whether current routes match frozen route truth**
+  - Partial match only. The core entry list route (`stock_research_report_em`) is live and reusable.
+  - Frozen forecast / target-price / revision truth is not implemented as first-class fields. There is no current route integration for the `reportapi.eastmoney.com/report/list` family that the frozen matrix uses for `target_price` and stable `rating_action` / revision evidence.
+  - Frozen digest meta fields (`source_breakdown`, `top_topics`, `linked_d9_event_ids`, `coverage_window`) are absent from the current sidecar contract.
+  - Only A-share equity gets live data; `runtime/orchestrator.py` still builds empty source-gap D10 artifacts for other applicable/gated classes instead of a dedicated retained-group gating surface.
+- **Fake-complete / polluted / stale / local-derived-boundary risks**
+  - Forecast payload is hidden inside generic `derived_metrics` instead of frozen entry fields, so local interpretation and provider-direct values are not cleanly separated.
+  - `rating_action` is inferred heuristically from title/rating text, not proven from a dedicated provider field.
+  - There is no explicit `coverage_window`; digest freshness is therefore implied by provider ordering rather than encoded truth.
+  - `runtime/orchestrator.py` still derives D11 sentiment payload from D10 research entries, so D10 remains coupled to a delete-only dimension.
+- **Retain / rebuild judgment**
+  - **Partially reusable only.** Retain the digest-first artifact skeleton and the `stock_research_report_em` entry fetcher.
+  - Rebuild the entry schema around frozen forecast fields, add digest meta families, and cut the D10→D11 coupling in runtime orchestration.
+
+## D12
+
+- **What is actually implemented now**
+  - `src/finance_data_collector/dimensions/d12_event_rule_metadata.py::build_d12()` projects `actions`, `earnings_calendar`, `contract_specs`, `rolling_schedule`, `delivery_rules`, and `trading_rules`.
+  - `src/finance_data_collector/runtime/live_fetch.py::fetch_a_share_d12_runtime_payload()` only fetches `_fetch_a_share_actions()` and `_fetch_a_share_earnings_calendar()`, then injects local `_a_share_trading_rules()` and top-level derived metrics such as `price_limit_pct`.
+  - `_fetch_a_share_actions()` is currently a dividend/bonus/capitalization mapper over `stock_fhps_detail_em(symbol)` only.
+- **Whether current routes match frozen route truth**
+  - Partial match only. Dividend/corporate-action history and earnings-calendar fetching are real.
+  - Frozen `buybacks`, `share_unlocks`, and `other_corporate_actions` route families are not implemented.
+  - Frozen trading-rule truth (`marginable`, `short_selling_allowed`, `risk_warning_board`, applicability governance fields) is not implemented; current `trading_rules` only contains `lot_size`, `currency`, and `market`.
+  - For A-share equity, `contract_specs`, `rolling_schedule`, and `delivery_rules` are just empty placeholders, not real route-backed payloads.
+- **Fake-complete / polluted / stale / local-derived-boundary risks**
+  - `build_d12()` marks the whole dimension `AVAILABLE` as soon as any action/calendar payload exists, even when large frozen subtrees are missing.
+  - Empty placeholder blocks for futures-oriented fields can be mistaken for a deliberate complete contract instead of an unfinished retained-group boundary.
+  - `price_limit_pct` lives in top-level `derived_metrics`, not in a frozen trading-rule subtree, so the local-derived boundary is not where the frozen contract expects it.
+- **Retain / rebuild judgment**
+  - **Partially reusable only.** Retain the earnings-calendar normalization and the verified dividend/action mapping.
+  - Rebuild the D12 block ownership, add real buyback/unlock/rule routes, and downgrade coverage honestly when only a subset of the frozen families is present.
+
+## D16
+
+- **What is actually implemented now**
+  - `src/finance_data_collector/runtime/live_fetch.py::fetch_external_runtime_bundle()` always calls `_fetch_jin10_macro_bundle()` for D16.
+  - `_fetch_jin10_macro_bundle()` pulls from Jin10 calendar, event, flash, holiday, and xnews endpoints, then adds local region/category/impact/risk heuristics.
+  - `src/finance_data_collector/dimensions/d16_external_context.py::build_d16()` writes a Markdown digest and sidecar with `entries`, top-level `derived_metrics`, `section_coverage`, and top-level `uncertainty_flags`.
+- **Whether current routes match frozen route truth**
+  - Partial match only. Jin10 public route families are genuinely wired, and the digest-first main/sidecar boundary is in place.
+  - Frozen multi-search / web-media enhancement is not implemented as a real current-code route family.
+  - Frozen digest meta families (`source_breakdown`, `top_topics`, `linked_d9_event_ids`, `coverage_window`) are absent from the current sidecar model.
+  - Evidence references are mostly Jin10 synthetic refs or xnews URLs; there is no current-code proof of the broader frozen evidence-chain design.
+- **Fake-complete / polluted / stale / local-derived-boundary risks**
+  - Region, category, impact-channel, affected-market, risk-bias, and urgency tagging are local-derived, but current output does not clearly distinguish those local tags from provider-direct fields at the field-family level.
+  - `affected_markets` is hard-coded to `['cn_a', 'hk']`, which can overstate cross-market impact truth.
+  - Section coverage is honest and reusable, but it currently measures only the implemented Jin10-derived buckets, not the full frozen enrichment surface.
+- **Retain / rebuild judgment**
+  - **Good skeleton, partial route coverage.** Retain the digest-first builder, the section-coverage honesty layer, and the Jin10 public collectors.
+  - Rebuild the enrichment/meta families and make the local-derived boundary explicit per frozen field family.
+
+## D17
+
+- **What is actually implemented now**
+  - `src/finance_data_collector/runtime/live_fetch.py::fetch_external_runtime_bundle()` merges yfinance, FRED, Akshare, and Jin10 ETF inputs into `global_inputs`.
+  - `src/finance_data_collector/providers/global_regime.py::build_global_regime_board()` normalizes `equity_indices`, `index_futures`, `volatility`, `fx`, `rates`, `commodities`, `etf_flows`, and `relative_value_factors`, then adds `provider_governance`, `unresolved_items`, and `block_coverage`.
+  - `src/finance_data_collector/dimensions/d17_global_regime_factor_board.py::build_d17()` is a thin wrapper over that provider-layer board.
+- **Whether current routes match frozen route truth**
+  - This is the closest retained dimension to the frozen route truth. All eight frozen block families plus the honesty layer exist in current code.
+  - Current route drift still exists: equity indices may be backfilled from FRED (`fetch_external_runtime_bundle()` merges `fred_bundle['equity_indices']`), while the frozen matrix treats FRED primarily as a rates / VIX fallback layer.
+  - DXY history remains unresolved and can fall back to `broad_usd_proxy`; the code is honest about that through `unresolved_items`, but the route family is still only partially at frozen strength.
+- **Fake-complete / polluted / stale / local-derived-boundary risks**
+  - The honesty layer is a real retained asset, but provider merging can still hide when a block is using fallback rather than the preferred frozen path.
+  - Some Akshare futures/commodity entries fall back from `最新价` to `昨结/昨收价` and only expose that through `observation_type`; consumers can still over-read them as current if runtime/tests do not enforce the distinction.
+  - Local-derived factors are explicit (`derived_by: local_derived`), which is good; the remaining risk is route precedence, not hidden derivation.
+- **Retain / rebuild judgment**
+  - **Mostly retainable.** Retain `providers/global_regime.py`, the external runtime merge helpers, and the honesty/governance structure.
+  - Rebuild only the source-precedence surfacing, fallback disclosure, and acceptance tests around frozen route preference.

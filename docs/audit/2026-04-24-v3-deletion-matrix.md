@@ -69,3 +69,17 @@
 4. 哪些 runtime / tests 是必须伴随改写面。
 
 这四类结论都必须回填到本矩阵，不得只在聊天里口头说明。
+
+---
+
+## 5. Task 2 retained-group sharpening (delete vs retain, current code)
+
+| Scope | Safe to retain now | Must still be rebuilt / deleted despite retain-group classification | Shared runtime/test implication |
+|---|---|---|---|
+| D7 | Keep the real fetch helpers for northbound, margin, dragon-tiger, shareholder changes, and pledge in `runtime/live_fetch.py` as evidence-bearing assets | Rebuild the dimension contract in `dimensions/d7_market_structure.py`; add frozen `southbound`; remove zero-valued pledge fallbacks; delete the current mixed-use `seat_or_structure_meta` skeleton | `runtime/live_fetch.py` and `tests/providers/test_runtime_routes.py` must prove southbound absence and honest partial coverage instead of block-count optimism |
+| D10 | Keep the digest writer/sidecar skeleton in `dimensions/d10_research_digest.py` and the `stock_research_report_em` entry fetcher | Delete the current forecast packing into generic `derived_metrics`; rebuild target-price / EPS / revision fields and digest meta families; remove D10→D11 coupling as an accepted runtime pattern | `runtime/orchestrator.py` and retained-dimension tests must stop treating D11 derivation from D10 as acceptable collateral behavior |
+| D12 | Keep the earnings-calendar normalizer and the verified dividend/bonus action mapper | Rebuild buybacks, unlocks, other-corporate-actions, and true trading-rule subtrees; delete the current idea that any populated subset is enough for `AVAILABLE` | `runtime/live_fetch.py`, `runtime/orchestrator.py`, and D12 tests need block-by-block coverage expectations rather than whole-dimension optimism |
+| D16 | Keep the Jin10 public collectors, digest-first builder, and `section_coverage` honesty logic | Rebuild missing digest meta families, enrichment/evidence-chain breadth, and the hard-coded affected-market behavior where it overstates scope | D16 tests should preserve honest section-level partial states while rejecting missing frozen meta families |
+| D17 | Keep `providers/global_regime.py`, `build_d17()`, the block-coverage logic, unresolved-items registry, and provider-governance surfacing | Rebuild equity-source precedence disclosure and fallback surfacing; do not delete the honesty layer while tightening route-truth semantics | Shared runtime/provider tests must verify primary-vs-fallback ownership instead of only shape presence |
+| `runtime/live_fetch.py` (retained-group surfaces) | Keep the live route collectors that already expose real upstream evidence for D7/D10/D12/D16/D17 | Delete retained-group fake-complete patterns: zero-valued fallback payloads, block-count coverage shortcuts, and field packing that hides provider-direct vs local-derived boundaries | Companion rewrite is mandatory because the retained-group truth chain currently lives here |
+| `runtime/orchestrator.py` (retained-group wiring) | Keep the basic one-dimension-one-builder orchestration flow | Rebuild retained-group applicability and dimension coupling: D10 still feeds D11, and retained builders are still invoked in ways that blur gated vs source-gap vs not-applicable truth | Route-truth/runtime tests must be rewritten alongside retained-dimension rebuilds; the current orchestrator cannot be accepted as a stable retainable surface |
