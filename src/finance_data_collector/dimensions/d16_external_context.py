@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence
@@ -10,6 +10,8 @@ from pydantic import Field, field_validator, model_validator
 from finance_data_collector.dimensions.base import (
     ArtifactSource,
     DigestSidecarMetadata,
+    DigestSourceBreakdown,
+    DigestTopTopic,
     digest_artifact_naming,
     ensure_derived_metrics_reserve,
     list_of_mappings_or_empty,
@@ -71,6 +73,10 @@ class D16ExternalContextSidecar(ContractModel):
     coverage_status: CoverageStatus
     sources: list[ArtifactSource] = Field(default_factory=list)
     entries: list[D16SidecarEntry] = Field(default_factory=list)
+    source_breakdown: list[DigestSourceBreakdown] = Field(default_factory=list)
+    top_topics: list[DigestTopTopic] = Field(default_factory=list)
+    linked_d9_event_ids: list[str] = Field(default_factory=list)
+    coverage_window: dict[str, str] | None = None
     derived_metrics: dict[str, Any] = Field(default_factory=dict)
     missing_reasons: list[str] = Field(default_factory=list)
     uncertainty_flags: list[str] = Field(default_factory=list)
@@ -107,6 +113,65 @@ def _event_anchor(event_id: str, title: str) -> str:
 
 def _metrics(value: Any) -> dict[str, Any]:
     return ensure_derived_metrics_reserve(mapping_or_empty(value), reserve_keys=D16_DERIVED_KEYS)
+
+
+def _non_negative_int(value: Any) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(parsed, 0)
+
+
+def _normalize_source_breakdown(value: Any) -> list[DigestSourceBreakdown]:
+    normalized: list[DigestSourceBreakdown] = []
+    for item in list_of_mappings_or_empty(value):
+        source = _string_or_none(item.get("source"))
+        entry_type = _string_or_none(item.get("type"))
+        if source is None or entry_type is None:
+            continue
+        normalized.append(
+            DigestSourceBreakdown(
+                source=source,
+                type=entry_type,
+                item_count=_non_negative_int(item.get("item_count")),
+                effective_item_count=_non_negative_int(item.get("effective_item_count")),
+            )
+        )
+    return normalized
+
+
+def _normalize_top_topics(value: Any) -> list[DigestTopTopic]:
+    normalized: list[DigestTopTopic] = []
+    for item in list_of_mappings_or_empty(value):
+        topic = _string_or_none(item.get("topic"))
+        topic_scope = _string_or_none(item.get("topic_scope"))
+        if topic is None or topic_scope is None:
+            continue
+        normalized.append(
+            DigestTopTopic(
+                topic=topic,
+                topic_scope=topic_scope,
+                stance=_string_or_none(item.get("stance")) or "neutral_or_mixed",
+                mention_count=_non_negative_int(item.get("mention_count")),
+                llm_digest=_string_or_none(item.get("llm_digest")),
+            )
+        )
+    return normalized
+
+
+def _normalize_coverage_window(value: Any, *, as_of: datetime | None = None) -> dict[str, str] | None:
+    payload = mapping_or_empty(value)
+    start = _string_or_none(payload.get("start"))
+    end = _string_or_none(payload.get("end"))
+    if start and end:
+        return {"start": start, "end": end}
+    if as_of is None:
+        return None
+    return {
+        "start": (as_of - timedelta(hours=72)).isoformat(),
+        "end": as_of.isoformat(),
+    }
 
 
 def _section_entry_counts(entries: Sequence[D16SidecarEntry]) -> dict[str, int]:
@@ -252,6 +317,10 @@ def build_d16(
 
     top_level_metrics = _metrics(macro_bundle.get("derived_metrics"))
     top_level_metrics["section_coverage"] = section_coverage
+    source_breakdown = _normalize_source_breakdown(macro_bundle.get("source_breakdown"))
+    top_topics = _normalize_top_topics(macro_bundle.get("top_topics"))
+    linked_d9_event_ids = list_of_non_empty_strings_or_empty(macro_bundle.get("linked_d9_event_ids"))
+    coverage_window = _normalize_coverage_window(macro_bundle.get("coverage_window"), as_of=as_of)
     naming = digest_artifact_naming(
         "D16",
         artifact_slug="external_macro_geopolitical_context",
@@ -282,6 +351,10 @@ def build_d16(
         coverage_status=coverage_status,
         sources=retain_sources(source_provider_ids),
         entries=normalized_entries,
+        source_breakdown=source_breakdown,
+        top_topics=top_topics,
+        linked_d9_event_ids=linked_d9_event_ids,
+        coverage_window=coverage_window,
         derived_metrics=top_level_metrics,
         missing_reasons=missing_reasons,
         uncertainty_flags=list_of_non_empty_strings_or_empty(macro_bundle.get("uncertainty_flags")),
@@ -298,6 +371,10 @@ def build_d16(
         f"- global_risk_bias: {top_level_metrics['global_risk_bias']}",
         f"- urgency_score: {top_level_metrics['urgency_score']}",
     ]
+    if sidecar.coverage_window:
+        overview_lines.append(
+            f"- coverage_window: {sidecar.coverage_window['start']} → {sidecar.coverage_window['end']}"
+        )
     if sidecar.uncertainty_flags:
         overview_lines.append(f"- uncertainty_flags: {', '.join(sidecar.uncertainty_flags)}")
 

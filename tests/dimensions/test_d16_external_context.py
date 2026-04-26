@@ -65,6 +65,19 @@ def fake_macro_bundle(fake_target_context: TargetContext) -> dict[str, object]:
         "policy_risk_events": ["Tariff rhetoric may keep export-sensitive sectors volatile."],
         "holiday_context": ["No major market holiday mismatch today."],
         "background_explainers": ["A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets."],
+        "source_breakdown": [
+            {"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1},
+            {"source": "macro_note", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
+        ],
+        "top_topics": [
+            {"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 1},
+            {"topic": "Tariff pressure", "topic_scope": "market_wide", "stance": "bearish", "mention_count": 1},
+        ],
+        "linked_d9_event_ids": [],
+        "coverage_window": {
+            "start": "2026-04-16T09:30:00+00:00",
+            "end": "2026-04-19T09:30:00+00:00",
+        },
         "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
         "uncertainty_flags": ["cross-market transmission_still_evolving"],
     }
@@ -93,6 +106,22 @@ def test_d16_outputs_digest_and_sidecar(fake_macro_bundle: dict[str, object], as
     sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
     assert sidecar_payload["metadata"]["ref"] == sidecar.metadata.ref
     assert sidecar_payload["entries"][0]["affected_markets"] == ["us", "hk", "cn"]
+    assert sidecar.coverage_window == {"start": "2026-04-16T09:30:00+00:00", "end": "2026-04-19T09:30:00+00:00"}
+    assert [(item.source, item.type, item.effective_item_count) for item in sidecar.source_breakdown] == [
+        ("jin10_calendar", "macro_release", 1),
+        ("macro_note", "policy_or_geopolitical", 1),
+    ]
+    assert [topic.topic for topic in sidecar.top_topics] == ["Fed guidance", "Tariff pressure"]
+    assert sidecar.linked_d9_event_ids == []
+    assert sidecar_payload["coverage_window"] == {"start": "2026-04-16T09:30:00+00:00", "end": "2026-04-19T09:30:00+00:00"}
+    assert sidecar_payload["source_breakdown"][0] == {
+        "source": "jin10_calendar",
+        "type": "macro_release",
+        "item_count": 1,
+        "effective_item_count": 1,
+    }
+    assert sidecar_payload["top_topics"][0]["topic"] == "Fed guidance"
+    assert sidecar_payload["linked_d9_event_ids"] == []
 
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "## 宏观发布与 jiedu" in digest_text

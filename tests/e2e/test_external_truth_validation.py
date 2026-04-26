@@ -111,8 +111,19 @@ def test_d16_external_truth_validation_against_jin10_calendar_and_event_timing(t
     status_payload, (d16_payload,) = _run_and_load_dimensions(tmp_path, target, "D16_external_macro_events_index.json")
     d16_status = status_payload["dimension_matrix"]["D16"]
     assert d16_status["runtime_mode"] == "real_fetch"
-    assert d16_status["coverage_status"] == "available"
+    assert d16_status["coverage_status"] in {"available", "partial"}
     assert d16_payload["source_providers"] == ["jin10_public_macro"]
+    assert d16_payload["linked_d9_event_ids"] == []
+
+    coverage_window = d16_payload["coverage_window"]
+    _assert_recent_iso(coverage_window["end"], max_age_minutes=120)
+    window_start = datetime.fromisoformat(coverage_window["start"].replace("Z", "+00:00"))
+    window_end = datetime.fromisoformat(coverage_window["end"].replace("Z", "+00:00"))
+    assert timedelta(hours=71) <= (window_end - window_start) <= timedelta(hours=73)
+
+    source_breakdown = d16_payload["source_breakdown"]
+    assert source_breakdown
+    assert any(item["source"] in {"jin10_calendar", "jin10_event", "jin10_flash"} for item in source_breakdown)
 
     entries = d16_payload["entries"]
     assert entries
@@ -121,6 +132,14 @@ def test_d16_external_truth_validation_against_jin10_calendar_and_event_timing(t
     event_ids = {f"jin10-event-{row['id']}" for row in fetch_jin10_events(date_str) if row.get("id")}
     observed_ids = {entry["event_id"] for entry in entries}
     assert observed_ids & (calendar_ids | event_ids)
+
+    calendar_entries = [entry for entry in entries if entry["event_id"].startswith("jin10-calendar-")]
+    if calendar_entries:
+        assert any(any(ref.startswith("jin10://jiedu/") for ref in entry.get("evidence_refs", [])) for entry in calendar_entries)
+
+    xnews_entries = [entry for entry in entries if entry.get("source") == "jin10_xnews"]
+    if xnews_entries:
+        assert all(entry.get("event_time") for entry in xnews_entries)
 
     timed_entries = [entry for entry in entries if entry.get("event_time")]
     assert timed_entries

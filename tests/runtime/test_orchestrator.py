@@ -123,6 +123,18 @@ def stub_runtime_fetches(monkeypatch):
             "policy_risk_events": ["Tariff rhetoric may keep export-sensitive sectors volatile."],
             "holiday_context": ["No major market holiday mismatch today."],
             "background_explainers": ["A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets."],
+            "source_breakdown": [
+                {"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1},
+                {"source": "macro_note", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
+            ],
+            "top_topics": [
+                {"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 1},
+            ],
+            "linked_d9_event_ids": [],
+            "coverage_window": {
+                "start": "2026-04-16T09:30:00+00:00",
+                "end": "2026-04-19T09:30:00+00:00",
+            },
             "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
             "uncertainty_flags": ["cross-market transmission_still_evolving"],
         }
@@ -752,6 +764,22 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert packet["sub_analyses"]["macro"]["global_regime"]["etf_flows_status"] != "gated_before_enablement"
 
     assert snapshot["market_data"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
+
+
+def test_d16_digest_sidecar_persists_route_breakdown_topics_and_window(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+
+    payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D16_external_macro_events_index.json").read_text(encoding="utf-8"))
+
+    assert payload["coverage_window"] == {"start": "2026-04-16T09:30:00+00:00", "end": "2026-04-19T09:30:00+00:00"}
+    assert payload["source_breakdown"] == [
+        {"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1},
+        {"source": "macro_note", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
+    ]
+    assert payload["top_topics"] == [
+        {"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 1, "llm_digest": None},
+    ]
+    assert payload["linked_d9_event_ids"] == []
 
 
 @pytest.mark.parametrize(

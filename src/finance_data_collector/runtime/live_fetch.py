@@ -24,6 +24,7 @@ from finance_data_collector.providers.jin10 import (
     fetch_jin10_events,
     fetch_jin10_flash,
     fetch_jin10_holidays,
+    fetch_jin10_jiedu,
     fetch_jin10_xnews_detail,
     fetch_jin10_xnews_listing,
 )
@@ -2234,14 +2235,65 @@ def _d16_event(
     }
 
 
+def _d16_breakdown_type(category: str) -> str:
+    if category == "macro_release":
+        return "macro_release"
+    if category == "holiday":
+        return "holiday_time_context"
+    if category == "background_explainer":
+        return "background_explainer"
+    return "policy_or_geopolitical"
+
+
+def _d16_source_breakdown(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for event in events:
+        source = event.get("source")
+        if not isinstance(source, str) or not source:
+            continue
+        entry_type = _d16_breakdown_type(str(event.get("category") or ""))
+        key = (source, entry_type)
+        bucket = grouped.setdefault(
+            key,
+            {"source": source, "type": entry_type, "item_count": 0, "effective_item_count": 0},
+        )
+        bucket["item_count"] += 1
+        bucket["effective_item_count"] += 1
+    return sorted(grouped.values(), key=lambda item: (-item["effective_item_count"], item["source"], item["type"]))
+
+
+def _d16_top_topics(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for event in events:
+        category = str(event.get("category") or "")
+        topic = {
+            "macro_release": "Macro releases",
+            "holiday": "Holiday timing",
+            "background_explainer": "Background explainers",
+        }.get(category, "Policy / geopolitical shocks")
+        bucket = grouped.setdefault(
+            topic,
+            {
+                "topic": topic,
+                "topic_scope": "market_wide",
+                "stance": event.get("derived_metrics", {}).get("global_risk_bias") or "neutral_or_mixed",
+                "mention_count": 0,
+            },
+        )
+        bucket["mention_count"] += 1
+    return sorted(grouped.values(), key=lambda item: (-item["mention_count"], item["topic"]))[:4]
+
+
 def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
-    date_str = datetime.now().date().isoformat()
+    observed_at = datetime.now(timezone.utc)
+    date_str = observed_at.date().isoformat()
     events: list[dict[str, Any]] = []
     macro_releases: list[str] = []
     policy_risk_events: list[str] = []
     holiday_context: list[str] = []
     background_explainers: list[str] = []
     uncertainty_flags: list[str] = []
+    jiedu_partial = False
 
     calendar_rows = fetch_jin10_calendar(date_str)
     for row in calendar_rows[:8]:
@@ -2251,17 +2303,34 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         actual = row.get("actual") or row.get("actual_value")
         forecast = row.get("forecast") or row.get("consensus")
         summary = _text_blob(f"actual={actual}" if actual else None, f"forecast={forecast}" if forecast else None)
+        data_id = row.get("data_id") or row.get("id")
+        evidence_refs = [f"jin10://calendar/{data_id}"] if data_id else []
+        if data_id:
+            try:
+                jiedu_payload = fetch_jin10_jiedu(data_id)
+            except Exception:
+                jiedu_partial = True
+            else:
+                jiedu_summary = _text_blob(
+                    jiedu_payload.get("paraphrase"),
+                    jiedu_payload.get("impact"),
+                    jiedu_payload.get("concern"),
+                    jiedu_payload.get("method"),
+                )
+                if jiedu_summary:
+                    summary = _text_blob(summary, jiedu_summary)
+                evidence_refs.append(f"jin10://jiedu/{data_id}")
         macro_releases.append(title if not summary else f"{title} | {summary}")
         events.append(
             _d16_event(
-                event_id=f"jin10-calendar-{row.get('data_id') or row.get('id') or len(events)+1}",
+                event_id=f"jin10-calendar-{data_id or len(events)+1}",
                 title=title,
                 source="jin10_calendar",
                 event_time=row.get("pub_time") or row.get("time") or row.get("public_time"),
                 region=_region_from_text(row.get("country"), title),
                 category="macro_release",
                 summary=summary or None,
-                evidence_refs=[f"jin10://calendar/{row.get('data_id') or row.get('id')}"] if row.get("data_id") or row.get("id") else [],
+                evidence_refs=evidence_refs,
             )
         )
 
@@ -2310,6 +2379,9 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         )
         if len(events) >= 12:
             break
+
+    if jiedu_partial:
+        uncertainty_flags.append("jin10_jiedu_partial")
 
     try:
         holiday_payload = fetch_jin10_holidays()
@@ -2368,6 +2440,13 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         "policy_risk_events": policy_risk_events[:6],
         "holiday_context": holiday_context[:4],
         "background_explainers": background_explainers[:3],
+        "source_breakdown": _d16_source_breakdown(events),
+        "top_topics": _d16_top_topics(events),
+        "linked_d9_event_ids": [],
+        "coverage_window": {
+            "start": (observed_at - timedelta(hours=72)).isoformat(),
+            "end": observed_at.isoformat(),
+        },
         "derived_metrics": {
             "global_risk_bias": next((event["derived_metrics"]["global_risk_bias"] for event in events if event.get("derived_metrics")), "mixed"),
             "urgency_score": max((event["derived_metrics"].get("urgency_score") or 0 for event in events if event.get("derived_metrics")), default=0.0),
@@ -2833,7 +2912,7 @@ def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRunt
     akshare_bundle, akshare_attempt = _attempt("akshare", _fetch_akshare_bundle, detail="AKShare global board route executed")
     jin10_etf_bundle, jin10_etf_attempt = _attempt("jin10_etf_flows", _fetch_jin10_etf_bundle, detail="Jin10 ETF DataCenter route executed")
 
-    macro_bundle = macro_bundle or {"target_context": target_context, "events": [], "macro_releases": [], "policy_risk_events": [], "holiday_context": [], "background_explainers": [], "derived_metrics": {}, "attempted_providers": ["jin10_public_macro"]}
+    macro_bundle = macro_bundle or {"target_context": target_context, "events": [], "macro_releases": [], "policy_risk_events": [], "holiday_context": [], "background_explainers": [], "source_breakdown": [], "top_topics": [], "linked_d9_event_ids": [], "coverage_window": {"start": (datetime.now(timezone.utc) - timedelta(hours=72)).isoformat(), "end": datetime.now(timezone.utc).isoformat()}, "derived_metrics": {}, "attempted_providers": ["jin10_public_macro"]}
     yfinance_bundle = yfinance_bundle or {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}}
     fred_bundle = fred_bundle or {"equity_indices": [], "rates": {}, "fx": {}, "volatility": {"vix": {}, "vix_backup": {}}}
     akshare_bundle = akshare_bundle or {"equity_indices": [], "fx": {}, "index_futures": [], "commodities": []}

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
@@ -68,7 +70,21 @@ def stub_runtime_fetches(monkeypatch):
 
     def fake_external_bundle(target_context):
         return runtime_live_fetch.ExternalRuntimeBundle(
-            macro_bundle=runtime_orchestrator._representative_macro_bundle(target_context),
+            macro_bundle={
+                **runtime_orchestrator._representative_macro_bundle(target_context),
+                "source_breakdown": [
+                    {"source": "jin10_calendar", "type": "macro_release", "item_count": 2, "effective_item_count": 2},
+                    {"source": "jin10_event", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
+                ],
+                "top_topics": [
+                    {"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 2},
+                ],
+                "linked_d9_event_ids": [],
+                "coverage_window": {
+                    "start": "2026-04-16T09:30:00+00:00",
+                    "end": "2026-04-19T09:30:00+00:00",
+                },
+            },
             global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
             dimension_attempts={
                 "D16": [available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
@@ -119,6 +135,21 @@ def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(
     assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["akshare"]
     assert all(attempt["outcome"] == "available" for attempt in status["provider_attempts"])
     assert all(attempt["attempted"] is True for attempt in status["provider_attempts"])
+
+
+def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D16"]
+    payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D16_external_macro_events_index.json").read_text(encoding="utf-8"))
+
+    assert status["source_providers"] == ["jin10_public_macro"]
+    assert payload["coverage_window"] == {"start": "2026-04-16T09:30:00+00:00", "end": "2026-04-19T09:30:00+00:00"}
+    assert payload["source_breakdown"] == [
+        {"source": "jin10_calendar", "type": "macro_release", "item_count": 2, "effective_item_count": 2},
+        {"source": "jin10_event", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
+    ]
+    assert payload["top_topics"][0]["topic"] == "Fed guidance"
+    assert payload["linked_d9_event_ids"] == []
 
 
 def test_default_runtime_route_is_not_reported_as_available_for_etf_digest_without_execution(tmp_path):

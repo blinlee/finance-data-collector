@@ -1358,6 +1358,10 @@ def _representative_macro_bundle(target_context: TargetContext) -> dict[str, Any
         "policy_risk_events": [],
         "holiday_context": [],
         "background_explainers": [],
+        "source_breakdown": [],
+        "top_topics": [],
+        "linked_d9_event_ids": [],
+        "coverage_window": None,
         "derived_metrics": {},
     }
 
