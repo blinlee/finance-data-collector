@@ -1,8 +1,10 @@
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
+from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import build_ah_public_route
 from finance_data_collector.providers.governance import build_provider_attempts_from_routes, derive_runtime_state
 from finance_data_collector.providers.registry import resolve_runtime_routes
@@ -155,6 +157,139 @@ def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp
     assert payload["top_topics"][0]["topic"] == "Fed guidance"
     assert payload["linked_d9_event_ids"] == []
     assert "linked_d9_event_ids_unavailable_d9_digest" in payload["uncertainty_flags"]
+
+
+def test_jin10_macro_bundle_fetches_each_date_touched_by_72h_window_and_dedupes(monkeypatch):
+    observed_at = datetime(2026, 4, 19, 9, 30, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return observed_at.replace(tzinfo=None)
+            return observed_at.astimezone(tz)
+
+    target_context = TargetContext(
+        canonical_id="equity.hk.00700",
+        symbol="00700.HK",
+        display_name="Tencent Holdings",
+        asset_type=AssetType.EQUITY,
+        market=Market.HK,
+        exchange="HKEX",
+        currency="HKD",
+        timezone="Asia/Hong_Kong",
+    )
+    calendar_calls: list[str] = []
+    event_calls: list[str] = []
+    jiedu_calls: list[str] = []
+    calendar_rows = {
+        "2026-04-16": [
+            {
+                "data_id": "cal-older",
+                "country": "美国",
+                "indicator_name": "Retail Sales",
+                "pub_time": "2026-04-16T12:30:00+00:00",
+                "actual": "0.6%",
+                "forecast": "0.4%",
+            },
+            {
+                "data_id": "cal-dup",
+                "country": "美国",
+                "indicator_name": "CPI",
+                "pub_time": "2026-04-16T13:30:00+00:00",
+            },
+        ],
+        "2026-04-17": [
+            {
+                "data_id": "cal-dup",
+                "country": "美国",
+                "indicator_name": "CPI",
+                "pub_time": "2026-04-16T13:30:00+00:00",
+            }
+        ],
+        "2026-04-18": [],
+        "2026-04-19": [
+            {
+                "data_id": "cal-today",
+                "country": "欧元区",
+                "indicator_name": "CPI Final",
+                "pub_time": "2026-04-19T08:00:00+00:00",
+            }
+        ],
+    }
+    event_rows = {
+        "2026-04-16": [
+            {
+                "id": "event-older",
+                "country": "美国",
+                "event_content": "Tariff announcement widens supply chain risk",
+                "event_time": "2026-04-16T15:00:00+00:00",
+            },
+            {
+                "id": "event-dup",
+                "country": "英国",
+                "event_content": "Sanctions headline pressures European exporters",
+                "event_time": "2026-04-16T17:00:00+00:00",
+            },
+        ],
+        "2026-04-17": [
+            {
+                "id": "event-dup",
+                "country": "英国",
+                "event_content": "Sanctions headline pressures European exporters",
+                "event_time": "2026-04-16T17:00:00+00:00",
+            }
+        ],
+        "2026-04-18": [],
+        "2026-04-19": [
+            {
+                "id": "event-today",
+                "country": "日本",
+                "event_content": "BOJ comments keep FX markets alert",
+                "event_time": "2026-04-19T07:00:00+00:00",
+            }
+        ],
+    }
+
+    monkeypatch.setattr(runtime_live_fetch, "datetime", FrozenDateTime)
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "fetch_jin10_calendar",
+        lambda date_str: calendar_calls.append(date_str) or list(calendar_rows[date_str]),
+    )
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "fetch_jin10_events",
+        lambda date_str: event_calls.append(date_str) or list(event_rows[date_str]),
+    )
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "fetch_jin10_jiedu",
+        lambda data_id: jiedu_calls.append(str(data_id)) or {"paraphrase": f"jiedu for {data_id}"},
+    )
+    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_flash", lambda page=1: [])
+    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_holidays", lambda: {})
+    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_xnews_listing", lambda section_id=53, page=1: [])
+
+    bundle = runtime_live_fetch._fetch_jin10_macro_bundle(target_context)
+
+    assert calendar_calls == ["2026-04-16", "2026-04-17", "2026-04-18", "2026-04-19"]
+    assert event_calls == ["2026-04-16", "2026-04-17", "2026-04-18", "2026-04-19"]
+    assert jiedu_calls == ["cal-older", "cal-dup", "cal-today"]
+    assert bundle["coverage_window"] == {
+        "start": "2026-04-16T09:30:00+00:00",
+        "end": "2026-04-19T09:30:00+00:00",
+    }
+    assert [entry["event_id"] for entry in bundle["events"] if entry["event_id"].startswith("jin10-calendar-")] == [
+        "jin10-calendar-cal-older",
+        "jin10-calendar-cal-dup",
+        "jin10-calendar-cal-today",
+    ]
+    assert [entry["event_id"] for entry in bundle["events"] if entry["event_id"].startswith("jin10-event-")] == [
+        "jin10-event-event-older",
+        "jin10-event-event-dup",
+        "jin10-event-event-today",
+    ]
 
 
 def test_default_runtime_route_is_not_reported_as_available_for_etf_digest_without_execution(tmp_path):

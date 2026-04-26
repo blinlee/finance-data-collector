@@ -62,6 +62,16 @@ def _assert_recent_iso(timestamp: str, *, max_age_minutes: int = 30) -> None:
     assert age <= timedelta(minutes=max_age_minutes)
 
 
+def _window_dates(start: datetime, end: datetime) -> list[str]:
+    cursor = start.date()
+    end_date = end.date()
+    dates: list[str] = []
+    while cursor <= end_date:
+        dates.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+    return dates
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize("target", ["600519", "00700.HK"])
 def test_external_truth_validation_against_tencent_and_freshness_guard(tmp_path: Path, target: str) -> None:
@@ -128,9 +138,19 @@ def test_d16_external_truth_validation_against_jin10_calendar_and_event_timing(t
 
     entries = d16_payload["entries"]
     assert entries
-    date_str = datetime.now().date().isoformat()
-    calendar_ids = {f"jin10-calendar-{row['data_id']}" for row in fetch_jin10_calendar(date_str) if row.get("data_id")}
-    event_ids = {f"jin10-event-{row['id']}" for row in fetch_jin10_events(date_str) if row.get("id")}
+    window_dates = _window_dates(window_start, window_end)
+    calendar_ids = {
+        f"jin10-calendar-{row['data_id']}"
+        for date_str in window_dates
+        for row in fetch_jin10_calendar(date_str)
+        if row.get("data_id")
+    }
+    event_ids = {
+        f"jin10-event-{row['id']}"
+        for date_str in window_dates
+        for row in fetch_jin10_events(date_str)
+        if row.get("id")
+    }
     observed_ids = {entry["event_id"] for entry in entries}
     assert observed_ids & (calendar_ids | event_ids)
 

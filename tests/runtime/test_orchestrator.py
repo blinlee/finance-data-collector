@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -664,6 +665,103 @@ def test_run_collection_filters_d16_entries_to_coverage_window_before_section_ho
     assert payload["source_breakdown"] == [
         {"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1},
         {"source": "jin10_flash", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 0},
+    ]
+
+
+def test_run_collection_uses_real_d16_runtime_to_fetch_all_dates_touched_by_72h_window(monkeypatch, tmp_path):
+    observed_at = datetime(2026, 4, 19, 9, 30, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return observed_at.replace(tzinfo=None)
+            return observed_at.astimezone(tz)
+
+    calendar_calls: list[str] = []
+    event_calls: list[str] = []
+    calendar_rows = {
+        "2026-04-16": [
+            {
+                "data_id": "cal-older",
+                "country": "美国",
+                "indicator_name": "Retail Sales",
+                "pub_time": "2026-04-16T12:30:00+00:00",
+                "actual": "0.6%",
+                "forecast": "0.4%",
+            }
+        ],
+        "2026-04-17": [],
+        "2026-04-18": [],
+        "2026-04-19": [
+            {
+                "data_id": "cal-today",
+                "country": "欧元区",
+                "indicator_name": "CPI Final",
+                "pub_time": "2026-04-19T08:00:00+00:00",
+            }
+        ],
+    }
+    event_rows = {
+        "2026-04-16": [
+            {
+                "id": "event-older",
+                "country": "美国",
+                "event_content": "Tariff announcement widens supply chain risk",
+                "event_time": "2026-04-16T15:00:00+00:00",
+            }
+        ],
+        "2026-04-17": [],
+        "2026-04-18": [],
+        "2026-04-19": [
+            {
+                "id": "event-today",
+                "country": "日本",
+                "event_content": "BOJ comments keep FX markets alert",
+                "event_time": "2026-04-19T07:00:00+00:00",
+            }
+        ],
+    }
+
+    monkeypatch.setattr(runtime_live_fetch, "datetime", FrozenDateTime)
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "fetch_jin10_calendar",
+        lambda date_str: calendar_calls.append(date_str) or list(calendar_rows[date_str]),
+    )
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "fetch_jin10_events",
+        lambda date_str: event_calls.append(date_str) or list(event_rows[date_str]),
+    )
+    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_jiedu", lambda data_id: {"paraphrase": f"jiedu for {data_id}"})
+    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_flash", lambda page=1: [])
+    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_holidays", lambda: {})
+    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_xnews_listing", lambda section_id=53, page=1: [])
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_yfinance_bundle", lambda: {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}})
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_fred_bundle", lambda: {"equity_indices": [], "rates": {}, "fx": {}, "volatility": {"vix": {}, "vix_backup": {}}})
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_akshare_bundle", lambda: {"equity_indices": [], "fx": {}, "index_futures": [], "commodities": []})
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_jin10_etf_bundle", lambda: {"etf_flows": []})
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", runtime_live_fetch.fetch_external_runtime_bundle)
+
+    result = run_collection("600519", root=tmp_path)
+    payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D16_external_macro_events_index.json").read_text(encoding="utf-8"))
+
+    assert calendar_calls == ["2026-04-16", "2026-04-17", "2026-04-18", "2026-04-19"]
+    assert event_calls == ["2026-04-16", "2026-04-17", "2026-04-18", "2026-04-19"]
+    assert payload["coverage_window"] == {
+        "start": "2026-04-16T09:30:00+00:00",
+        "end": "2026-04-19T09:30:00+00:00",
+    }
+    assert {entry["event_id"] for entry in payload["entries"]} >= {
+        "jin10-calendar-cal-older",
+        "jin10-calendar-cal-today",
+        "jin10-event-event-older",
+        "jin10-event-event-today",
+    }
+    assert payload["source_breakdown"] == [
+        {"source": "jin10_calendar", "type": "macro_release", "item_count": 2, "effective_item_count": 2},
+        {"source": "jin10_event", "type": "policy_or_geopolitical", "item_count": 2, "effective_item_count": 2},
     ]
 
 

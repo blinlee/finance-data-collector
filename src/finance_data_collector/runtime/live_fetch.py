@@ -2284,9 +2284,56 @@ def _d16_top_topics(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(grouped.values(), key=lambda item: (-item["mention_count"], item["topic"]))[:4]
 
 
+def _jin10_window_dates(*, observed_at: datetime, lookback_hours: int = 72) -> list[str]:
+    start_at = observed_at - timedelta(hours=lookback_hours)
+    cursor = start_at.date()
+    end_date = observed_at.date()
+    dates: list[str] = []
+    while cursor <= end_date:
+        dates.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+    return dates
+
+
+def _jin10_row_identity(
+    row: dict[str, Any],
+    *,
+    primary_keys: tuple[str, ...],
+    fallback_keys: tuple[str, ...],
+) -> str | None:
+    for key in primary_keys:
+        value = row.get(key)
+        if value not in (None, ""):
+            return f"{key}:{value}"
+
+    fallback_values = [str(row.get(key)).strip() for key in fallback_keys if row.get(key) not in (None, "")]
+    if fallback_values:
+        return "fallback:" + "|".join(fallback_values)
+    return None
+
+
+def _dedupe_jin10_rows(
+    rows: list[dict[str, Any]],
+    *,
+    primary_keys: tuple[str, ...],
+    fallback_keys: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        identity = _jin10_row_identity(row, primary_keys=primary_keys, fallback_keys=fallback_keys)
+        if identity is not None:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        deduped.append(row)
+    return deduped
+
+
 def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     observed_at = datetime.now(timezone.utc)
-    date_str = observed_at.date().isoformat()
+    coverage_window_start = observed_at - timedelta(hours=72)
+    window_dates = _jin10_window_dates(observed_at=observed_at, lookback_hours=72)
     events: list[dict[str, Any]] = []
     macro_releases: list[dict[str, Any]] = []
     policy_risk_events: list[dict[str, Any]] = []
@@ -2295,8 +2342,12 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     uncertainty_flags: list[str] = []
     jiedu_partial = False
 
-    calendar_rows = fetch_jin10_calendar(date_str)
-    for row in calendar_rows[:8]:
+    calendar_rows = _dedupe_jin10_rows(
+        [row for date_str in window_dates for row in fetch_jin10_calendar(date_str)[:8]],
+        primary_keys=("data_id", "id"),
+        fallback_keys=("country", "indicator_name", "name", "event_name", "pub_time", "time", "public_time"),
+    )
+    for row in calendar_rows:
         title = _text_blob(row.get("country"), row.get("indicator_name") or row.get("name") or row.get("event_name"), row.get("time_period") or row.get("period"))
         if not title:
             continue
@@ -2339,8 +2390,12 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
             )
         )
 
-    event_rows = fetch_jin10_events(date_str)
-    for row in event_rows[:8]:
+    event_rows = _dedupe_jin10_rows(
+        [row for date_str in window_dates for row in fetch_jin10_events(date_str)[:8]],
+        primary_keys=("id",),
+        fallback_keys=("country", "event_content", "title", "content", "event", "name", "event_time", "pub_time", "time"),
+    )
+    for row in event_rows:
         if target_context.market.value in {"cn_a", "hk"} and row.get("country") in {"中国", "香港"}:
             continue
         title = row.get("event_content") or row.get("title") or row.get("content") or row.get("event") or row.get("name")
@@ -2469,7 +2524,7 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         "top_topics": _d16_top_topics(events),
         "linked_d9_event_ids": [],
         "coverage_window": {
-            "start": (observed_at - timedelta(hours=72)).isoformat(),
+            "start": coverage_window_start.isoformat(),
             "end": observed_at.isoformat(),
         },
         "derived_metrics": {
