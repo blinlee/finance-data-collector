@@ -17,6 +17,7 @@
 3. `Freshness gate` 不是泛泛说“尽量新”，而是说明当前值、窗口值、报告期值、榜单值分别怎么判。
 4. `Local-derived boundary` 必须把本地派生字段圈出来，不能让它们冒充 provider 直出。
 5. 如果代码最终不得不偏离本表，必须在后续审计里留下例外审批和原因。
+6. 对 delete-only 维度，`Frozen route family` 列可临时改写为“residual surface under deletion proof”，用于记录待删除的现存代码/测试/文档暴露面，而不是未来保留的 frozen source leg。
 
 ---
 
