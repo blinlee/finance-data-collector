@@ -783,6 +783,8 @@ def _a_share_trading_rules(target_context: TargetContext) -> dict[str, Any]:
         "lot_size": 100,
         "currency": target_context.currency,
         "market": target_context.market.value,
+        "price_limit_pct": _a_share_price_limit_pct(target_context),
+        "governance_basis": "local_market_rules",
     }
     return {key: value for key, value in rules.items() if value is not None}
 
@@ -1691,7 +1693,6 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12Runti
     trading_rules = _a_share_trading_rules(target_context)
     derived_metrics = {
         "next_report_date": (earnings_calendar or {}).get("next_disclosure_date"),
-        "price_limit_pct": _a_share_price_limit_pct(target_context),
     }
     derived_metrics = {key: value for key, value in derived_metrics.items() if value is not None}
 

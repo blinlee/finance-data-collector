@@ -8,7 +8,7 @@ from finance_data_collector.dimensions.base import (
     StructuredDimensionArtifact,
     build_structured_artifact,
 )
-from finance_data_collector.enums import AssetType, CoverageStatus
+from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping, clean_public_mapping_list
 
@@ -21,19 +21,12 @@ D12_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
 )
 
 
-_DEFAULT_CONTRACT_SPECS = {
-    "contract_multiplier": None,
-    "price_tick": None,
-    "delivery_month": None,
-}
-_DEFAULT_ROLLING_SCHEDULE = {
-    "main_contract_switch_date": None,
-    "next_main_contract": None,
-}
-_DEFAULT_DELIVERY_RULES = {
-    "delivery_mode": None,
-    "last_delivery_date": None,
-}
+_D12_RETAINED_GAP_REASONS = [
+    "public event/rule metadata retained path is only partially rebuilt",
+    "missing_block:buybacks",
+    "missing_block:share_unlocks",
+    "missing_block:other_corporate_actions",
+]
 
 
 def _strip_nat_literals(value: Any) -> Any:
@@ -146,37 +139,24 @@ def build_d12(
     derived_metrics: Mapping[str, Any] | None = None,
     source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
-    is_futures_target = target_context.asset_type is AssetType.FUTURES
-    projected_contract_specs = clean_public_mapping(contract_specs)
-    projected_rolling_schedule = clean_public_mapping(rolling_schedule)
-    projected_delivery_rules = clean_public_mapping(delivery_rules)
+    del contract_specs, rolling_schedule, delivery_rules
 
     projected = {
         "actions": _strip_nat_literals(clean_public_mapping_list(actions)),
         "earnings_calendar": _normalize_earnings_calendar(earnings_calendar),
-        "contract_specs": _strip_nat_literals(projected_contract_specs)
-        if is_futures_target or projected_contract_specs
-        else dict(_DEFAULT_CONTRACT_SPECS),
-        "rolling_schedule": _strip_nat_literals(projected_rolling_schedule)
-        if is_futures_target or projected_rolling_schedule
-        else dict(_DEFAULT_ROLLING_SCHEDULE),
-        "delivery_rules": _strip_nat_literals(projected_delivery_rules)
-        if is_futures_target or projected_delivery_rules
-        else dict(_DEFAULT_DELIVERY_RULES),
         "trading_rules": _strip_nat_literals(clean_public_mapping(trading_rules)),
     }
 
-    has_provider_payload = bool(
-        projected["actions"]
-        or projected["earnings_calendar"]
-        or projected_contract_specs
-        or projected_rolling_schedule
-        or projected_delivery_rules
-    )
-    has_payload = has_provider_payload or (is_futures_target and bool(projected["trading_rules"]))
-    coverage_status = CoverageStatus.AVAILABLE if has_payload else CoverageStatus.SOURCE_GAP
-    missing_reasons = []
-    if coverage_status is CoverageStatus.SOURCE_GAP:
+    has_provider_payload = bool(projected["actions"] or projected["earnings_calendar"])
+    if has_provider_payload:
+        coverage_status = CoverageStatus.PARTIAL
+        missing_reasons = list(_D12_RETAINED_GAP_REASONS)
+        if projected["trading_rules"]:
+            missing_reasons.append("local_governance_only:trading_rules")
+        else:
+            missing_reasons.append("missing_block:trading_rules")
+    else:
+        coverage_status = CoverageStatus.SOURCE_GAP
         missing_reasons = ["public event/rule metadata route did not return usable data"]
 
     return build_structured_artifact(

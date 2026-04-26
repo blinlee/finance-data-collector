@@ -1486,9 +1486,6 @@ def _build_dimension_records(
         d12_kwargs = {
             "actions": d12_payload.actions,
             "earnings_calendar": d12_payload.earnings_calendar,
-            "contract_specs": d12_payload.contract_specs,
-            "rolling_schedule": d12_payload.rolling_schedule,
-            "delivery_rules": d12_payload.delivery_rules,
             "trading_rules": d12_payload.trading_rules,
             "derived_metrics": d12_payload.derived_metrics,
             "source_providers": d12_payload.source_providers,

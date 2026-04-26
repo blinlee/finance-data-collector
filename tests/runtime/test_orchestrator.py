@@ -20,8 +20,8 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D10", "D12", "D16")
-REAL_FETCH_PARTIAL_DIMENSIONS = ("D17",)
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D10", "D16")
+REAL_FETCH_PARTIAL_DIMENSIONS = ("D12", "D17")
 DECONTAMINATED_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14")
 REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
 REMOVED_SENTIMENT_SIDECAR = REMOVED_SENTIMENT_DIMENSION + "_sentiment_scores.json"
@@ -345,8 +345,8 @@ def stub_runtime_fetches(monkeypatch):
             contract_specs={},
             rolling_schedule={},
             delivery_rules={},
-            trading_rules={"lot_size": 100},
-            derived_metrics={"price_limit_pct": 0.1},
+            trading_rules={"lot_size": 100, "price_limit_pct": 0.1},
+            derived_metrics={"next_report_date": "2026-04-30"},
             provider_attempts=[available_attempt("akshare", "AKShare D12 route executed")],
             source_providers=["akshare"],
         )
@@ -466,7 +466,8 @@ def test_runtime_decontaminates_delete_and_rebuild_dimensions_before_rebuild(tmp
         assert not any(attempt["attempted"] for attempt in dimension["provider_attempts"])
 
     d12 = status["dimension_matrix"]["D12"]
-    assert d12["coverage_status"] == "available"
+    assert d12["coverage_status"] == "partial"
+    assert d12["runtime_state"] == "partial"
     assert d12["runtime_mode"] == "real_fetch"
     assert d12["source_providers"] == ["akshare"]
     assert set(d12["attempted_providers"]) == {"akshare"}
@@ -477,7 +478,10 @@ def test_runtime_decontaminates_delete_and_rebuild_dimensions_before_rebuild(tmp
     assert d12_payload["data"]["actions"]
     assert d12_payload["data"]["earnings_calendar"]["schedule"]
     assert d12_payload["data"]["trading_rules"]["lot_size"] == 100
-    assert d12_payload["derived_metrics"]["price_limit_pct"] == 0.1
+    assert d12_payload["data"]["trading_rules"]["price_limit_pct"] == 0.1
+    assert set(d12_payload["data"].keys()) == {"actions", "earnings_calendar", "trading_rules"}
+    assert d12_payload["derived_metrics"]["next_report_date"] == "2026-04-30"
+    assert "missing_block:buybacks" in d12_payload["state"]["missing_reasons"]
 
 
 def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_path, monkeypatch):
@@ -989,7 +993,7 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert snapshot["metadata"]["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["dimension_states"]["D1"] == "not_attempted_yet"
-    assert packet["dimension_states"]["D12"] == "available"
+    assert packet["dimension_states"]["D12"] == "partial"
     assert packet["dimension_states"]["D16"] == "available"
     assert packet["dimension_coverages"]["D16"] == "available"
     assert packet["dimension_coverages"]["D17"] == "partial"

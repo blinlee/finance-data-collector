@@ -70,14 +70,18 @@ def status_payload(
         else:
             message = "available"
     elif status is CoverageStatus.PARTIAL:
+        detail_suffix = ""
+        reasons = [reason.strip() for reason in (missing_reasons or []) if reason and reason.strip()]
+        if reasons:
+            detail_suffix = f"; gap: {reasons[0].rstrip('.')}"
         if primary is not None:
             primary_policy = provider_meta(primary).activation_policy.value
             message = (
                 f"partial via {primary} ({primary_policy}): usable coverage exists, "
-                "but the frozen runtime floor remains incomplete"
+                f"but the frozen runtime floor remains incomplete{detail_suffix}"
             )
         else:
-            message = "partial: usable coverage exists, but the frozen runtime floor remains incomplete"
+            message = f"partial: usable coverage exists, but the frozen runtime floor remains incomplete{detail_suffix}"
     elif status is CoverageStatus.NOT_APPLICABLE:
         message = _not_applicable_message(missing_reasons)
     elif status is CoverageStatus.SOURCE_GAP:

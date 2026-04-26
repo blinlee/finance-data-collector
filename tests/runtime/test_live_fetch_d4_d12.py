@@ -81,6 +81,26 @@ def test_fetch_a_share_earnings_calendar_treats_nat_actual_as_missing(
     assert payload["schedule"][1]["status"] == "disclosed"
 
 
+def test_fetch_a_share_d12_runtime_payload_keeps_local_rule_governance_inside_trading_rules(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    monkeypatch.setattr(live_fetch, "_fetch_a_share_actions", lambda _: [{"action_type": "dividend", "effective_date": "2026-04-20"}])
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_a_share_earnings_calendar",
+        lambda _: {"next_disclosure_date": "2026-04-25", "schedule": [{"report_period": "2026-03-31"}]},
+    )
+
+    payload = live_fetch.fetch_a_share_d12_runtime_payload(fake_a_share_equity)
+
+    assert payload.actions[0]["action_type"] == "dividend"
+    assert payload.earnings_calendar["next_disclosure_date"] == "2026-04-25"
+    assert payload.trading_rules["lot_size"] == 100
+    assert payload.trading_rules["price_limit_pct"] == pytest.approx(0.1)
+    assert payload.derived_metrics == {"next_report_date": "2026-04-25"}
+
+
 def test_fetch_ah_runtime_bundle_does_not_mislabel_eastmoney_f173_as_dividend_yield(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,

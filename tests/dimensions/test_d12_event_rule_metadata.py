@@ -18,7 +18,7 @@ def test_d12_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext,
         as_of=as_of,
         actions=[{"action_type": "dividend", "announcement_date": "2026-04-17", "description": "10派279.93元(含税)"}],
         earnings_calendar={"last_report_period": "2025-12-31", "next_report_period": "2026-03-31"},
-        trading_rules={"lot_size": 100},
+        trading_rules={"lot_size": 100, "price_limit_pct": 0.1},
         source_providers=["akshare"],
     )
 
@@ -28,10 +28,13 @@ def test_d12_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext,
     assert artifact.sources[0].role is ProviderRole.PRIMARY
     assert artifact.sources[0].activation_policy is ActivationPolicy.DEFAULT_ENABLED
     assert artifact.sources[0].provenance is ProvenanceClass.PUBLIC_API
-    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.coverage_status is CoverageStatus.PARTIAL
 
 
-def test_d12_equity_uses_frozen_stock_shape_and_real_payload(fake_a_share_equity: TargetContext, as_of: datetime):
+def test_d12_equity_uses_rule_metadata_only_shape_and_partial_real_payload(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
     artifact = build_d12(
         fake_a_share_equity,
         run_id="run_demo_001",
@@ -43,26 +46,22 @@ def test_d12_equity_uses_frozen_stock_shape_and_real_payload(fake_a_share_equity
             "next_report_period": "2026-03-31",
             "next_disclosure_date": "2026-04-25",
         },
-        trading_rules={"lot_size": 100},
-        derived_metrics={"price_limit_pct": 0.1, "next_report_date": "2026-04-25"},
+        trading_rules={"lot_size": 100, "price_limit_pct": 0.1},
+        derived_metrics={"next_report_date": "2026-04-25"},
         source_providers=["akshare"],
     )
 
-    assert artifact.coverage_status is CoverageStatus.AVAILABLE
+    assert artifact.coverage_status is CoverageStatus.PARTIAL
     assert artifact.data["actions"][0]["action_type"] == "dividend"
     assert artifact.data["earnings_calendar"]["next_disclosure_date"] == "2026-04-25"
-    assert artifact.data["contract_specs"] == {
-        "contract_multiplier": None,
-        "price_tick": None,
-        "delivery_month": None,
-    }
-    assert artifact.data["rolling_schedule"] == {
-        "main_contract_switch_date": None,
-        "next_main_contract": None,
-    }
-    assert artifact.data["delivery_rules"] == {"delivery_mode": None, "last_delivery_date": None}
     assert artifact.data["trading_rules"]["lot_size"] == 100
-    assert artifact.derived_metrics["price_limit_pct"] == 0.1
+    assert artifact.data["trading_rules"]["price_limit_pct"] == 0.1
+    assert set(artifact.data) == {"actions", "earnings_calendar", "trading_rules"}
+    assert artifact.derived_metrics["next_report_date"] == "2026-04-25"
+    assert "price_limit_pct" not in artifact.derived_metrics
+    assert "missing_block:buybacks" in artifact.state.missing_reasons
+    assert "missing_block:share_unlocks" in artifact.state.missing_reasons
+    assert "missing_block:other_corporate_actions" in artifact.state.missing_reasons
 
 
 def test_d12_normalizes_nat_dates_and_earnings_status_semantics(
@@ -123,8 +122,7 @@ def test_d12_equity_trading_rules_only_does_not_claim_provider_backed_coverage(
         fake_a_share_equity,
         run_id="run_demo_001",
         as_of=as_of,
-        trading_rules={"lot_size": 100},
-        derived_metrics={"price_limit_pct": 0.1},
+        trading_rules={"lot_size": 100, "price_limit_pct": 0.1},
     )
 
     assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
@@ -132,14 +130,11 @@ def test_d12_equity_trading_rules_only_does_not_claim_provider_backed_coverage(
     assert artifact.data == {
         "actions": [],
         "earnings_calendar": {},
-        "contract_specs": {"contract_multiplier": None, "price_tick": None, "delivery_month": None},
-        "rolling_schedule": {"main_contract_switch_date": None, "next_main_contract": None},
-        "delivery_rules": {"delivery_mode": None, "last_delivery_date": None},
-        "trading_rules": {"lot_size": 100},
+        "trading_rules": {"lot_size": 100, "price_limit_pct": 0.1},
     }
 
 
-def test_d12_futures_target_can_retain_futures_rule_metadata(as_of: datetime):
+def test_d12_futures_contract_scaffolds_no_longer_count_as_d12_payload(as_of: datetime):
     futures_target = TargetContext(
         canonical_id="futures.cn.IF2606",
         symbol="IF2606",
@@ -161,9 +156,13 @@ def test_d12_futures_target_can_retain_futures_rule_metadata(as_of: datetime):
         trading_rules={"price_limit_pct": 0.1},
     )
 
-    assert artifact.coverage_status is CoverageStatus.AVAILABLE
-    assert artifact.data["contract_specs"]["contract_multiplier"] == 300
-    assert artifact.data["rolling_schedule"]["next_main_contract"] == "IF2607"
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.data == {
+        "actions": [],
+        "earnings_calendar": {},
+        "trading_rules": {"price_limit_pct": 0.1},
+    }
+    assert artifact.state.missing_reasons == ["public event/rule metadata route did not return usable data"]
 
 
 @pytest.mark.parametrize(
