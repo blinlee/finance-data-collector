@@ -158,6 +158,7 @@ def build_rule_packet_truth(
     )
     d17_block_coverage = _deep_get(payloads.get("D17"), "data", "block_coverage") or {}
     d17_unresolved_items = _deep_get(payloads.get("D17"), "data", "unresolved_items") or {}
+    d17_fx_source_resolution = _deep_get(payloads.get("D17"), "data", "fx", "source_resolution") or {}
     d17_etf_flows_status = d17_block_coverage.get("etf_flows")
 
     macro_analysis = _compact_mapping(
@@ -176,6 +177,7 @@ def build_rule_packet_truth(
                     "us10y": _deep_get(payloads.get("D17"), "data", "rates", "us10y", "last"),
                     "us2y": _deep_get(payloads.get("D17"), "data", "rates", "us2y", "last"),
                     "dxy": _deep_get(payloads.get("D17"), "data", "fx", "dxy", "last"),
+                    "fx_source_resolution": d17_fx_source_resolution,
                     "block_coverage": d17_block_coverage,
                     "etf_flows_status": d17_etf_flows_status,
                     "unresolved_items": {

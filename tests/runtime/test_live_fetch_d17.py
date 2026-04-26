@@ -79,6 +79,57 @@ def test_merge_equity_indices_deduplicates_and_backfills_price_like_windows() ->
     assert entry["price_like"]["vs_ma60_pct"] == 2.1
 
 
+def test_merge_equity_indices_surfaces_primary_vs_fallback_field_ownership() -> None:
+    merged = _merge_equity_indices(
+        [
+            {
+                "canonical_id": "index.us.gspc",
+                "symbol": "^GSPC",
+                "display_name": "S&P 500",
+                "target_market": "us",
+                "region": "US",
+                "provider": "yfinance",
+                "price_like": {"latest_value": 7108.0, "provider_observed_at": "2026-04-21T10:00:00+00:00"},
+            }
+        ],
+        [
+            {
+                "canonical_id": "index.us.gspc",
+                "symbol": "^GSPC",
+                "display_name": "S&P 500",
+                "target_market": "us",
+                "region": "US",
+                "provider": "fred",
+                "price_like": {
+                    "latest_value": 7109.1,
+                    "change_5d": 1.2,
+                    "change_20d": 3.4,
+                    "change_60d": 7.8,
+                    "vs_ma20_pct": 0.8,
+                    "vs_ma60_pct": 2.1,
+                },
+            }
+        ],
+    )
+
+    entry = merged[0]
+    assert entry["provider_resolution"] == {
+        "primary_provider": "yfinance",
+        "selected_provider": "yfinance",
+        "fallback_providers": ["fred"],
+        "fallback_used": True,
+    }
+    assert entry["price_like"]["field_provenance"] == {
+        "latest_value": "yfinance",
+        "provider_observed_at": "yfinance",
+        "change_5d": "fred",
+        "change_20d": "fred",
+        "change_60d": "fred",
+        "vs_ma20_pct": "fred",
+        "vs_ma60_pct": "fred",
+    }
+
+
 def test_merge_volatility_promotes_fred_vix_when_yahoo_is_unavailable() -> None:
     merged = _merge_volatility_blocks(
         {"vix": {}, "vix_backup": {}},
@@ -98,6 +149,12 @@ def test_merge_volatility_promotes_fred_vix_when_yahoo_is_unavailable() -> None:
     assert merged["vix"]["provider"] == "fred"
     assert merged["vix"]["last"] == 18.87
     assert merged["vix_backup"] == {}
+    assert merged["source_resolution"] == {
+        "primary_provider": "yfinance",
+        "fallback_provider": "fred",
+        "selected_provider": "fred",
+        "fallback_used": True,
+    }
 
 
 def test_merge_volatility_keeps_fred_as_backup_when_yahoo_primary_exists() -> None:
@@ -128,3 +185,9 @@ def test_merge_volatility_keeps_fred_as_backup_when_yahoo_primary_exists() -> No
 
     assert merged["vix"]["provider"] == "yfinance"
     assert merged["vix_backup"]["provider"] == "fred"
+    assert merged["source_resolution"] == {
+        "primary_provider": "yfinance",
+        "fallback_provider": "fred",
+        "selected_provider": "yfinance",
+        "fallback_used": False,
+    }

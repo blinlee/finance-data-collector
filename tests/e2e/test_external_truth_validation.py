@@ -204,8 +204,12 @@ def test_d17_external_truth_validation_against_fred_akshare_and_recency(tmp_path
     assert sp500_entry["price_like"]["change_60d"] is not None
     assert sp500_entry["price_like"]["vs_ma20_pct"] is not None
     assert sp500_entry["price_like"]["vs_ma60_pct"] is not None
+    assert "provider_resolution" in sp500_entry
+    assert "field_provenance" in sp500_entry["price_like"]
     assert dxy_entry["last"] == pytest.approx(float(dxy_row["最新价"]), rel=0.01)
     assert dxy_entry["change_pct"] == pytest.approx(float(dxy_row["涨跌幅"]), rel=0.05, abs=0.05)
+    assert d17_payload["data"]["fx"]["source_resolution"]["primary_provider"] == "akshare"
+    assert d17_payload["data"]["fx"]["source_resolution"]["fallback_provider"] == "fred"
     assert d17_payload["data"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
     _assert_recent_iso(sp500_entry["price_like"]["provider_observed_at"], max_age_minutes=90)
     _assert_recent_iso(dxy_entry["provider_observed_at"], max_age_minutes=90)

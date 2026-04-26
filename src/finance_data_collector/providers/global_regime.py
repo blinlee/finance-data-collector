@@ -116,6 +116,134 @@ def _price_like_payload(value: Any) -> dict[str, Any]:
     return price_like
 
 
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return []
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        provider_id = _string_or_none(item)
+        if provider_id is None or provider_id in seen:
+            continue
+        seen.add(provider_id)
+        normalized.append(provider_id)
+    return normalized
+
+
+def _normalized_price_like_field_provenance(
+    price_like: Mapping[str, Any],
+    *,
+    provider: str | None,
+) -> dict[str, str]:
+    provenance = _mapping_or_empty(price_like.get("field_provenance"))
+    normalized: dict[str, str] = {}
+    for field, value in price_like.items():
+        if field == "field_provenance" or value is None:
+            continue
+        provider_id = _string_or_none(provenance.get(field)) or provider
+        if provider_id is not None:
+            normalized[field] = provider_id
+    return normalized
+
+
+def _normalize_equity_provider_resolution(
+    entry: Mapping[str, Any],
+    *,
+    provider: str | None,
+    field_provenance: Mapping[str, str],
+) -> dict[str, Any]:
+    resolution = _mapping_or_empty(entry.get("provider_resolution"))
+    primary_provider = _string_or_none(resolution.get("primary_provider")) or provider
+    selected_provider = (
+        _string_or_none(resolution.get("selected_provider"))
+        or _string_or_none(field_provenance.get("latest_value"))
+        or primary_provider
+    )
+    fallback_providers = _string_list(resolution.get("fallback_providers"))
+    seen_fallbacks = set(fallback_providers)
+    for provider_id in field_provenance.values():
+        normalized_provider = _string_or_none(provider_id)
+        if normalized_provider is None or normalized_provider == primary_provider or normalized_provider in seen_fallbacks:
+            continue
+        seen_fallbacks.add(normalized_provider)
+        fallback_providers.append(normalized_provider)
+
+    if primary_provider is None and selected_provider is None and not fallback_providers:
+        return {}
+
+    explicit_fallback_used = resolution.get("fallback_used")
+    fallback_used = bool(explicit_fallback_used) if isinstance(explicit_fallback_used, bool) else bool(fallback_providers)
+    return {
+        "primary_provider": primary_provider,
+        "selected_provider": selected_provider,
+        "fallback_providers": fallback_providers,
+        "fallback_used": fallback_used,
+    }
+
+
+def _normalize_volatility_source_resolution(block: Mapping[str, Any], normalized: Mapping[str, Any]) -> dict[str, Any]:
+    resolution = _mapping_or_empty(block.get("source_resolution"))
+    vix = _mapping_or_empty(normalized.get("vix"))
+    vix_backup = _mapping_or_empty(normalized.get("vix_backup"))
+    if not (vix or vix_backup or resolution):
+        return {}
+
+    primary_provider = _string_or_none(resolution.get("primary_provider")) or "yfinance"
+    fallback_provider = _string_or_none(resolution.get("fallback_provider")) or _string_or_none(vix_backup.get("provider"))
+    selected_provider = (
+        _string_or_none(resolution.get("selected_provider"))
+        or _string_or_none(vix.get("provider"))
+        or _string_or_none(vix_backup.get("provider"))
+    )
+    explicit_fallback_used = resolution.get("fallback_used")
+    fallback_used = (
+        bool(explicit_fallback_used)
+        if isinstance(explicit_fallback_used, bool)
+        else bool(selected_provider and primary_provider and selected_provider != primary_provider)
+    )
+    return {
+        "primary_provider": primary_provider,
+        "fallback_provider": fallback_provider,
+        "selected_provider": selected_provider,
+        "fallback_used": fallback_used,
+    }
+
+
+def _normalize_fx_source_resolution(block: Mapping[str, Any], normalized: Mapping[str, Any]) -> dict[str, Any]:
+    resolution = _mapping_or_empty(block.get("source_resolution"))
+    dxy = _mapping_or_empty(normalized.get("dxy"))
+    broad_usd_proxy = _mapping_or_empty(normalized.get("broad_usd_proxy"))
+    if not (dxy or broad_usd_proxy or resolution):
+        return {}
+
+    primary_provider = _string_or_none(resolution.get("primary_provider")) or "akshare"
+    fallback_provider = _string_or_none(resolution.get("fallback_provider")) or _string_or_none(broad_usd_proxy.get("provider"))
+    selected_provider = (
+        _string_or_none(resolution.get("selected_provider"))
+        or _string_or_none(dxy.get("provider"))
+        or _string_or_none(broad_usd_proxy.get("provider"))
+    )
+    explicit_uses_proxy_history = resolution.get("uses_proxy_history")
+    uses_proxy_history = (
+        bool(explicit_uses_proxy_history)
+        if isinstance(explicit_uses_proxy_history, bool)
+        else bool(broad_usd_proxy)
+    )
+    explicit_fallback_used = resolution.get("fallback_used")
+    fallback_used = (
+        bool(explicit_fallback_used)
+        if isinstance(explicit_fallback_used, bool)
+        else bool((selected_provider and primary_provider and selected_provider != primary_provider) or uses_proxy_history)
+    )
+    return {
+        "primary_provider": primary_provider,
+        "fallback_provider": fallback_provider,
+        "selected_provider": selected_provider,
+        "fallback_used": fallback_used,
+        "uses_proxy_history": uses_proxy_history,
+    }
+
+
 def _normalize_equity_indices(entries: Any) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for item in _list_of_mappings(entries):
@@ -130,7 +258,19 @@ def _normalize_equity_indices(entries: Any) -> list[dict[str, Any]]:
         provider = _string_or_none(item.get("provider"))
         if provider is not None:
             payload["provider"] = provider
+        field_provenance = _normalized_price_like_field_provenance(price_like, provider=provider)
+        if field_provenance:
+            price_like["field_provenance"] = field_provenance
+        else:
+            price_like.pop("field_provenance", None)
         payload["price_like"] = price_like
+        provider_resolution = _normalize_equity_provider_resolution(
+            item,
+            provider=provider,
+            field_provenance=field_provenance,
+        )
+        if provider_resolution:
+            payload["provider_resolution"] = provider_resolution
         normalized.append(payload)
     return normalized
 
@@ -204,6 +344,9 @@ def _normalize_volatility_block(block: Any) -> dict[str, Any]:
             metric_fields=("last", "change_pct", "provider_observed_at"),
             required_metric_fields=("last",),
         )
+    source_resolution = _normalize_volatility_source_resolution(payload, normalized)
+    if source_resolution:
+        normalized["source_resolution"] = source_resolution
     return normalized
 
 
@@ -233,6 +376,9 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
         if proxy:
             proxy["is_proxy"] = bool(proxy_payload.get("is_proxy", True))
             normalized["broad_usd_proxy"] = proxy
+    source_resolution = _normalize_fx_source_resolution(payload, normalized)
+    if source_resolution:
+        normalized["source_resolution"] = source_resolution
     return normalized
 
 

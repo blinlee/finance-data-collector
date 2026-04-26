@@ -377,6 +377,7 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     result = run_collection("600519", root=tmp_path, include_packet=True, packet_master_id="technical_analyst")
 
     packet = json.loads((tmp_path / result["packet_ref"]).read_text(encoding="utf-8"))
+    snapshot = json.loads((tmp_path / result["shared_snapshot_ref"]).read_text(encoding="utf-8"))
     assert packet["master_id"] == "technical_analyst"
     assert packet["input_refs"]["request"] == result["request_ref"]
     assert packet["time_range"]["start_date"]
@@ -388,6 +389,20 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     assert packet["sub_analyses"].get("market", {}).get("quote_snapshot") in (None, {})
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
+    assert packet["sub_analyses"]["macro"]["global_regime"]["fx_source_resolution"] == {
+        "primary_provider": "akshare",
+        "fallback_provider": "fred",
+        "selected_provider": "akshare",
+        "fallback_used": True,
+        "uses_proxy_history": True,
+    }
+    assert snapshot["market_data"]["global_regime"]["fx_source_resolution"] == {
+        "primary_provider": "akshare",
+        "fallback_provider": "fred",
+        "selected_provider": "akshare",
+        "fallback_used": True,
+        "uses_proxy_history": True,
+    }
 
 
 def test_runtime_helpers_surface_gated_and_not_applicable_states_without_masking_them_as_real_fetch(tmp_path):
@@ -776,6 +791,17 @@ def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
                         {"display_name": "Gold Futures", "last": 2388.2},
                         {"display_name": "Silver Futures", "last": 29.9},
                     ],
+                    "fx": {
+                        "dxy": {"last": 104.6},
+                        "broad_usd_proxy": {"last": 123.4},
+                        "source_resolution": {
+                            "primary_provider": "akshare",
+                            "fallback_provider": "fred",
+                            "selected_provider": "akshare",
+                            "fallback_used": True,
+                            "uses_proxy_history": True,
+                        },
+                    },
                     "block_coverage": {"etf_flows": "source_gap"},
                     "unresolved_items": {},
                 },
@@ -787,6 +813,13 @@ def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
     assert packet["key_metrics"]["gold"] == 2388.2
     assert packet["key_metrics"]["global_risk_mode"] == "mixed"
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] == "source_gap"
+    assert packet["sub_analyses"]["macro"]["global_regime"]["fx_source_resolution"] == {
+        "primary_provider": "akshare",
+        "fallback_provider": "fred",
+        "selected_provider": "akshare",
+        "fallback_used": True,
+        "uses_proxy_history": True,
+    }
 
 
 def test_rule_packet_truth_gates_legacy_schema_reads_for_decontaminated_dimensions():

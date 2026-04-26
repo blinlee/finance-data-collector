@@ -259,6 +259,42 @@ def test_d17_preserves_target_market_bridge_semantics(fake_global_inputs: dict[s
     assert target_markets["Hang Seng Index"] == "hk"
 
 
+def test_d17_surfaces_provider_resolution_for_equity_fx_and_volatility_blocks(
+    fake_global_inputs: dict[str, object],
+    as_of: datetime,
+):
+    artifact = build_d17(fake_global_inputs, run_id="run_demo_001", as_of=as_of)
+
+    sp500_entry = next(entry for entry in artifact.data["equity_indices"] if entry["display_name"] == "S&P 500")
+    assert sp500_entry["provider_resolution"] == {
+        "primary_provider": "yfinance",
+        "selected_provider": "yfinance",
+        "fallback_providers": [],
+        "fallback_used": False,
+    }
+    assert sp500_entry["price_like"]["field_provenance"] == {
+        "latest_value": "yfinance",
+        "change_5d": "yfinance",
+        "change_20d": "yfinance",
+        "change_60d": "yfinance",
+        "vs_ma20_pct": "yfinance",
+        "vs_ma60_pct": "yfinance",
+    }
+    assert artifact.data["volatility"]["source_resolution"] == {
+        "primary_provider": "yfinance",
+        "fallback_provider": "finance_data_reader",
+        "selected_provider": "yfinance",
+        "fallback_used": False,
+    }
+    assert artifact.data["fx"]["source_resolution"] == {
+        "primary_provider": "akshare",
+        "fallback_provider": "fred",
+        "selected_provider": "akshare",
+        "fallback_used": True,
+        "uses_proxy_history": True,
+    }
+
+
 def test_d17_derives_relative_value_factors_locally(fake_global_inputs: dict[str, object], as_of: datetime):
     artifact = build_d17(fake_global_inputs, run_id="run_demo_001", as_of=as_of)
 

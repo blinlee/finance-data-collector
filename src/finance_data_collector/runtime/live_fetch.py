@@ -2751,6 +2751,23 @@ def _entry_identity_key(entry: dict[str, Any]) -> str:
     raise LiveFetchError("global equity entry missing identity fields")
 
 
+def _provider_id(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip()
+    return normalized or None
+
+
+def _field_provenance_for_price_like(price_like: dict[str, Any], *, provider: str | None) -> dict[str, str]:
+    if provider is None:
+        return {}
+    return {
+        field: provider
+        for field, value in price_like.items()
+        if field != "field_provenance" and value is not None
+    }
+
+
 def _merge_equity_indices(*collections: list[dict[str, Any]]) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     for collection in collections:
@@ -2759,21 +2776,64 @@ def _merge_equity_indices(*collections: list[dict[str, Any]]) -> list[dict[str, 
                 continue
             key = _entry_identity_key(entry)
             incoming = dict(entry)
-            incoming_price_like = dict(incoming.get("price_like") or {})
+            incoming_provider = _provider_id(incoming.get("provider"))
+            incoming_price_like = {
+                field: value for field, value in dict(incoming.get("price_like") or {}).items() if field != "field_provenance"
+            }
             current = merged.get(key)
             if current is None:
                 payload = dict(incoming)
-                payload["price_like"] = incoming_price_like
+                payload["price_like"] = dict(incoming_price_like)
+                payload["price_like"]["field_provenance"] = _field_provenance_for_price_like(
+                    payload["price_like"],
+                    provider=incoming_provider,
+                )
+                payload["provider_resolution"] = {
+                    "primary_provider": incoming_provider,
+                    "selected_provider": incoming_provider,
+                    "fallback_providers": [],
+                    "fallback_used": False,
+                }
                 merged[key] = payload
                 continue
-            current_price_like = dict(current.get("price_like") or {})
+            current_price_like = {
+                field: value for field, value in dict(current.get("price_like") or {}).items() if field != "field_provenance"
+            }
+            field_provenance = dict((current.get("price_like") or {}).get("field_provenance") or {})
+            current_resolution = dict(current.get("provider_resolution") or {})
+            fallback_providers = list(current_resolution.get("fallback_providers") or [])
+            fallback_seen = set(fallback_providers)
+            primary_provider = _provider_id(current_resolution.get("primary_provider")) or _provider_id(current.get("provider"))
+            selected_provider = _provider_id(current_resolution.get("selected_provider")) or primary_provider
+
             for field, value in incoming_price_like.items():
                 if current_price_like.get(field) is None and value is not None:
                     current_price_like[field] = value
+                    if incoming_provider is not None:
+                        field_provenance[field] = incoming_provider
+                        if incoming_provider != primary_provider and incoming_provider not in fallback_seen:
+                            fallback_providers.append(incoming_provider)
+                            fallback_seen.add(incoming_provider)
+
+            for field, value in current_price_like.items():
+                if value is not None and field not in field_provenance and selected_provider is not None:
+                    field_provenance[field] = selected_provider
+
+            latest_value_provider = _provider_id(field_provenance.get("latest_value"))
+            if latest_value_provider is not None:
+                selected_provider = latest_value_provider
+
+            current_price_like["field_provenance"] = field_provenance
             current["price_like"] = current_price_like
             for field in ("target_market", "region", "provider"):
                 if current.get(field) in {None, ""} and incoming.get(field) not in {None, ""}:
                     current[field] = incoming[field]
+            current["provider_resolution"] = {
+                "primary_provider": primary_provider,
+                "selected_provider": selected_provider,
+                "fallback_providers": fallback_providers,
+                "fallback_used": bool(fallback_providers),
+            }
     return list(merged.values())
 
 
@@ -2784,9 +2844,17 @@ def _merge_volatility_blocks(primary: dict[str, Any] | None, backup: dict[str, A
     primary_backup = dict(primary.get("vix_backup") or {})
     backup_vix = dict(backup.get("vix") or {})
     backup_backup = dict(backup.get("vix_backup") or {})
+    selected_vix = primary_vix or backup_vix
+    fallback_vix = primary_backup or (backup_vix if primary_vix else backup_backup)
     return {
-        "vix": primary_vix or backup_vix,
-        "vix_backup": primary_backup or (backup_vix if primary_vix else backup_backup),
+        "vix": selected_vix,
+        "vix_backup": fallback_vix,
+        "source_resolution": {
+            "primary_provider": "yfinance",
+            "fallback_provider": _provider_id(backup_vix.get("provider")) or _provider_id(backup_backup.get("provider")),
+            "selected_provider": _provider_id(selected_vix.get("provider")),
+            "fallback_used": bool(selected_vix) and _provider_id(selected_vix.get("provider")) != "yfinance",
+        },
     }
 
 
@@ -2998,6 +3066,19 @@ def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRunt
     akshare_bundle = akshare_bundle or {"equity_indices": [], "fx": {}, "index_futures": [], "commodities": []}
     jin10_etf_bundle = jin10_etf_bundle or {"etf_flows": []}
 
+    fx_payload = {**(fred_bundle.get("fx") or {}), **(akshare_bundle.get("fx") or {})}
+    if fx_payload:
+        fx_payload["source_resolution"] = {
+            "primary_provider": "akshare",
+            "fallback_provider": _provider_id(((fred_bundle.get("fx") or {}).get("broad_usd_proxy") or {}).get("provider")),
+            "selected_provider": (
+                _provider_id((fx_payload.get("dxy") or {}).get("provider"))
+                or _provider_id((fx_payload.get("broad_usd_proxy") or {}).get("provider"))
+            ),
+            "fallback_used": bool(fx_payload.get("broad_usd_proxy")),
+            "uses_proxy_history": bool(fx_payload.get("broad_usd_proxy")),
+        }
+
     global_inputs = {
         "target_context": target_context,
         "equity_indices": _merge_equity_indices(
@@ -3010,7 +3091,7 @@ def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRunt
             yfinance_bundle.get("volatility") or {"vix": {}, "vix_backup": {}},
             fred_bundle.get("volatility") or {"vix": {}, "vix_backup": {}},
         ),
-        "fx": {**(fred_bundle.get("fx") or {}), **(akshare_bundle.get("fx") or {})},
+        "fx": fx_payload,
         "rates": fred_bundle.get("rates") or {},
         "commodities": list(akshare_bundle.get("commodities") or []),
         "etf_flows": list(jin10_etf_bundle.get("etf_flows") or []),
