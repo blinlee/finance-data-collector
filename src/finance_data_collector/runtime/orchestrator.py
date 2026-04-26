@@ -1461,10 +1461,20 @@ def _build_dimension_records(
     add_digest(d9_sidecar)
 
     d10_entries = _representative_d10_entries(target_context) if target_class == "a_share_equity" else None
+    d10_source_breakdown = None
+    d10_top_topics = None
+    d10_linked_d9_event_ids = None
+    d10_coverage_window = None
+    d10_uncertainty_flags = None
     d10_attempted_providers = None
     d10_execution_truth = None
     if target_class == "a_share_equity" and d10_payload is not None:
         d10_entries = d10_payload.entries
+        d10_source_breakdown = getattr(d10_payload, "source_breakdown", None)
+        d10_top_topics = getattr(d10_payload, "top_topics", None)
+        d10_linked_d9_event_ids = getattr(d10_payload, "linked_d9_event_ids", None)
+        d10_coverage_window = getattr(d10_payload, "coverage_window", None)
+        d10_uncertainty_flags = getattr(d10_payload, "uncertainty_flags", None)
         d10_attempted_providers = attempted_provider_ids(d10_payload.provider_attempts)
         d10_execution_truth = live_truth(
             sources=d10_payload.source_providers,
@@ -1476,7 +1486,12 @@ def _build_dimension_records(
         output_dir=layout.run_dir,
         as_of=generated_at,
         entries=d10_entries,
+        source_breakdown=d10_source_breakdown,
+        top_topics=d10_top_topics,
+        linked_d9_event_ids=d10_linked_d9_event_ids,
+        coverage_window=d10_coverage_window,
         attempted_providers=d10_attempted_providers,
+        uncertainty_flags=d10_uncertainty_flags,
     )
     add_digest(d10_sidecar, execution_truth=d10_execution_truth)
 

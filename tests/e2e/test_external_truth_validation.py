@@ -214,6 +214,87 @@ def test_d7_external_truth_validation_avoids_fake_zero_pledge_and_surfaces_marke
 
 
 @pytest.mark.e2e
+def test_d10_external_truth_validation_against_akshare_research_and_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pandas as pd
+
+    target_context = TargetContext(
+        canonical_id="equity.cn_a.600519",
+        symbol="SH600519",
+        display_name="Kweichow Moutai",
+        asset_type=AssetType.EQUITY,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+    class StubAkshare:
+        @staticmethod
+        def stock_research_report_em(symbol: str) -> pd.DataFrame:
+            assert symbol == "600519"
+            return pd.DataFrame(
+                [
+                    {
+                        "报告名称": "维持买入评级：主动调整释放压力，2026年改善趋势明确",
+                        "东财评级": "买入",
+                        "机构": "开源证券",
+                        "目标价": 1920.0,
+                        "近一月个股研报数": 12,
+                        "2026-盈利预测-收益": 68.02,
+                        "2027-盈利预测-收益": 71.6,
+                        "日期": "2026-04-21",
+                        "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604211821393446_1.pdf",
+                    },
+                    {
+                        "报告名称": "首次覆盖：改革破局后的稳增长路径",
+                        "东财评级": "增持",
+                        "机构": "国信证券",
+                        "近一月个股研报数": 9,
+                        "2026-盈利预测-收益": 67.6,
+                        "2027-盈利预测-收益": 72.15,
+                        "日期": "2026-04-18",
+                        "报告PDF链接": None,
+                    },
+                ]
+            )
+
+    monkeypatch.setattr(runtime_live_fetch, "_akshare_module", lambda: StubAkshare)
+
+    payload = runtime_live_fetch.fetch_a_share_d10_runtime_payload(target_context)
+
+    assert payload.source_providers == ["akshare"]
+    assert payload.coverage_window == {"start": "2026-04-18", "end": "2026-04-21"}
+    assert payload.source_breakdown == [
+        {
+            "source": "Eastmoney Data Center / 个股研报",
+            "type": "research_report",
+            "item_count": 2,
+            "effective_item_count": 2,
+        }
+    ]
+    assert payload.linked_d9_event_ids == []
+    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable_d9_digest"]
+    assert payload.top_topics == [
+        {
+            "topic": "买入评级",
+            "topic_scope": "target_linked",
+            "stance": "bullish",
+            "mention_count": 1,
+        },
+        {
+            "topic": "首次覆盖",
+            "topic_scope": "target_linked",
+            "stance": "neutral_or_mixed",
+            "mention_count": 1,
+        },
+    ]
+    assert payload.entries[0]["target_price_cny"] == 1920.0
+    assert payload.entries[0]["eps_fy1"] == 68.02
+    assert payload.entries[0]["eps_fy2"] == 71.6
+    assert all("forecast_2026_profit" not in entry.get("derived_metrics", {}) for entry in payload.entries)
+
+
+@pytest.mark.e2e
 def test_d17_external_truth_validation_against_fred_akshare_and_recency(tmp_path: Path) -> None:
     import akshare as ak
 

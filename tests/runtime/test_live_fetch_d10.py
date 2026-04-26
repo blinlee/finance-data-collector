@@ -38,6 +38,7 @@ def test_fetch_a_share_research_digest_entries_maps_real_runtime_fields(
                         "报告名称": "维持买入评级：主动调整释放压力，2026年改善趋势明确",
                         "东财评级": "买入",
                         "机构": "开源证券",
+                        "目标价": 1920.0,
                         "近一月个股研报数": 12,
                         "2025-盈利预测-收益": None,
                         "2025-盈利预测-市盈率": None,
@@ -48,6 +49,22 @@ def test_fetch_a_share_research_digest_entries_maps_real_runtime_fields(
                         "行业": "白酒Ⅱ",
                         "日期": datetime(2026, 4, 21, 9, 30, tzinfo=timezone.utc),
                         "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604211821393446_1.pdf",
+                    },
+                    {
+                        "报告名称": "维持买入评级：渠道价盘维持稳定",
+                        "东财评级": "买入",
+                        "机构": "开源证券",
+                        "目标价": 1880.0,
+                        "近一月个股研报数": 11,
+                        "2025-盈利预测-收益": None,
+                        "2025-盈利预测-市盈率": None,
+                        "2026-盈利预测-收益": 66.8,
+                        "2026-盈利预测-市盈率": 21.9,
+                        "2027-盈利预测-收益": 70.4,
+                        "2027-盈利预测-市盈率": 20.7,
+                        "行业": "白酒Ⅱ",
+                        "日期": "2026-04-15",
+                        "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604151111111111_1.pdf",
                     },
                     {
                         "报告名称": "首次覆盖：改革破局后的稳增长路径",
@@ -71,7 +88,7 @@ def test_fetch_a_share_research_digest_entries_maps_real_runtime_fields(
 
     entries = live_fetch._fetch_a_share_research_digest_entries(fake_a_share_equity)
 
-    assert len(entries) == 2
+    assert len(entries) == 3
 
     first = entries[0]
     assert first["report_id"] == "H3_AP202604211821393446_1"
@@ -83,11 +100,83 @@ def test_fetch_a_share_research_digest_entries_maps_real_runtime_fields(
     assert first["source"] == "Eastmoney Data Center / 个股研报"
     assert first["provider_id"] == "akshare"
     assert first["evidence_refs"] == ["https://pdf.dfcfw.com/pdf/H3_AP202604211821393446_1.pdf"]
-    assert first["derived_metrics"]["forecast_2026_profit"] == 68.02
-    assert first["derived_metrics"]["forecast_2026_pe"] == 21.5
+    assert first["target_price_cny"] == 1920.0
+    assert first["eps_fy1"] == 68.02
+    assert first["eps_fy2"] == 71.6
+    assert first["forecast_revision_direction"] == "up"
     assert first["derived_metrics"]["importance"] == 12
+    assert set(first["derived_metrics"].keys()) == {"importance"}
     assert "近一月个股研报数=12" in first["summary"]
 
     second = entries[1]
-    assert second["report_id"].startswith("em-report-")
-    assert second["rating_action"] == "initiate"
+    assert second["report_id"] == "H3_AP202604151111111111_1"
+    assert second["forecast_revision_direction"] is None
+
+    third = entries[2]
+    assert third["report_id"].startswith("em-report-")
+    assert third["rating_action"] == "initiate"
+
+
+def test_fetch_a_share_d10_runtime_payload_adds_coverage_window_and_digest_meta(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    entries = [
+        {
+            "report_id": "rpt-001",
+            "date": "2026-04-21",
+            "institution": "开源证券",
+            "rating": "买入",
+            "rating_action": "maintain",
+            "title": "维持买入评级：主动调整释放压力，2026年改善趋势明确",
+            "source": "Eastmoney Data Center / 个股研报",
+            "summary": "最新报告仍强调渠道改善趋势。",
+            "eps_fy1": 68.02,
+            "eps_fy2": 71.6,
+            "forecast_revision_direction": "up",
+            "provider_id": "akshare",
+        },
+        {
+            "report_id": "rpt-002",
+            "date": "2026-04-18",
+            "institution": "国信证券",
+            "rating": "增持",
+            "rating_action": "initiate",
+            "title": "首次覆盖：改革破局后的稳增长路径",
+            "source": "Eastmoney Data Center / 个股研报",
+            "summary": "首次覆盖聚焦利润弹性。",
+            "eps_fy1": 67.6,
+            "eps_fy2": 72.15,
+            "provider_id": "akshare",
+        },
+    ]
+
+    monkeypatch.setattr(live_fetch, "_fetch_a_share_research_digest_entries", lambda _target_context: entries)
+
+    payload = live_fetch.fetch_a_share_d10_runtime_payload(fake_a_share_equity)
+
+    assert payload.coverage_window == {"start": "2026-04-18", "end": "2026-04-21"}
+    assert payload.source_breakdown == [
+        {
+            "source": "Eastmoney Data Center / 个股研报",
+            "type": "research_report",
+            "item_count": 2,
+            "effective_item_count": 2,
+        }
+    ]
+    assert payload.top_topics == [
+        {
+            "topic": "买入评级",
+            "topic_scope": "target_linked",
+            "stance": "bullish",
+            "mention_count": 1,
+        },
+        {
+            "topic": "首次覆盖",
+            "topic_scope": "target_linked",
+            "stance": "neutral_or_mixed",
+            "mention_count": 1,
+        },
+    ]
+    assert payload.linked_d9_event_ids == []
+    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable_d9_digest"]

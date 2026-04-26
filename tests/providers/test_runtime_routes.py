@@ -60,18 +60,53 @@ def stub_runtime_fetches(monkeypatch):
 
     def fake_d10_payload(target_context):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-            return runtime_live_fetch.D10RuntimePayload(entries=[], provider_attempts=[], source_providers=[])
+            return runtime_live_fetch.D10RuntimePayload(
+                entries=[],
+                source_breakdown=[],
+                top_topics=[],
+                linked_d9_event_ids=[],
+                coverage_window=None,
+                uncertainty_flags=[],
+                provider_attempts=[],
+                source_providers=[],
+            )
         return runtime_live_fetch.D10RuntimePayload(
             entries=[
                 {
+                    "report_id": "rpt-001",
                     "date": "2026-04-17",
                     "institution": "Test Securities",
                     "rating": "Buy",
+                    "rating_action": "maintain",
                     "title": "Moutai refresh",
                     "source": "Eastmoney Data Center / 个股研报",
-                    "summary": "Research coverage stub for Task 6 route tests.",
+                    "summary": "Research coverage stub for Task 11 route tests.",
+                    "target_price_cny": 1920.0,
+                    "eps_fy1": 74.2,
+                    "eps_fy2": 81.5,
+                    "forecast_revision_direction": "up",
+                    "derived_metrics": {"importance": 0.88},
                 }
             ],
+            source_breakdown=[
+                {
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "type": "research_report",
+                    "item_count": 1,
+                    "effective_item_count": 1,
+                }
+            ],
+            top_topics=[
+                {
+                    "topic": "渠道动销",
+                    "topic_scope": "target_linked",
+                    "stance": "bullish",
+                    "mention_count": 1,
+                }
+            ],
+            linked_d9_event_ids=[],
+            coverage_window={"start": "2026-04-17", "end": "2026-04-17"},
+            uncertainty_flags=["linked_d9_event_ids_unavailable_d9_digest"],
             provider_attempts=[available_attempt("akshare", "AKShare D10 route executed")],
             source_providers=["akshare"],
         )
@@ -138,6 +173,7 @@ def test_source_gap_requires_attempted_route_evidence():
 def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(tmp_path):
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D10"]
+    payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D10_research_index.json").read_text(encoding="utf-8"))
 
     assert status["coverage_status"] == "available"
     assert status["runtime_state"] == "available"
@@ -147,6 +183,14 @@ def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(
     assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["akshare"]
     assert all(attempt["outcome"] == "available" for attempt in status["provider_attempts"])
     assert all(attempt["attempted"] is True for attempt in status["provider_attempts"])
+    assert payload["coverage_window"] == {"start": "2026-04-17", "end": "2026-04-17"}
+    assert payload["entries"][0]["target_price_cny"] == 1920.0
+    assert payload["entries"][0]["eps_fy1"] == 74.2
+    assert payload["entries"][0]["eps_fy2"] == 81.5
+    assert payload["entries"][0]["forecast_revision_direction"] == "up"
+    assert payload["source_breakdown"][0]["type"] == "research_report"
+    assert payload["top_topics"][0]["topic"] == "渠道动销"
+    assert payload["uncertainty_flags"] == ["linked_d9_event_ids_unavailable_d9_digest"]
 
 
 def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp_path):

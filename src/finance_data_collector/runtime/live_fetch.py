@@ -116,6 +116,11 @@ class D12RuntimePayload:
 @dataclass(frozen=True)
 class D10RuntimePayload:
     entries: list[dict[str, Any]]
+    source_breakdown: list[dict[str, Any]]
+    top_topics: list[dict[str, Any]]
+    linked_d9_event_ids: list[str]
+    coverage_window: dict[str, str] | None
+    uncertainty_flags: list[str]
     provider_attempts: list[ProviderAttempt]
     source_providers: list[str]
 
@@ -707,16 +712,53 @@ def _research_summary_from_row(row: dict[str, Any]) -> str | None:
 
 def _research_metrics_from_row(row: dict[str, Any]) -> dict[str, Any]:
     metrics = {
-        "monthly_report_count": _clean_metric(row.get("近一月个股研报数")),
-        "forecast_2025_profit": _clean_metric(row.get("2025-盈利预测-收益")),
-        "forecast_2025_pe": _clean_metric(row.get("2025-盈利预测-市盈率")),
-        "forecast_2026_profit": _clean_metric(row.get("2026-盈利预测-收益")),
-        "forecast_2026_pe": _clean_metric(row.get("2026-盈利预测-市盈率")),
-        "forecast_2027_profit": _clean_metric(row.get("2027-盈利预测-收益")),
-        "forecast_2027_pe": _clean_metric(row.get("2027-盈利预测-市盈率")),
         "importance": _clean_metric(row.get("近一月个股研报数")),
     }
     return {key: value for key, value in metrics.items() if value is not None}
+
+
+def _forecast_profit_pairs_from_row(row: dict[str, Any]) -> list[tuple[str, float]]:
+    pairs: list[tuple[str, float]] = []
+    for year in ("2025", "2026", "2027", "2028"):
+        profit = _clean_metric(row.get(f"{year}-盈利预测-收益"))
+        if isinstance(profit, (int, float)):
+            pairs.append((year, float(profit)))
+    return pairs
+
+
+def _target_price_from_row(row: dict[str, Any]) -> float | None:
+    for key in ("目标价", "目标价(元)", "目标价格"):
+        value = _clean_metric(row.get(key))
+        if isinstance(value, (int, float)):
+            return float(value)
+    return None
+
+
+def _forecast_revision_direction(current_entry: dict[str, Any], previous_entry: dict[str, Any] | None) -> str | None:
+    if previous_entry is None:
+        return None
+    for key in ("eps_fy1", "eps_fy2"):
+        current_value = current_entry.get(key)
+        previous_value = previous_entry.get(key)
+        if not isinstance(current_value, (int, float)) or not isinstance(previous_value, (int, float)):
+            continue
+        if current_value > previous_value:
+            return "up"
+        if current_value < previous_value:
+            return "down"
+        return "flat"
+    return None
+
+
+def _apply_research_forecast_revisions(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    previous_by_institution: dict[str, dict[str, Any]] = {}
+    for entry in reversed(entries):
+        institution = _clean_text(entry.get("institution"))
+        if institution is None:
+            continue
+        entry["forecast_revision_direction"] = _forecast_revision_direction(entry, previous_by_institution.get(institution))
+        previous_by_institution[institution] = entry
+    return entries
 
 
 def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> list[dict[str, Any]]:
@@ -739,6 +781,7 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
             continue
 
         pdf_link = _clean_text(row.get("报告PDF链接"))
+        profit_pairs = _forecast_profit_pairs_from_row(row)
         entries.append(
             {
                 "report_id": _report_id_from_row(row, fallback_index=idx),
@@ -749,6 +792,10 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
                 "title": title,
                 "source": "Eastmoney Data Center / 个股研报",
                 "summary": _research_summary_from_row(row),
+                "target_price_cny": _target_price_from_row(row),
+                "eps_fy1": profit_pairs[0][1] if len(profit_pairs) >= 1 else None,
+                "eps_fy2": profit_pairs[1][1] if len(profit_pairs) >= 2 else None,
+                "forecast_revision_direction": None,
                 "derived_metrics": _research_metrics_from_row(row),
                 "evidence_refs": [pdf_link] if pdf_link else [],
                 "provider_id": "akshare",
@@ -757,7 +804,7 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
         if len(entries) >= 12:
             break
 
-    return entries
+    return _apply_research_forecast_revisions(entries)
 
 
 def _sort_key_desc(*values: Any) -> tuple[str, ...]:
@@ -1648,10 +1695,77 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
     )
 
 
+def _d10_coverage_window(entries: list[dict[str, Any]]) -> dict[str, str] | None:
+    dates = sorted(
+        _format_date_text(entry.get("date"))
+        for entry in entries
+        if _format_date_text(entry.get("date"))
+    )
+    if not dates:
+        return None
+    return {"start": dates[0], "end": dates[-1]}
+
+
+def _d10_source_breakdown(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not entries:
+        return []
+    counts: dict[str, int] = {}
+    for entry in entries:
+        source = _clean_text(entry.get("source")) or "unknown_source"
+        counts[source] = counts.get(source, 0) + 1
+    return [
+        {
+            "source": source,
+            "type": "research_report",
+            "item_count": count,
+            "effective_item_count": count,
+        }
+        for source, count in counts.items()
+    ]
+
+
+def _d10_topic_from_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
+    title = _clean_text(entry.get("title")) or ""
+    rating_action = _clean_text(entry.get("rating_action"))
+    rating = _clean_text(entry.get("rating")) or ""
+    if "首次覆盖" in title or rating_action == "initiate":
+        return ("首次覆盖", "neutral_or_mixed")
+    if "买入评级" in title or "买入" in rating:
+        return ("买入评级", "bullish")
+    if rating_action == "upgrade":
+        return ("评级上调", "bullish")
+    if rating_action == "downgrade":
+        return ("评级下调", "bearish")
+    return None
+
+
+def _d10_top_topics(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    topic_counts: dict[tuple[str, str], int] = {}
+    for entry in entries:
+        topic = _d10_topic_from_entry(entry)
+        if topic is None:
+            continue
+        topic_counts[topic] = topic_counts.get(topic, 0) + 1
+    return [
+        {
+            "topic": topic,
+            "topic_scope": "target_linked",
+            "stance": stance,
+            "mention_count": count,
+        }
+        for (topic, stance), count in sorted(topic_counts.items(), key=lambda item: (-item[1], item[0][0]))
+    ]
+
+
 def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D10RuntimePayload(
             entries=[],
+            source_breakdown=[],
+            top_topics=[],
+            linked_d9_event_ids=[],
+            coverage_window=None,
+            uncertainty_flags=[],
             provider_attempts=[],
             source_providers=[],
         )
@@ -1662,8 +1776,14 @@ def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10Runti
         detail="AKShare Eastmoney research digest route executed",
     )
     research_entries = research_entries or []
+    uncertainty_flags = ["linked_d9_event_ids_unavailable_d9_digest"] if research_entries else []
     return D10RuntimePayload(
         entries=research_entries,
+        source_breakdown=_d10_source_breakdown(research_entries),
+        top_topics=_d10_top_topics(research_entries),
+        linked_d9_event_ids=[],
+        coverage_window=_d10_coverage_window(research_entries),
+        uncertainty_flags=uncertainty_flags,
         provider_attempts=[d10_attempt],
         source_providers=["akshare"] if research_entries else [],
     )

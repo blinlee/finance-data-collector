@@ -71,18 +71,53 @@ def stub_runtime_fetches(monkeypatch):
 
     def fake_d10_payload(target_context):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-            return runtime_live_fetch.D10RuntimePayload(entries=[], provider_attempts=[], source_providers=[])
+            return runtime_live_fetch.D10RuntimePayload(
+                entries=[],
+                source_breakdown=[],
+                top_topics=[],
+                linked_d9_event_ids=[],
+                coverage_window=None,
+                uncertainty_flags=[],
+                provider_attempts=[],
+                source_providers=[],
+            )
         return runtime_live_fetch.D10RuntimePayload(
             entries=[
                 {
+                    "report_id": "rpt-001",
                     "date": "2026-04-17",
                     "institution": "Test Securities",
                     "rating": "Buy",
+                    "rating_action": "maintain",
                     "title": "Moutai refresh",
                     "source": "Eastmoney Data Center / 个股研报",
-                    "summary": "Research coverage stub for Task 6 runtime tests.",
+                    "summary": "Research coverage stub for Task 11 runtime tests.",
+                    "target_price_cny": 1920.0,
+                    "eps_fy1": 74.2,
+                    "eps_fy2": 81.5,
+                    "forecast_revision_direction": "up",
+                    "derived_metrics": {"importance": 0.88},
                 }
             ],
+            source_breakdown=[
+                {
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "type": "research_report",
+                    "item_count": 1,
+                    "effective_item_count": 1,
+                }
+            ],
+            top_topics=[
+                {
+                    "topic": "渠道动销",
+                    "topic_scope": "target_linked",
+                    "stance": "bullish",
+                    "mention_count": 1,
+                }
+            ],
+            linked_d9_event_ids=[],
+            coverage_window={"start": "2026-04-17", "end": "2026-04-17"},
+            uncertainty_flags=["linked_d9_event_ids_unavailable_d9_digest"],
             provider_attempts=[available_attempt("akshare", "AKShare D10 route executed")],
             source_providers=["akshare"],
         )
@@ -678,6 +713,26 @@ def test_run_collection_emits_real_d10_digest_entries_for_a_share_equity(tmp_pat
     assert sidecar_payload["entries"]
 
     first_entry = sidecar_payload["entries"][0]
+    assert sidecar_payload["coverage_window"] == {"start": "2026-04-17", "end": "2026-04-17"}
+    assert sidecar_payload["source_breakdown"] == [
+        {
+            "source": "Eastmoney Data Center / 个股研报",
+            "type": "research_report",
+            "item_count": 1,
+            "effective_item_count": 1,
+        }
+    ]
+    assert sidecar_payload["top_topics"] == [
+        {
+            "topic": "渠道动销",
+            "topic_scope": "target_linked",
+            "stance": "bullish",
+            "mention_count": 1,
+            "llm_digest": None,
+        }
+    ]
+
+    first_entry = sidecar_payload["entries"][0]
     assert first_entry["entry_id"]
     assert first_entry["date"]
     assert first_entry["institution"]
@@ -685,6 +740,11 @@ def test_run_collection_emits_real_d10_digest_entries_for_a_share_equity(tmp_pat
     assert first_entry["title"]
     assert first_entry["source"] == "Eastmoney Data Center / 个股研报"
     assert first_entry["md_anchor"].startswith("#")
+    assert first_entry["target_price_cny"] == 1920.0
+    assert first_entry["eps_fy1"] == 74.2
+    assert first_entry["eps_fy2"] == 81.5
+    assert first_entry["forecast_revision_direction"] == "up"
+    assert first_entry["derived_metrics"] == {"importance": 0.88}
 
 
 
