@@ -33,7 +33,7 @@
 | D8 | delete-and-rebuild | 热度榜与广度统计混淆；单榜单截图式输出冒充全市场情绪 | 仅保留可证明字段边界与观察日语义的逻辑 | `dimensions/d8_*`、provider adapter、D8 tests |
 | D9 | delete-and-rebuild | digest-first 维度被 JSON sidecar 反客为主；摘要无原始条目证据 | 仅保留能证明 Markdown 主腿与条目回链的安全片段 | `dimensions/d9_*`、orchestrator locator、digest tests |
 | D10 | retain-and-rebuild | 研报、评级、预测字段混成新闻列表；旧 digest 缺失 forecast / revision 边界 | 只保留可证明与冻结研究链一致的条目/sidecar 结构 | `dimensions/d10_*`、runtime 分支、D10 tests |
-| D11 | delete-only | 任何 D11 builder、runtime wiring、CLI 暴露、tests 或 vocabulary 仍在本周期中可见 | 本周期不保留实现；仅保留未来独立设计所需的冻结语义文档引用 | `src/finance_data_collector/dimensions/d11_*`、`runtime/orchestrator.py`、`runtime/explain.py`、`cli.py`、D11 tests |
+| D11 | delete-only | Concrete D11 residues still exist in the dedicated builder, orchestrator matrices/build path/shared-snapshot projection, registry default-mainline vocabulary, grouped/runtime/provider/e2e/CLI tests, and operator-facing reference docs | 本周期不保留任何可运行 D11 实现；仅保留未来独立设计所需的冻结语义文档引用 | `src/finance_data_collector/dimensions/d11_sentiment_digest.py`、`runtime/orchestrator.py`、`providers/registry.py`、`models/shared_snapshot.py`、`tests/dimensions/test_d9_d11_digest_family.py`、`tests/runtime/test_orchestrator.py`、`tests/providers/test_runtime_routes.py`、`tests/e2e/test_representative_targets.py`、`tests/cli/test_cli_smoke.py`、`references/quickstart.md`、`references/known-limitations.md` |
 | D12 | retain-and-rebuild | 事件与制度元数据退化成杂项桶；普通新闻混入；适用性语义不清 | 只保留动作、日历、制度三族边界清楚且 route 可追的片段 | `dimensions/d12_*`、runtime 分支、D12 tests |
 | D13 | delete-and-rebuild | 当前 A 股 phase-1 之外仍输出伪商品 payload；`not_applicable` 语义丢失 | 仅保留 `applicability_context` 骨架和 scope registry | `dimensions/d13_*`、`dimensions/__init__.py`、runtime 分支、D13 tests |
 | D14 | delete-and-rebuild | D14 与 D17 边界混淆；breadth 原始 schema 重新灌回 D14；registry 常量被当 live 字段 | 仅保留 benchmark registry 与 provider adapter 的安全接口 | `dimensions/d14_*`、provider adapter、runtime 分支、D14 tests |
@@ -56,6 +56,17 @@
 | `cli.py` | selective rewrite | CLI 仍暴露 D11 或把假完成文案当成功口径 | 仅保留与当前周期 scope 一致的命令/文案 |
 | `tests/dimensions/*` | delete then rebuild by ownership | grouped family tests 或旧断言继续替污染实现背书 | 仅保留与单维 ownership、route truth、honest failure 一致的测试 |
 | `tests/runtime/*` / `tests/providers/*` / `tests/e2e/*` / `tests/cli/*` | selective rewrite | 仍验证旧 contract；与最终 run truth 冲突；无法拦截 fake-complete | 仅保留能反映冻结 truth 的 guardrails |
+
+### D11 concrete deletion inventory (Task 3 output)
+
+| Surface | Delete in Task 4 | Companion rewrite required | Adjacent contamination to track |
+|---|---|---|---|
+| `src/finance_data_collector/dimensions/d11_sentiment_digest.py` | Delete the whole module, including `derive_d11_runtime_payload_from_research_entries()` and `build_d11()` | Remove or split `tests/dimensions/test_d9_d11_digest_family.py` so D9/D10 ownership survives without D11 | D10 currently feeds this module; leaving the helper behind would preserve a shadow D11 path |
+| `src/finance_data_collector/runtime/orchestrator.py` | Delete D11 imports, `_DELIVERY_MATRIX` / `_APPLICABILITY_MATRIX` entries, `_DIGEST_DIMENSIONS` membership, the D10→D11 build block, `news_or_sentiment.sentiment_digest`, and D11 participation in dataset coverage | Rewrite runtime/shared-snapshot expectations and artifact-count assumptions in affected tests/docs | This file is the main truth-chain contaminant: if any D11 branch remains here, handoff/snapshot/status surfaces will keep reporting D11 |
+| `src/finance_data_collector/providers/registry.py` | Remove D11 from `_DEFAULT_MAINLINE_DIMENSIONS` so route planning no longer falls back to the default `akshare` mainline route | Rewrite provider-route tests that still expect D11 to resolve as a mainline dimension | D11 vocabulary survives even without explicit provider mapping because the registry currently grants it generic mainline status |
+| `src/finance_data_collector/models/shared_snapshot.py` + orchestrator snapshot projection | Keep the model only if it no longer receives a D11 section; delete the D11 projection from runtime output, not the whole model | Rewrite shared-snapshot/runtime expectations around `news_or_sentiment` coverage semantics after D11 removal | `runtime/explain.py`, `runtime/handoff.py`, and `runtime/rule_packet.py` do not need direct D11 string edits, but they consume the records/snapshot emitted here |
+| `tests/runtime/test_orchestrator.py`, `tests/providers/test_runtime_routes.py`, `tests/e2e/test_representative_targets.py` | Delete D11-specific assertions and route/status expectations | Replace them with post-D11 scope truth, especially around non-equity `not_attempted_yet` sets and runtime available-dimension sets | These tests currently defend D11 as both live and applicable across target classes |
+| `tests/cli/test_cli_smoke.py`, `references/quickstart.md`, `references/known-limitations.md` | Delete D11 live-runtime claims and any artifact-count wording that depends on D11 remaining in the indexed set | Rewrite operator docs so the CLI story reflects the post-D11 scope instead of the pre-removal runtime | CLI command code is currently neutral, but the tested operator collateral still tells users D11 is restored/provider-backed |
 
 ---
 
