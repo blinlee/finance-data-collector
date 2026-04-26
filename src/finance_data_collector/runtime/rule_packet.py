@@ -85,6 +85,7 @@ def build_rule_packet_truth(
     payloads = payloads or {}
 
     d1_payload = None if _is_decontaminated_payload(payloads.get("D1")) else payloads.get("D1")
+    d2_payload = None if _is_decontaminated_payload(payloads.get("D2")) else payloads.get("D2")
     d3_payload = None if _is_decontaminated_payload(payloads.get("D3")) else payloads.get("D3")
     d4_payload = None if _is_decontaminated_payload(payloads.get("D4")) else payloads.get("D4")
     d14_payload = None if _is_decontaminated_payload(payloads.get("D14")) else payloads.get("D14")
@@ -120,8 +121,8 @@ def build_rule_packet_truth(
             ),
             "price_window": _compact_mapping(
                 {
-                    "return_5d": _deep_get(payloads.get("D2"), "derived_metrics", "return_5d"),
-                    "return_20d": _deep_get(payloads.get("D2"), "derived_metrics", "return_20d"),
+                    "return_5d": _deep_get(d2_payload, "derived_metrics", "return_5d"),
+                    "return_20d": _deep_get(d2_payload, "derived_metrics", "return_20d"),
                 }
             ),
             "benchmark": _compact_mapping(

@@ -618,6 +618,15 @@ def test_rule_packet_truth_gates_legacy_schema_reads_for_decontaminated_dimensio
                     "quote": {"last_price": 123.0},
                 },
             },
+            "D2": {
+                "coverage_status": "source_gap",
+                "missing_reasons": [decontaminated_reason],
+                "derived_metrics": {"return_5d": 4.2, "return_20d": 10.8},
+                "data": {
+                    "recent_bars": {"bars": [{"close": 999.0}]},
+                    "intraday_window": {"bars": [{"close": 998.0}]},
+                },
+            },
             "D3": {
                 "coverage_status": "source_gap",
                 "missing_reasons": [decontaminated_reason],
