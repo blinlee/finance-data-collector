@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.identity import SharedCanonicalIdentityRegistry
+from finance_data_collector.runtime import live_fetch as runtime_live_fetch
 from finance_data_collector.runtime import orchestrator as runtime_orchestrator
 from finance_data_collector.runtime import readers as runtime_readers
 from finance_data_collector.runtime.orchestrator import (
@@ -17,10 +19,328 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D10", "D12", "D14", "D16")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D10", "D12", "D16")
 REAL_FETCH_PARTIAL_DIMENSIONS = ("D17",)
+DECONTAMINATED_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14")
 REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
 REMOVED_SENTIMENT_SIDECAR = REMOVED_SENTIMENT_DIMENSION + "_sentiment_scores.json"
+
+
+@pytest.fixture(autouse=True)
+def stub_runtime_fetches(monkeypatch):
+    def available_attempt(provider: str, detail: str):
+        return runtime_orchestrator.ProviderAttempt(
+            provider=provider,
+            route_role="mainline_public",
+            attempted=True,
+            outcome="available",
+            detail=detail,
+        )
+
+    def fake_ah_bundle(target_context):
+        d7_attempt = available_attempt("akshare", "AKShare D7 route executed")
+        research_entries = []
+        dimension_attempts = {"D7": [d7_attempt]}
+        dimension_sources = {"D7": ["akshare"]}
+        if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
+            research_entries = [
+                {
+                    "date": "2026-04-17",
+                    "institution": "Test Securities",
+                    "rating": "Buy",
+                    "title": "Moutai refresh",
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "summary": "Research coverage stub for Task 6 runtime tests.",
+                }
+            ]
+            dimension_attempts["D10"] = [available_attempt("akshare", "AKShare D10 route executed")]
+            dimension_sources["D10"] = ["akshare"]
+        return runtime_live_fetch.AhRuntimeBundle(
+            quote_snapshot={},
+            basics={},
+            ratios={},
+            context={},
+            recent_bars=[],
+            history_bars=[],
+            price_metrics={},
+            d7_northbound={"holding_value": 12000000000},
+            d7_margin={"financing_balance": 2800000000},
+            d7_dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
+            d7_shareholder_changes=[{"holder_name": "Test Holder"}],
+            d7_pledge={"pledged_ratio": 0.0},
+            d7_seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
+            d7_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            heat_snapshot={},
+            heat_metrics={},
+            research_entries=research_entries,
+            benchmark_snapshot={},
+            relative_strength={},
+            benchmark_metrics={},
+            dimension_attempts=dimension_attempts,
+            dimension_sources=dimension_sources,
+        )
+
+    def fake_external_bundle(target_context):
+        d16_attempt = available_attempt("jin10_public_macro", "Jin10 D16 route executed")
+        d17_attempts = [
+            available_attempt("yfinance", "YFinance D17 route executed"),
+            available_attempt("fred", "FRED D17 route executed"),
+            available_attempt("akshare", "AKShare D17 route executed"),
+            available_attempt("jin10_etf_flows", "Jin10 ETF flow route executed"),
+            available_attempt("local_derived", "Local derived D17 route executed"),
+        ]
+        macro_bundle = {
+            "target_context": target_context,
+            "overview": "Fed guidance, a softer USD tone, and a tariff headline jointly shaped risk appetite.",
+            "events": [
+                {
+                    "event_id": "macro-001",
+                    "event_time": "2026-04-19T02:00:00+00:00",
+                    "region": "US",
+                    "category": "macro_release",
+                    "title": "Federal Reserve speakers reinforce data dependence",
+                    "source": "jin10_flash",
+                    "summary": "Officials pushed back on near-term easing expectations but emphasized incoming data.",
+                    "impact_channels": ["rates", "fx"],
+                    "affected_markets": ["us", "hk", "cn"],
+                    "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.64},
+                    "evidence_refs": ["macro/fed-20260419.json"],
+                },
+                {
+                    "event_id": "macro-002",
+                    "event_time": "2026-04-19T05:00:00+00:00",
+                    "region": "Global",
+                    "category": "policy",
+                    "title": "Fresh tariff headline raises supply-chain concerns",
+                    "source": "macro_note",
+                    "summary": "The headline mainly matters through shipping cost and export-demand expectations.",
+                    "impact_channels": ["equities", "commodities"],
+                    "affected_markets": ["cn", "hk"],
+                    "evidence_refs": ["macro/tariff-note.md"],
+                },
+            ],
+            "macro_releases": ["Fed speakers stressed patience and data dependence."],
+            "policy_risk_events": ["Tariff rhetoric may keep export-sensitive sectors volatile."],
+            "holiday_context": ["No major market holiday mismatch today."],
+            "background_explainers": ["A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets."],
+            "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
+            "uncertainty_flags": ["cross-market transmission_still_evolving"],
+        }
+        global_inputs = {
+            "target_context": target_context,
+            "equity_indices": [
+                {
+                    "canonical_id": "index.us.sp500",
+                    "symbol": "^GSPC",
+                    "display_name": "S&P 500",
+                    "target_market": "us",
+                    "region": "US",
+                    "provider": "yfinance",
+                    "price_like": {
+                        "latest_value": 5188.0,
+                        "change_5d": -0.82,
+                        "change_20d": 1.74,
+                        "change_60d": 6.21,
+                        "vs_ma20_pct": -0.34,
+                        "vs_ma60_pct": 2.15,
+                    },
+                },
+                {
+                    "canonical_id": "index.eu.stoxx50",
+                    "symbol": "SX5E",
+                    "display_name": "Euro Stoxx 50",
+                    "region": "EU",
+                    "provider": "akshare",
+                    "price_like": {
+                        "latest_value": 5042.0,
+                        "change_5d": 0.55,
+                        "change_20d": 2.12,
+                        "change_60d": 7.01,
+                        "vs_ma20_pct": 0.42,
+                        "vs_ma60_pct": 1.88,
+                    },
+                },
+                {
+                    "canonical_id": "index.cn.csi300",
+                    "symbol": "SH000300",
+                    "display_name": "CSI 300",
+                    "target_market": "cn",
+                    "region": "CN",
+                    "provider": "akshare",
+                    "price_like": {"latest_value": 3642.2},
+                },
+                {
+                    "canonical_id": "index.hk.hsi",
+                    "symbol": "^HSI",
+                    "display_name": "Hang Seng Index",
+                    "target_market": "hk",
+                    "region": "HK",
+                    "provider": "yfinance",
+                    "price_like": {"latest_value": 17140.3},
+                },
+            ],
+            "index_futures": [
+                {
+                    "canonical_id": "futures.us.es_continuous",
+                    "symbol": "ES=F",
+                    "display_name": "E-mini S&P 500",
+                    "region": "US",
+                    "last": 5231.25,
+                    "change_pct": -0.64,
+                    "provider": "akshare",
+                }
+            ],
+            "volatility": {
+                "vix": {
+                    "canonical_id": "vol.us.vix",
+                    "symbol": "^VIX",
+                    "display_name": "CBOE Volatility Index",
+                    "last": 18.2,
+                    "change_pct": 1.4,
+                    "provider": "yfinance",
+                },
+                "vix_backup": {
+                    "canonical_id": "vol.us.vix.backup",
+                    "symbol": "VIX",
+                    "display_name": "VIX backup candidate",
+                    "last": 18.1,
+                    "provider": "finance_data_reader",
+                },
+            },
+            "fx": {
+                "dxy": {
+                    "canonical_id": "fx.us.dxy",
+                    "symbol": "DXY",
+                    "display_name": "US Dollar Index",
+                    "last": 104.6,
+                    "change_pct": 0.21,
+                    "provider_observed_at": "2026-04-19T09:30:00+00:00",
+                    "provider": "akshare",
+                },
+                "broad_usd_proxy": {
+                    "canonical_id": "fx.us.broad_usd_proxy",
+                    "symbol": "DTWEXBGS",
+                    "display_name": "Broad USD Index Proxy",
+                    "series": "DTWEXBGS",
+                    "last": 123.4,
+                    "change_pct": 0.08,
+                    "is_proxy": True,
+                    "provider": "fred",
+                },
+            },
+            "rates": {
+                "us2y": {
+                    "canonical_id": "rate.us.2y",
+                    "symbol": "UST2Y",
+                    "display_name": "US 2Y Treasury Yield",
+                    "series": "DGS2",
+                    "last": 4.71,
+                    "unit": "pct",
+                    "provider": "fred",
+                },
+                "us10y": {
+                    "canonical_id": "rate.us.10y",
+                    "symbol": "UST10Y",
+                    "display_name": "US 10Y Treasury Yield",
+                    "series": "DGS10",
+                    "last": 4.32,
+                    "unit": "pct",
+                    "provider": "fred",
+                },
+            },
+            "commodities": [
+                {
+                    "canonical_id": "commodity.xauusd.futures",
+                    "symbol": "GC=F",
+                    "display_name": "Gold",
+                    "category": "precious_metal",
+                    "last": 2388.2,
+                    "change_pct": 0.45,
+                    "provider": "akshare",
+                },
+                {
+                    "canonical_id": "commodity.xagusd.futures",
+                    "symbol": "SI=F",
+                    "display_name": "Silver",
+                    "category": "precious_metal",
+                    "last": 29.9,
+                    "change_pct": 0.61,
+                    "provider": "akshare",
+                },
+                {
+                    "canonical_id": "commodity.brent.futures",
+                    "symbol": "BZ=F",
+                    "display_name": "Brent",
+                    "category": "energy",
+                    "last": 84.6,
+                    "change_pct": -0.37,
+                    "provider": "akshare",
+                },
+                {
+                    "canonical_id": "commodity.wti.futures",
+                    "symbol": "CL=F",
+                    "display_name": "WTI",
+                    "category": "energy",
+                    "last": 81.3,
+                    "change_pct": -0.41,
+                    "provider": "akshare",
+                    "history_status": "partial",
+                },
+            ],
+            "etf_flows": [
+                {
+                    "canonical_id": "etf.us.gld",
+                    "symbol": "GLD",
+                    "display_name": "SPDR Gold Shares",
+                    "metric": "holdings_ton",
+                    "latest_value": 874.3,
+                    "change_1d": -1.2,
+                    "as_of_date": "2026-04-17",
+                    "provider": "jin10_etf_flows",
+                },
+                {
+                    "canonical_id": "etf.us.slv",
+                    "symbol": "SLV",
+                    "display_name": "iShares Silver Trust",
+                    "metric": "holdings_ton",
+                    "latest_value": 13922.4,
+                    "change_1d": 24.0,
+                    "as_of_date": "2026-04-17",
+                    "provider": "jin10_etf_flows",
+                },
+            ],
+            "derived_metrics": {
+                "global_risk_mode": "mixed",
+                "asia_open_pressure": "watch_usd_and_rates",
+            },
+            "uncertainty_flags": ["cross_market_linkage_requires_human_synthesis"],
+        }
+        return runtime_live_fetch.ExternalRuntimeBundle(
+            macro_bundle=macro_bundle,
+            global_inputs=global_inputs,
+            dimension_attempts={"D16": [d16_attempt], "D17": d17_attempts},
+            dimension_sources={
+                "D16": ["jin10_public_macro"],
+                "D17": ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"],
+            },
+        )
+
+    def fake_d12_payload(_target_context):
+        return runtime_live_fetch.D12RuntimePayload(
+            actions=[{"action_type": "dividend", "effective_date": "2026-04-20"}],
+            earnings_calendar={"schedule": [{"date": "2026-04-30", "period": "2026Q1"}]},
+            contract_specs={},
+            rolling_schedule={},
+            delivery_rules={},
+            trading_rules={"lot_size": 100},
+            derived_metrics={"price_limit_pct": 0.1},
+            provider_attempts=[available_attempt("akshare", "AKShare D12 route executed")],
+            source_providers=["akshare"],
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
 
 
 def test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload(tmp_path):
@@ -48,10 +368,10 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     assert packet["time_range"]["start_date"]
     assert packet["time_range"]["end_date"]
     assert any(ref.endswith("D16_external_macro_geopolitical_context.md") for ref in packet["input_refs"]["artifacts"])
-    assert packet["dimension_states"]["D1"] == "available"
+    assert packet["dimension_states"]["D1"] == "not_attempted_yet"
     assert packet["dimension_states"]["D13"] == "not_applicable"
-    assert packet["key_metrics"]["last_price"] > 0
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] > 0
+    assert "last_price" not in packet["key_metrics"]
+    assert packet["sub_analyses"].get("market", {}).get("quote_snapshot") in (None, {})
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
 
@@ -77,7 +397,7 @@ def test_runtime_helpers_surface_gated_and_not_applicable_states_without_masking
     assert d13_preview["preview"]["coverage_status"] == "not_applicable"
 
 
-def test_runtime_real_fetch_dimensions_are_provider_backed_for_a_share_equity(tmp_path):
+def test_runtime_decontaminates_delete_and_rebuild_dimensions_before_rebuild(tmp_path):
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)
 
@@ -96,10 +416,13 @@ def test_runtime_real_fetch_dimensions_are_provider_backed_for_a_share_equity(tm
         assert dimension["attempted_providers"]
         assert any(attempt["attempted"] for attempt in dimension["provider_attempts"])
 
-    dimension = status["dimension_matrix"]["D9"]
-    assert dimension["coverage_status"] == "not_attempted_yet"
-    assert dimension["runtime_mode"] == "deferred_runtime"
-    assert dimension["attempted_providers"] == []
+    for dimension_id in DECONTAMINATED_DIMENSIONS:
+        dimension = status["dimension_matrix"][dimension_id]
+        assert dimension["coverage_status"] == "not_attempted_yet"
+        assert dimension["runtime_state"] == "not_attempted_yet"
+        assert dimension["runtime_mode"] == "deferred_runtime"
+        assert dimension["attempted_providers"] == []
+        assert not any(attempt["attempted"] for attempt in dimension["provider_attempts"])
 
     d12 = status["dimension_matrix"]["D12"]
     assert d12["coverage_status"] == "available"
@@ -370,7 +693,7 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert snapshot["metadata"]["dimension_matrix"]["D16"]["path"].endswith("D16_external_macro_geopolitical_context.md")
     assert snapshot["metadata"]["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert packet["dimension_states"]["D13"] == "not_applicable"
-    assert packet["dimension_states"]["D1"] == "available"
+    assert packet["dimension_states"]["D1"] == "not_attempted_yet"
     assert packet["dimension_states"]["D12"] == "available"
     assert packet["dimension_states"]["D16"] == "available"
     assert packet["dimension_coverages"]["D16"] == "available"

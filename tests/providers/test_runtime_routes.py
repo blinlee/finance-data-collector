@@ -1,14 +1,97 @@
-from finance_data_collector.enums import CoverageStatus
+import pytest
+
+from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.providers.ah_public import build_ah_public_route
 from finance_data_collector.providers.governance import build_provider_attempts_from_routes, derive_runtime_state
 from finance_data_collector.providers.registry import resolve_runtime_routes
+from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+from finance_data_collector.runtime import orchestrator as runtime_orchestrator
 from finance_data_collector.runtime.orchestrator import run_collection, status_for_run
 
 
-import pytest
-
-
 REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
+
+
+@pytest.fixture(autouse=True)
+def stub_runtime_fetches(monkeypatch):
+    def available_attempt(provider: str, detail: str):
+        return runtime_orchestrator.ProviderAttempt(
+            provider=provider,
+            route_role="mainline_public",
+            attempted=True,
+            outcome="available",
+            detail=detail,
+        )
+
+    def fake_ah_bundle(target_context):
+        dimension_attempts = {"D7": [available_attempt("akshare", "AKShare D7 route executed")]}
+        dimension_sources = {"D7": ["akshare"]}
+        research_entries = []
+        if target_context.market is Market.CN_A and target_context.asset_type is AssetType.EQUITY:
+            research_entries = [
+                {
+                    "date": "2026-04-17",
+                    "institution": "Test Securities",
+                    "rating": "Buy",
+                    "title": "Moutai refresh",
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "summary": "Research coverage stub for Task 6 route tests.",
+                }
+            ]
+            dimension_attempts["D10"] = [available_attempt("akshare", "AKShare D10 route executed")]
+            dimension_sources["D10"] = ["akshare"]
+        return runtime_live_fetch.AhRuntimeBundle(
+            quote_snapshot={},
+            basics={},
+            ratios={},
+            context={},
+            recent_bars=[],
+            history_bars=[],
+            price_metrics={},
+            d7_northbound={"holding_value": 12000000000},
+            d7_margin={"financing_balance": 2800000000},
+            d7_dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
+            d7_shareholder_changes=[{"holder_name": "Test Holder"}],
+            d7_pledge={"pledged_ratio": 0.0},
+            d7_seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
+            d7_metrics={"populated_block_count": 6, "expected_block_count": 6},
+            heat_snapshot={},
+            heat_metrics={},
+            research_entries=research_entries,
+            benchmark_snapshot={},
+            relative_strength={},
+            benchmark_metrics={},
+            dimension_attempts=dimension_attempts,
+            dimension_sources=dimension_sources,
+        )
+
+    def fake_external_bundle(target_context):
+        return runtime_live_fetch.ExternalRuntimeBundle(
+            macro_bundle=runtime_orchestrator._representative_macro_bundle(target_context),
+            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
+            dimension_attempts={
+                "D16": [available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
+                "D17": [available_attempt("yfinance", "YFinance D17 route executed")],
+            },
+            dimension_sources={"D16": ["jin10_public_macro"], "D17": ["yfinance"]},
+        )
+
+    def fake_d12_payload(_target_context):
+        return runtime_live_fetch.D12RuntimePayload(
+            actions=[{"action_type": "dividend", "effective_date": "2026-04-20"}],
+            earnings_calendar={"schedule": [{"date": "2026-04-30", "period": "2026Q1"}]},
+            contract_specs={},
+            rolling_schedule={},
+            delivery_rules={},
+            trading_rules={"lot_size": 100},
+            derived_metrics={"price_limit_pct": 0.1},
+            provider_attempts=[available_attempt("akshare", "AKShare D12 route executed")],
+            source_providers=["akshare"],
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fake_ah_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
 
 
 def test_source_gap_requires_attempted_route_evidence():
@@ -79,6 +162,20 @@ def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_exe
     assert status["fixture_source_providers"] == []
     assert status["attempted_providers"] == []
     assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["eastmoney_public", "tencent_quote"]
+    assert all(attempt["attempted"] is False for attempt in status["provider_attempts"])
+
+
+@pytest.mark.parametrize("dimension_id", ["D1", "D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14"])
+def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_rebuild(tmp_path, dimension_id: str):
+    result = run_collection("600519", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"][dimension_id]
+
+    assert status["coverage_status"] == "not_attempted_yet"
+    assert status["runtime_state"] == "not_attempted_yet"
+    assert status["runtime_mode"] == "deferred_runtime"
+    assert status["attempted_providers"] == []
+    assert status["source_providers"] == []
+    assert status["provider_attempts"]
     assert all(attempt["attempted"] is False for attempt in status["provider_attempts"])
 
 

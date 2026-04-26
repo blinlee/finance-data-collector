@@ -874,12 +874,15 @@ def _build_d13_artifact(
         run_id=run_id,
         as_of=as_of,
         data={
-            "commodity_snapshot": {},
-            "special_contracts": {},
-            "linked_signals": {},
+            "applicability_context": {
+                "applicable": False,
+                "reason": "Commodity-special coverage is outside the current A/H phase-1 scope.",
+                "expected_asset_types": ["commodity", "commodity_fund", "resource_equity_proxy"],
+                "current_target_asset_type": target_context.asset_type.value,
+            }
         },
         missing_reasons=[
-            "commodity-special semantics are not part of the current A/H runtime scope in the frozen v2 contract"
+            "commodity-special semantics are intentionally limited to the applicability_context skeleton during Task 6 decontamination"
         ],
     )
 
@@ -1086,18 +1089,18 @@ def _shared_snapshot_sections(
         "quote_snapshot": section_surface(
             "D1",
             d1,
-            snapshot=d1["data"]["quote_snapshot"],
+            snapshot=d1["data"].get("quote", {}),
         ),
         "price_window": section_surface(
             "D2",
             d2,
-            recent_bar_count=len(d2["data"]["recent_window"]["bars"]),
-            history_bar_count=len(d2["data"]["history_window"]["bars"]),
+            recent_bar_count=len((d2["data"].get("recent_bars") or {}).get("bars", [])),
+            intraday_bar_count=len((d2["data"].get("intraday_window") or {}).get("bars", [])),
         ),
         "market_heat": section_surface(
             "D8",
             d8,
-            snapshot=d8["data"]["heat_snapshot"],
+            snapshot=d8["data"].get("heat_rank", {}),
         ),
         "global_regime": section_surface(
             "D17",
@@ -1112,12 +1115,12 @@ def _shared_snapshot_sections(
         "fundamentals": section_surface(
             "D3",
             d3,
-            profile_type=d3["data"]["profile_type"],
+            issuer_profile=d3["data"].get("issuer_profile", {}),
         ),
         "valuation": section_surface(
             "D4",
             d4,
-            valuation_basis=d4["data"]["valuation_basis"],
+            data=d4["data"],
         ),
         "industry_context": section_surface(
             "D5",
@@ -1144,7 +1147,7 @@ def _shared_snapshot_sections(
         "index_benchmark": section_surface(
             "D14",
             d14,
-            target_market=d14["data"]["target_market"],
+            benchmark_count=len(d14["data"].get("broad_market_benchmarks", [])),
         ),
         "convertible_linkage": section_surface(
             "D15",
@@ -1403,70 +1406,14 @@ def _build_dimension_records(
         records.append(record)
         payloads[record.dimension_id] = _persist_dimension_payload(record, sidecar.model_dump(mode="json"))
 
-    if ah_bundle is not None:
-        add_structured(
-            build_d1(
-                target_context,
-                run_id=layout.run_id,
-                as_of=generated_at,
-                snapshot=ah_bundle.quote_snapshot,
-                source_providers=ah_bundle.dimension_sources.get("D1"),
-            ),
-            execution_truth=live_truth("D1", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts),
-        )
-        add_structured(
-            build_d2(
-                target_context,
-                run_id=layout.run_id,
-                as_of=generated_at,
-                recent_bars=ah_bundle.recent_bars,
-                history_bars=ah_bundle.history_bars,
-                derived_metrics=ah_bundle.price_metrics,
-                source_providers=ah_bundle.dimension_sources.get("D2"),
-            ),
-            execution_truth=live_truth("D2", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts),
-        )
-    else:
-        add_structured(build_d1(target_context, run_id=layout.run_id, as_of=generated_at))
-        add_structured(build_d2(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(build_d1(target_context, run_id=layout.run_id, as_of=generated_at))
+    add_structured(build_d2(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    d3_basics = None if target_class == "index" else _representative_basics(target_context)
-    d3_truth = None
-    if ah_bundle is not None and target_class != "index":
-        d3_basics = ah_bundle.basics
-        d3_truth = live_truth("D3", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts)
-    add_structured(
-        build_d3(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            basics=d3_basics,
-            source_providers=ah_bundle.dimension_sources.get("D3") if ah_bundle is not None and target_class != "index" else None,
-        ),
-        execution_truth=d3_truth,
-    )
+    add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(
-        build_d4(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            ratios=ah_bundle.ratios if ah_bundle is not None else None,
-            source_providers=ah_bundle.dimension_sources.get("D4") if ah_bundle is not None else None,
-        ),
-        execution_truth=live_truth("D4", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
-    )
+    add_structured(build_d4(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(
-        build_d5(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            context=ah_bundle.context if ah_bundle is not None else _representative_context(target_context),
-            source_providers=ah_bundle.dimension_sources.get("D5") if ah_bundle is not None else None,
-        ),
-        execution_truth=live_truth("D5", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
-    )
+    add_structured(build_d5(target_context, run_id=layout.run_id, as_of=generated_at))
 
     add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at))
 
@@ -1486,24 +1433,13 @@ def _build_dimension_records(
         execution_truth=live_truth("D7", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
     )
 
-    add_structured(
-        build_d8(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            heat_snapshot=ah_bundle.heat_snapshot if ah_bundle is not None else None,
-            derived_metrics=ah_bundle.heat_metrics if ah_bundle is not None else None,
-            source_providers=ah_bundle.dimension_sources.get("D8") if ah_bundle is not None else None,
-        ),
-        execution_truth=live_truth("D8", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
-    )
+    add_structured(build_d8(target_context, run_id=layout.run_id, as_of=generated_at))
 
     _, d9_sidecar = build_d9(
         target_context,
         run_id=layout.run_id,
         output_dir=layout.run_dir,
         as_of=generated_at,
-        entries=_representative_d9_entries(target_context),
     )
     add_digest(d9_sidecar)
 
@@ -1549,18 +1485,7 @@ def _build_dimension_records(
 
     add_structured(_build_d13_artifact(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(
-        build_d14(
-            target_context,
-            run_id=layout.run_id,
-            as_of=generated_at,
-            benchmark_snapshot=ah_bundle.benchmark_snapshot if ah_bundle is not None else None,
-            relative_strength=ah_bundle.relative_strength if ah_bundle is not None else None,
-            derived_metrics=ah_bundle.benchmark_metrics if ah_bundle is not None else None,
-            source_providers=ah_bundle.dimension_sources.get("D14") if ah_bundle is not None else None,
-        ),
-        execution_truth=live_truth("D14", sources=ah_bundle.dimension_sources, attempts=ah_bundle.dimension_attempts) if ah_bundle is not None else None,
-    )
+    add_structured(build_d14(target_context, run_id=layout.run_id, as_of=generated_at))
 
     add_structured(
         build_d15(
