@@ -112,10 +112,14 @@ def stub_runtime_fetches(monkeypatch):
                 "provider_observed_at": "2026-04-27T01:35:00+00:00",
                 "quote_source_family": "eastmoney_public_quote_snapshot",
                 "order_book_source_family": "eastmoney_public_quote_snapshot",
-                "trading_status_source_family": "market_clock+halt_registry",
+                "trading_status_source_family": "market_clock+akshare_halt_registry",
             },
-            provider_attempts=[available_attempt("eastmoney_public", "Eastmoney D1 quote snapshot route executed")],
-            source_providers=["eastmoney_public"],
+            provider_attempts=[
+                available_attempt("eastmoney_public", "Eastmoney D1 quote snapshot route executed"),
+                available_attempt("tencent_quote", "Tencent D1 quote fallback route executed"),
+                available_attempt("akshare", "AKShare D1 halt registry route executed"),
+            ],
+            source_providers=["eastmoney_public", "akshare"],
         )
 
     def fake_d10_payload(target_context):
@@ -477,7 +481,10 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     assert packet["dimension_states"]["D1"] == "available"
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["key_metrics"]["last_price"] == 1688.0
+    assert packet["key_metrics"]["pct_change"] == pytest.approx(0.939)
     assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] == 1688.0
+    assert packet["sub_analyses"]["market"]["quote_snapshot"]["pct_change"] == pytest.approx(0.939)
+    assert packet["score"] == pytest.approx(51.88)
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
     assert packet["sub_analyses"]["macro"]["global_regime"]["fx_source_resolution"] == {
@@ -743,7 +750,7 @@ def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_executi
     assert truth.runtime_mode == runtime_orchestrator.RuntimeMode.DEFERRED_RUNTIME
     assert truth.source_providers == []
     assert truth.fixture_source_providers == []
-    assert [attempt.provider for attempt in truth.provider_attempts] == ["eastmoney_public", "tencent_quote"]
+    assert [attempt.provider for attempt in truth.provider_attempts] == ["eastmoney_public", "tencent_quote", "akshare"]
     assert all(attempt.attempted is False for attempt in truth.provider_attempts)
     assert all(attempt.outcome == "not_attempted" for attempt in truth.provider_attempts)
     assert runtime_orchestrator.derive_runtime_state(

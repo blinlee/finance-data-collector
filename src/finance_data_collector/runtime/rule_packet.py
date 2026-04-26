@@ -57,9 +57,18 @@ def _is_decontaminated_payload(payload: Mapping[str, Any] | None) -> bool:
     return any("decontaminat" in reason.lower() for reason in reasons)
 
 
+def _d1_quote_value(payloads: Mapping[str, Any] | None, field: str) -> Any:
+    legacy_value = _deep_get(payloads, "data", "quote_snapshot", field)
+    if legacy_value is not None:
+        return legacy_value
+    current_field = "change_pct" if field == "pct_change" else field
+    return _deep_get(payloads, "data", "quote", current_field)
+
+
+
 def _score_and_signal(payloads: Mapping[str, Mapping[str, Any]] | None) -> tuple[float, float, str]:
     payloads = payloads or {}
-    pct_change = _deep_get(payloads.get("D1"), "data", "quote_snapshot", "pct_change")
+    pct_change = _d1_quote_value(payloads.get("D1"), "pct_change")
     global_risk_mode = _deep_get(payloads.get("D17"), "derived_metrics", "global_risk_mode")
     score = 50.0
     if isinstance(pct_change, (int, float)):
@@ -92,8 +101,8 @@ def build_rule_packet_truth(
 
     key_metrics = _compact_mapping(
         {
-            "last_price": _positive_or_fallback(_deep_get(d1_payload, "data", "quote_snapshot", "last_price"), _deep_get(d1_payload, "data", "quote_snapshot", "prev_close")),
-            "pct_change": _deep_get(d1_payload, "data", "quote_snapshot", "pct_change"),
+            "last_price": _positive_or_fallback(_d1_quote_value(d1_payload, "last_price"), _d1_quote_value(d1_payload, "prev_close")),
+            "pct_change": _d1_quote_value(d1_payload, "pct_change"),
             "pe_ttm": _deep_get(d4_payload, "data", "ratios", "pe_ttm"),
             "pb": _deep_get(d4_payload, "data", "ratios", "pb"),
             "industry": _deep_get(payloads.get("D5"), "data", "industry", "level_1")
@@ -114,9 +123,9 @@ def build_rule_packet_truth(
         {
             "quote_snapshot": _compact_mapping(
                 {
-                    "last_price": _positive_or_fallback(_deep_get(d1_payload, "data", "quote_snapshot", "last_price"), _deep_get(d1_payload, "data", "quote_snapshot", "prev_close")),
-                    "pct_change": _deep_get(d1_payload, "data", "quote_snapshot", "pct_change"),
-                    "turnover_ratio": _deep_get(d1_payload, "data", "quote_snapshot", "turnover_ratio"),
+                    "last_price": _positive_or_fallback(_d1_quote_value(d1_payload, "last_price"), _d1_quote_value(d1_payload, "prev_close")),
+                    "pct_change": _d1_quote_value(d1_payload, "pct_change"),
+                    "turnover_ratio": _d1_quote_value(d1_payload, "turnover_ratio"),
                 }
             ),
             "price_window": _compact_mapping(

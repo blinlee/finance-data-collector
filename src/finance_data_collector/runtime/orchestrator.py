@@ -1305,8 +1305,11 @@ def _rule_packet_payloads(payloads: dict[str, dict[str, Any]]) -> dict[str, dict
     d1_payload = compat_payloads.get("D1")
     if isinstance(d1_payload, dict):
         data = d1_payload.get("data")
-        if isinstance(data, dict) and "quote_snapshot" not in data and isinstance(data.get("quote"), dict):
-            data["quote_snapshot"] = dict(data["quote"])
+        if isinstance(data, dict) and isinstance(data.get("quote"), dict):
+            compat_quote = dict(data["quote"])
+            if "pct_change" not in compat_quote and "change_pct" in compat_quote:
+                compat_quote["pct_change"] = compat_quote["change_pct"]
+            data.setdefault("quote_snapshot", compat_quote)
     return compat_payloads
 
 

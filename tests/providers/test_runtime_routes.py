@@ -27,6 +27,59 @@ def stub_runtime_fetches(monkeypatch):
             detail=detail,
         )
 
+    def fake_d1_payload(target_context):
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+            return runtime_live_fetch.D1RuntimePayload(
+                quote={},
+                order_book={},
+                trading_status={},
+                meta={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_live_fetch.D1RuntimePayload(
+            quote={
+                "last_price": 1688.0,
+                "prev_close": 1672.3,
+                "open": 1675.0,
+                "high": 1692.5,
+                "low": 1668.2,
+                "change_amount": 15.7,
+                "change_pct": 0.939,
+                "volume_shares": 3520180,
+                "turnover_cny": 5943000000,
+                "quote_timestamp": "2026-04-27T09:35:00+08:00",
+                "trade_date": "2026-04-27",
+                "currency": "CNY",
+                "turnover_ratio": 0.84,
+            },
+            order_book={
+                "bids": [{"level": 1, "price": 1687.9, "volume_shares": 3200}],
+                "asks": [{"level": 1, "price": 1688.1, "volume_shares": 2100}],
+                "best_bid": 1687.9,
+                "best_ask": 1688.1,
+            },
+            trading_status={
+                "market_status": "trading",
+                "session_phase": "continuous_auction",
+                "is_halted": False,
+                "tradable": True,
+                "limit_state": "normal",
+            },
+            meta={
+                "provider_observed_at": "2026-04-27T01:35:00+00:00",
+                "quote_source_family": "eastmoney_public_quote_snapshot",
+                "order_book_source_family": "eastmoney_public_quote_snapshot",
+                "trading_status_source_family": "market_clock+akshare_halt_registry",
+            },
+            provider_attempts=[
+                available_attempt("eastmoney_public", "Eastmoney D1 quote snapshot route executed"),
+                available_attempt("tencent_quote", "Tencent D1 quote fallback route executed"),
+                available_attempt("akshare", "AKShare D1 halt registry route executed"),
+            ],
+            source_providers=["eastmoney_public", "akshare"],
+        )
+
     def fake_d7_payload(target_context):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
             return runtime_live_fetch.D7RuntimePayload(
@@ -153,6 +206,7 @@ def stub_runtime_fetches(monkeypatch):
             source_providers=["akshare"],
         )
 
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
@@ -168,6 +222,19 @@ def test_source_gap_requires_attempted_route_evidence():
     assert attempts[0].attempted is True
     assert attempts[0].outcome == "insufficient"
     assert derive_runtime_state(CoverageStatus.SOURCE_GAP, attempts) == CoverageStatus.SOURCE_GAP.value
+
+
+def test_default_runtime_route_restores_d1_quote_snapshot_with_honest_provider_stack(tmp_path):
+    result = run_collection("600519", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D1"]
+
+    assert status["coverage_status"] == "available"
+    assert status["runtime_state"] == "available"
+    assert status["runtime_mode"] == "real_fetch"
+    assert status["source_providers"] == ["eastmoney_public", "akshare"]
+    assert status["attempted_providers"] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert all(attempt["outcome"] == "available" for attempt in status["provider_attempts"])
 
 
 def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(tmp_path):
@@ -373,9 +440,9 @@ def test_runtime_route_plan_for_default_dimensions_is_mainline_public_truth():
     routes = resolve_runtime_routes("D1", "a_share_equity")
     attempts = build_provider_attempts_from_routes(routes, coverage_status=CoverageStatus.AVAILABLE)
 
-    assert [route.provider for route in routes] == ["eastmoney_public", "tencent_quote"]
+    assert [route.provider for route in routes] == ["eastmoney_public", "tencent_quote", "akshare"]
     assert all(route.attempt_evidence == "coverage_status" for route in routes)
-    assert [attempt.provider for attempt in attempts] == ["eastmoney_public", "tencent_quote"]
+    assert [attempt.provider for attempt in attempts] == ["eastmoney_public", "tencent_quote", "akshare"]
     assert all(attempt.attempted is True for attempt in attempts)
     assert all(attempt.outcome == "available" for attempt in attempts)
 
@@ -405,7 +472,7 @@ def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_exe
     assert all(attempt["attempted"] is False for attempt in status["provider_attempts"])
 
 
-@pytest.mark.parametrize("dimension_id", ["D1", "D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14"])
+@pytest.mark.parametrize("dimension_id", ["D2", "D3", "D4", "D5", "D6", "D8", "D9", "D14"])
 def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_rebuild(tmp_path, dimension_id: str):
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"][dimension_id]
@@ -422,7 +489,7 @@ def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_reb
 @pytest.mark.parametrize(
     ("dimension_id", "target_class", "expected_providers"),
     [
-        ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote"]),
+        ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote", "akshare"]),
         ("D9", "a_share_equity", ["akshare"]),
         ("D16", "hk_equity", ["jin10_public_macro"]),
         ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"]),

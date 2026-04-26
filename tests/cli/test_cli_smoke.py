@@ -9,6 +9,9 @@ import pytest
 from typer.testing import CliRunner
 
 from finance_data_collector.cli import app
+from finance_data_collector.enums import AssetType, Market
+from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+from finance_data_collector.runtime import orchestrator as runtime_orchestrator
 
 
 REMOVED_SENTIMENT_DIMENSION = "`D" + str(11) + "`"
@@ -17,6 +20,203 @@ REMOVED_SENTIMENT_DIMENSION = "`D" + str(11) + "`"
 @pytest.fixture()
 def runner() -> CliRunner:
     return CliRunner()
+
+
+@pytest.fixture()
+def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
+    def available_attempt(provider: str, detail: str):
+        return runtime_orchestrator.ProviderAttempt(
+            provider=provider,
+            route_role="mainline_public",
+            attempted=True,
+            outcome="available",
+            detail=detail,
+        )
+
+    def fake_d1_payload(target_context):
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+            return runtime_live_fetch.D1RuntimePayload(
+                quote={},
+                order_book={},
+                trading_status={},
+                meta={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_live_fetch.D1RuntimePayload(
+            quote={
+                "last_price": 1688.0,
+                "prev_close": 1672.3,
+                "open": 1675.0,
+                "high": 1692.5,
+                "low": 1668.2,
+                "change_amount": 15.7,
+                "change_pct": 0.939,
+                "volume_shares": 3520180,
+                "turnover_cny": 5943000000,
+                "quote_timestamp": "2026-04-27T09:35:00+08:00",
+                "trade_date": "2026-04-27",
+                "currency": "CNY",
+                "turnover_ratio": 0.84,
+            },
+            order_book={
+                "bids": [{"level": 1, "price": 1687.9, "volume_shares": 3200}],
+                "asks": [{"level": 1, "price": 1688.1, "volume_shares": 2100}],
+                "best_bid": 1687.9,
+                "best_ask": 1688.1,
+            },
+            trading_status={
+                "market_status": "trading",
+                "session_phase": "continuous_auction",
+                "is_halted": False,
+                "tradable": True,
+                "limit_state": "normal",
+            },
+            meta={
+                "provider_observed_at": "2026-04-27T01:35:00+00:00",
+                "quote_source_family": "eastmoney_public_quote_snapshot",
+                "order_book_source_family": "eastmoney_public_quote_snapshot",
+                "trading_status_source_family": "market_clock+akshare_halt_registry",
+            },
+            provider_attempts=[
+                available_attempt("eastmoney_public", "Eastmoney D1 quote snapshot route executed"),
+                available_attempt("tencent_quote", "Tencent D1 quote fallback route executed"),
+                available_attempt("akshare", "AKShare D1 halt registry route executed"),
+            ],
+            source_providers=["eastmoney_public", "akshare"],
+        )
+
+    def fake_d7_payload(target_context):
+        if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+            return runtime_live_fetch.D7RuntimePayload(
+                northbound={},
+                southbound={},
+                margin={},
+                dragon_tiger=[],
+                shareholder_changes=[],
+                pledge={},
+                seat_or_structure_meta={},
+                derived_metrics={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_live_fetch.D7RuntimePayload(
+            northbound={"holding_value": 12000000000},
+            southbound={
+                "applicable": False,
+                "reason": "southbound holdings apply to Hong Kong targets only",
+                "current_target_market": "cn_a",
+            },
+            margin={"financing_balance": 2800000000},
+            dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
+            shareholder_changes=[{"holder_name": "Test Holder"}],
+            pledge={"pledged_ratio": 0.0},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
+            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
+            provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
+            source_providers=["akshare"],
+        )
+
+    def fake_d10_payload(target_context):
+        if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+            return runtime_live_fetch.D10RuntimePayload(
+                entries=[],
+                source_breakdown=[],
+                top_topics=[],
+                linked_d9_event_ids=[],
+                coverage_window=None,
+                uncertainty_flags=[],
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_live_fetch.D10RuntimePayload(
+            entries=[
+                {
+                    "report_id": "rpt-001",
+                    "date": "2026-04-17",
+                    "institution": "Test Securities",
+                    "rating": "Buy",
+                    "rating_action": "maintain",
+                    "title": "Moutai refresh",
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "summary": "Research coverage stub for Task 12 CLI smoke tests.",
+                    "target_price_cny": 1920.0,
+                    "eps_fy1": 74.2,
+                    "eps_fy2": 81.5,
+                    "forecast_revision_direction": "up",
+                    "derived_metrics": {"importance": 0.88},
+                }
+            ],
+            source_breakdown=[
+                {
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "type": "research_report",
+                    "item_count": 1,
+                    "effective_item_count": 1,
+                }
+            ],
+            top_topics=[
+                {
+                    "topic": "渠道动销",
+                    "topic_scope": "target_linked",
+                    "stance": "bullish",
+                    "mention_count": 1,
+                }
+            ],
+            linked_d9_event_ids=[],
+            coverage_window={"start": "2026-04-17", "end": "2026-04-17"},
+            uncertainty_flags=["linked_d9_event_ids_unavailable"],
+            provider_attempts=[available_attempt("akshare", "AKShare D10 route executed")],
+            source_providers=["akshare"],
+        )
+
+    def fake_external_bundle(target_context):
+        return runtime_live_fetch.ExternalRuntimeBundle(
+            macro_bundle={
+                **runtime_orchestrator._representative_macro_bundle(target_context),
+                "source_breakdown": [
+                    {"source": "jin10_calendar", "type": "macro_release", "item_count": 2, "effective_item_count": 2},
+                    {"source": "jin10_event", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
+                ],
+                "top_topics": [
+                    {"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 2},
+                ],
+                "macro_releases": [{"text": "Fed speakers stressed patience and data dependence.", "event_time": "2026-04-19T02:00:00+00:00"}],
+                "policy_risk_events": [{"text": "Tariff rhetoric may keep export-sensitive sectors volatile.", "event_time": "2026-04-19T05:00:00+00:00"}],
+                "holiday_context": [{"text": "No major market holiday mismatch today.", "event_time": "2026-04-19T00:00:00+00:00"}],
+                "background_explainers": [{"text": "A softer dollar impulse can partially offset tariff-driven pressure for Hong Kong risk assets.", "event_time": "2026-04-19T06:00:00+00:00"}],
+                "linked_d9_event_ids": [],
+                "coverage_window": {
+                    "start": "2026-04-16T09:30:00+00:00",
+                    "end": "2026-04-19T09:30:00+00:00",
+                },
+            },
+            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
+            dimension_attempts={
+                "D16": [available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
+                "D17": [available_attempt("yfinance", "YFinance D17 route executed")],
+            },
+            dimension_sources={"D16": ["jin10_public_macro"], "D17": ["yfinance"]},
+        )
+
+    def fake_d12_payload(_target_context):
+        return runtime_live_fetch.D12RuntimePayload(
+            actions=[{"action_type": "dividend", "effective_date": "2026-04-20"}],
+            earnings_calendar={"schedule": [{"date": "2026-04-30", "period": "2026Q1"}]},
+            contract_specs={},
+            rolling_schedule={},
+            delivery_rules={},
+            trading_rules={"lot_size": 100},
+            derived_metrics={"price_limit_pct": 0.1},
+            provider_attempts=[available_attempt("akshare", "AKShare D12 route executed")],
+            source_providers=["akshare"],
+        )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
 
 
 def test_project_skill_assets_exist():
@@ -182,9 +382,6 @@ def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner
     assert payload["action"] == "status"
     assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
     assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
-    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["eastmoney_public", "tencent_quote"]
-    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["eastmoney_public"]
-    assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
     assert payload["dimension_matrix"]["D13"]["delivery_class"] == "conditional_must_implement"
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
@@ -198,6 +395,22 @@ def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner
     assert payload["dimension_matrix"]["D15"]["runtime_state"] == "not_applicable"
     assert payload["dimension_matrix"]["D15"]["attempted_providers"] == []
     assert payload["dimension_matrix"]["D15"]["source_providers"] == []
+
+
+def test_cli_status_surfaces_rebuilt_d1_provider_stack(runner: CliRunner, tmp_path, stub_runtime_fetches):
+    run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+
+    result = runner.invoke(app, ["status", run_payload["run_id"], "--out", str(tmp_path)])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
+    assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
+    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["eastmoney_public", "akshare"]
+    assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
+
 
 
 def test_cli_persisted_d13_artifact_surfaces_true_scope_limit_message(runner: CliRunner, tmp_path):
@@ -281,7 +494,7 @@ def test_cli_explain_distinguishes_unmapped_cn_a_d15_from_generic_target_class_m
     assert "requested target class" not in hk_message
 
 
-def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliRunner, tmp_path):
+def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliRunner, tmp_path, stub_runtime_fetches):
     run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)
 
@@ -296,10 +509,10 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     assert "preview" in payload
     assert payload["preview"]["coverage_status"] == "available"
     assert payload["preview"]["runtime_mode"] == "real_fetch"
-    assert payload["preview"]["attempted_providers"] == ["eastmoney_public", "tencent_quote"]
-    assert payload["preview"]["source_providers"] == ["eastmoney_public"]
+    assert payload["preview"]["attempted_providers"] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert payload["preview"]["source_providers"] == ["eastmoney_public", "akshare"]
     assert payload["preview"]["fixture_source_providers"] == []
-    assert payload["preview"]["data_keys"] == ["quote_snapshot", "trading_session"]
+    assert payload["preview"]["data_keys"] == ["meta", "order_book", "quote", "trading_status"]
     assert "data" not in payload
 
 

@@ -2157,20 +2157,29 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
     halt_attempt = None
     if target_context.market is Market.CN_A:
         halt_rows, halt_attempt = _attempt(
-            "eastmoney_public",
+            "akshare",
             lambda: _fetch_cn_a_halt_rows(_trade_date_from_observed_at(observed_at)),
-            detail="eastmoney halt registry route executed",
+            detail="AKShare D1 halt registry route executed",
         )
 
     eastmoney_data = eastmoney_data or {}
     target_quote = target_quote or {}
     halt_rows = halt_rows or []
 
-    quote = _eastmoney_quote_payload(target_context, eastmoney_data, observed_at=observed_at) if eastmoney_data else {}
-    if not _quote_has_truth(quote) and target_quote:
-        quote = _tencent_quote_payload(target_context, target_quote, observed_at=observed_at)
-    if not _quote_has_truth(quote):
-        quote = {}
+    eastmoney_quote = _eastmoney_quote_payload(target_context, eastmoney_data, observed_at=observed_at) if eastmoney_data else {}
+    tencent_quote = _tencent_quote_payload(target_context, target_quote, observed_at=observed_at) if target_quote else {}
+
+    quote: dict[str, Any] = {}
+    quote_source_provider: str | None = None
+    quote_source_family: str | None = None
+    if _quote_has_truth(eastmoney_quote):
+        quote = eastmoney_quote
+        quote_source_provider = "eastmoney_public"
+        quote_source_family = "eastmoney_public_quote_snapshot"
+    elif _quote_has_truth(tencent_quote):
+        quote = tencent_quote
+        quote_source_provider = "tencent_quote"
+        quote_source_family = "tencent_quote_snapshot"
 
     order_book = _eastmoney_order_book(target_context, eastmoney_data) if eastmoney_data else {}
     trading_status = _trading_status_payload(
@@ -2180,17 +2189,41 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         halt_rows=halt_rows,
     ) if quote else {}
 
+    trading_status_source_family = None
+    if trading_status:
+        trading_status_source_family = "market_clock"
+        if (
+            halt_attempt is not None
+            and halt_attempt.outcome is not ProviderAttemptOutcome.RUNTIME_FAILED
+            and target_context.market is Market.CN_A
+        ):
+            trading_status_source_family = "market_clock+akshare_halt_registry"
+
     meta = {}
     if quote:
         meta = {
             "provider_observed_at": observed_at,
-            "quote_source_family": "eastmoney_public_quote_snapshot" if eastmoney_data else "tencent_quote_snapshot",
+            "quote_source_family": quote_source_family,
             "order_book_source_family": "eastmoney_public_quote_snapshot" if order_book else None,
-            "trading_status_source_family": "market_clock+halt_registry",
+            "trading_status_source_family": trading_status_source_family,
         }
         meta = {key: value for key, value in meta.items() if value is not None}
 
-    source_providers = ["eastmoney_public"] if eastmoney_data and quote else (["tencent_quote"] if quote else [])
+    source_providers: list[str] = []
+    if quote and quote_source_provider is not None:
+        source_providers.append(quote_source_provider)
+    if order_book or (trading_status and eastmoney_data):
+        if "eastmoney_public" not in source_providers:
+            source_providers.append("eastmoney_public")
+    if (
+        trading_status
+        and halt_attempt is not None
+        and halt_attempt.outcome is not ProviderAttemptOutcome.RUNTIME_FAILED
+        and target_context.market is Market.CN_A
+        and "akshare" not in source_providers
+    ):
+        source_providers.append("akshare")
+
     provider_attempts = [eastmoney_attempt, target_quote_attempt]
     if halt_attempt is not None:
         provider_attempts.append(halt_attempt)

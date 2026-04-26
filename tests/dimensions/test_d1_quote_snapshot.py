@@ -36,7 +36,7 @@ FULL_META = {
     "provider_observed_at": "2026-04-27T01:35:00+00:00",
     "quote_source_family": "eastmoney_public_quote_snapshot",
     "order_book_source_family": "eastmoney_public_quote_snapshot",
-    "trading_status_source_family": "market_clock+halt_registry",
+    "trading_status_source_family": "market_clock+akshare_halt_registry",
 }
 
 
@@ -89,3 +89,23 @@ def test_d1_builder_marks_partial_when_quote_truth_exists_but_order_book_is_miss
     assert artifact.data["order_book"] == {}
     assert artifact.state.missing_reasons == ["missing_block:order_book"]
     assert "quote_snapshot" not in artifact.data
+
+
+
+def test_d1_builder_preserves_explicit_empty_source_providers(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d1(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        quote={"last_price": 123.45, "quote_timestamp": "2026-04-27T09:35:00+08:00"},
+        order_book={},
+        trading_status={},
+        meta={},
+        source_providers=[],
+    )
+
+    assert artifact.coverage_status is CoverageStatus.PARTIAL
+    assert artifact.sources == []

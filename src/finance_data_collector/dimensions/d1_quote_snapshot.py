@@ -167,7 +167,7 @@ def build_d1(
         run_id=run_id,
         as_of=as_of,
         coverage_status=coverage_status,
-        source_providers=source_providers or D1_PUBLIC_ADAPTER.source_providers,
+        source_providers=D1_PUBLIC_ADAPTER.source_providers if source_providers is None else source_providers,
         data={
             "quote": projected_quote,
             "order_book": projected_order_book,

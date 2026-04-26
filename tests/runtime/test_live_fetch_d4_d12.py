@@ -183,6 +183,63 @@ def test_fetch_ah_runtime_bundle_does_not_mislabel_eastmoney_f173_as_dividend_yi
     assert bundle.dimension_sources["D4"] == ["eastmoney_public"]
 
 
+def test_fetch_d1_runtime_payload_keeps_quote_provenance_and_halt_route_truth_honest(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_eastmoney_quote",
+        lambda _: {
+            "f19": 171240,
+            "f20": 32,
+            "f39": 171260,
+            "f40": 21,
+            "f51": 172000,
+            "f52": 168000,
+            "f57": "600519",
+            "f58": "贵州茅台",
+        },
+    )
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_tencent_quote",
+        lambda _: {
+            "symbol": "sh600519",
+            "name": "贵州茅台",
+            "last_price": 1712.5,
+            "open": 1705.0,
+            "high": 1718.0,
+            "low": 1701.0,
+            "prev_close": 1699.0,
+            "volume": 456789,
+            "pct_change": 0.7946,
+            "change_amount": 13.5,
+            "timestamp": "20260427093000",
+        },
+    )
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_cn_a_halt_rows",
+        lambda _: [{"代码": "600519", "停牌原因": "临时停牌"}],
+    )
+
+    payload = live_fetch.fetch_d1_runtime_payload(fake_a_share_equity)
+
+    assert payload.quote["last_price"] == pytest.approx(1712.5)
+    assert payload.quote["change_pct"] == pytest.approx(0.7946)
+    assert payload.meta == {
+        "provider_observed_at": payload.meta["provider_observed_at"],
+        "quote_source_family": "tencent_quote_snapshot",
+        "order_book_source_family": "eastmoney_public_quote_snapshot",
+        "trading_status_source_family": "market_clock+akshare_halt_registry",
+    }
+    assert payload.trading_status["is_halted"] is True
+    assert payload.trading_status["halt_reason"] == "临时停牌"
+    assert payload.source_providers == ["tencent_quote", "eastmoney_public", "akshare"]
+    assert [attempt.provider for attempt in payload.provider_attempts] == ["eastmoney_public", "tencent_quote", "akshare"]
+
+
 def test_fetch_a_share_d7_runtime_payload_restores_provider_backed_v2_blocks(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
