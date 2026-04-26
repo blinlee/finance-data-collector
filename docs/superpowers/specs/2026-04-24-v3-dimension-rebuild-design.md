@@ -245,6 +245,13 @@ Phase 0 must produce four explicit outputs:
 3. direct deletion list,
 4. mandatory companion rewrite list for runtime scripts and tests.
 
+For this cycle, those outputs are tracked through the dedicated audit pack:
+
+- `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md`
+- `docs/audit/2026-04-24-v3-deletion-matrix.md`
+- `docs/audit/2026-04-24-v3-acceptance-checklist.md`
+
 In addition, the audit must explicitly identify every place where the current repository diverges from `finance-data-collector-final-freeze-V3.md`, so later rebuild work is anchored to the frozen design instead of anchored to the current codebase.
 
 Without these outputs, the rebuild phase should not start.
