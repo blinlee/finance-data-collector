@@ -180,6 +180,20 @@ def _derive_coverage_window(entries: Sequence[D10SidecarEntry]) -> dict[str, str
     return {"start": dates[0], "end": dates[-1]}
 
 
+def _dedupe_md_anchors(entries: Sequence[D10SidecarEntry]) -> list[D10SidecarEntry]:
+    normalized_entries: list[D10SidecarEntry] = []
+    seen: dict[str, int] = {}
+
+    for entry in entries:
+        base_anchor = markdown_anchor(entry.md_anchor.lstrip("#"), fallback=entry.entry_id)
+        occurrence = seen.get(base_anchor, 0) + 1
+        seen[base_anchor] = occurrence
+        unique_anchor = base_anchor if occurrence == 1 else f"{base_anchor}-{occurrence}"
+        normalized_entries.append(entry.model_copy(update={"md_anchor": unique_anchor}))
+
+    return normalized_entries
+
+
 def _normalize_coverage_window(
     value: Any,
     *,
@@ -324,6 +338,8 @@ def build_d10(
                 derived_metrics=ensure_derived_metrics_reserve(item.get("derived_metrics"), reserve_keys=_D10_DERIVED_KEYS),
             )
         )
+
+    normalized_entries = _dedupe_md_anchors(normalized_entries)
 
     coverage_status = CoverageStatus.AVAILABLE if normalized_entries else CoverageStatus.SOURCE_GAP
     missing_reasons = []

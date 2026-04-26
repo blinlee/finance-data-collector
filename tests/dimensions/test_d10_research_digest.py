@@ -93,7 +93,7 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
         linked_d9_event_ids=[],
         coverage_window={"start": "2026-04-18", "end": "2026-04-19"},
         derived_metrics={"report_count": 2},
-        uncertainty_flags=["linked_d9_event_ids_unavailable_d9_digest"],
+        uncertainty_flags=["linked_d9_event_ids_unavailable"],
     )
 
     assert digest_path.name == "D10_research_digest.md"
@@ -109,7 +109,7 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
     assert sidecar.entries[1].rating_action == "retained"
     assert sidecar.source_breakdown[0].item_count == 2
     assert sidecar.top_topics[0].topic == "渠道动销"
-    assert sidecar.uncertainty_flags == ["linked_d9_event_ids_unavailable_d9_digest"]
+    assert sidecar.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
 
     sidecar_path = tmp_path / sidecar.metadata.path
     sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
@@ -180,3 +180,36 @@ def test_digest_source_breakdown_rejects_negative_counts() -> None:
             item_count=0,
             effective_item_count=-1,
         )
+
+
+def test_d10_build_dedupes_duplicate_md_anchors(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    _, sidecar = build_d10(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+        entries=[
+            {
+                "report_id": "duplicate-report",
+                "date": "2026-04-19",
+                "title": "First duplicate report",
+                "source": "Eastmoney Data Center / 个股研报",
+                "institution": "CICC",
+                "rating": "Outperform",
+            },
+            {
+                "report_id": "duplicate-report",
+                "date": "2026-04-18",
+                "title": "Second duplicate report",
+                "source": "Eastmoney Data Center / 个股研报",
+                "institution": "Citi",
+                "rating": "Buy",
+            },
+        ],
+    )
+
+    assert [entry.md_anchor for entry in sidecar.entries] == ["#duplicate-report", "#duplicate-report-2"]

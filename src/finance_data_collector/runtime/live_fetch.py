@@ -737,15 +737,32 @@ def _target_price_from_row(row: dict[str, Any]) -> float | None:
 def _forecast_revision_direction(current_entry: dict[str, Any], previous_entry: dict[str, Any] | None) -> str | None:
     if previous_entry is None:
         return None
-    for key in ("eps_fy1", "eps_fy2"):
-        current_value = current_entry.get(key)
-        previous_value = previous_entry.get(key)
-        if not isinstance(current_value, (int, float)) or not isinstance(previous_value, (int, float)):
+
+    previous_values_by_year = {
+        year: float(value)
+        for slot in ("fy1", "fy2")
+        if (year := _clean_text(previous_entry.get(f"eps_{slot}_year"))) is not None
+        and isinstance((value := previous_entry.get(f"eps_{slot}")), (int, float))
+    }
+    if not previous_values_by_year:
+        return None
+
+    saw_comparable_year = False
+    for slot in ("fy1", "fy2"):
+        year = _clean_text(current_entry.get(f"eps_{slot}_year"))
+        current_value = current_entry.get(f"eps_{slot}")
+        if year is None or not isinstance(current_value, (int, float)):
             continue
+        previous_value = previous_values_by_year.get(year)
+        if previous_value is None:
+            continue
+        saw_comparable_year = True
         if current_value > previous_value:
             return "up"
         if current_value < previous_value:
             return "down"
+
+    if saw_comparable_year:
         return "flat"
     return None
 
@@ -794,7 +811,9 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
                 "summary": _research_summary_from_row(row),
                 "target_price_cny": _target_price_from_row(row),
                 "eps_fy1": profit_pairs[0][1] if len(profit_pairs) >= 1 else None,
+                "eps_fy1_year": profit_pairs[0][0] if len(profit_pairs) >= 1 else None,
                 "eps_fy2": profit_pairs[1][1] if len(profit_pairs) >= 2 else None,
+                "eps_fy2_year": profit_pairs[1][0] if len(profit_pairs) >= 2 else None,
                 "forecast_revision_direction": None,
                 "derived_metrics": _research_metrics_from_row(row),
                 "evidence_refs": [pdf_link] if pdf_link else [],
@@ -1776,7 +1795,7 @@ def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10Runti
         detail="AKShare Eastmoney research digest route executed",
     )
     research_entries = research_entries or []
-    uncertainty_flags = ["linked_d9_event_ids_unavailable_d9_digest"] if research_entries else []
+    uncertainty_flags = ["linked_d9_event_ids_unavailable"] if research_entries else []
     return D10RuntimePayload(
         entries=research_entries,
         source_breakdown=_d10_source_breakdown(research_entries),

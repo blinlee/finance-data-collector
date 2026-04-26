@@ -273,7 +273,7 @@ def test_d10_external_truth_validation_against_akshare_research_and_window(monke
         }
     ]
     assert payload.linked_d9_event_ids == []
-    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable_d9_digest"]
+    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
     assert payload.top_topics == [
         {
             "topic": "买入评级",

@@ -106,7 +106,7 @@ def stub_runtime_fetches(monkeypatch):
             ],
             linked_d9_event_ids=[],
             coverage_window={"start": "2026-04-17", "end": "2026-04-17"},
-            uncertainty_flags=["linked_d9_event_ids_unavailable_d9_digest"],
+            uncertainty_flags=["linked_d9_event_ids_unavailable"],
             provider_attempts=[available_attempt("akshare", "AKShare D10 route executed")],
             source_providers=["akshare"],
         )
@@ -190,7 +190,7 @@ def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(
     assert payload["entries"][0]["forecast_revision_direction"] == "up"
     assert payload["source_breakdown"][0]["type"] == "research_report"
     assert payload["top_topics"][0]["topic"] == "渠道动销"
-    assert payload["uncertainty_flags"] == ["linked_d9_event_ids_unavailable_d9_digest"]
+    assert payload["uncertainty_flags"] == ["linked_d9_event_ids_unavailable"]
 
 
 def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp_path):

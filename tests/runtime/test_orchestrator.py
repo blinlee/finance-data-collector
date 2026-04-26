@@ -117,7 +117,7 @@ def stub_runtime_fetches(monkeypatch):
             ],
             linked_d9_event_ids=[],
             coverage_window={"start": "2026-04-17", "end": "2026-04-17"},
-            uncertainty_flags=["linked_d9_event_ids_unavailable_d9_digest"],
+            uncertainty_flags=["linked_d9_event_ids_unavailable"],
             provider_attempts=[available_attempt("akshare", "AKShare D10 route executed")],
             source_providers=["akshare"],
         )

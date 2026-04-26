@@ -179,4 +179,68 @@ def test_fetch_a_share_d10_runtime_payload_adds_coverage_window_and_digest_meta(
         },
     ]
     assert payload.linked_d9_event_ids == []
-    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable_d9_digest"]
+    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
+
+
+def test_forecast_revision_direction_uses_overlapping_fiscal_years_only() -> None:
+    assert (
+        live_fetch._forecast_revision_direction(
+            {
+                "eps_fy1": 64.0,
+                "eps_fy1_year": "2026",
+                "eps_fy2": 70.0,
+                "eps_fy2_year": "2027",
+            },
+            {
+                "eps_fy1": 60.0,
+                "eps_fy1_year": "2025",
+                "eps_fy2": 66.0,
+                "eps_fy2_year": "2026",
+            },
+        )
+        == "down"
+    )
+
+    assert (
+        live_fetch._forecast_revision_direction(
+            {
+                "eps_fy1": 64.0,
+                "eps_fy1_year": "2027",
+                "eps_fy2": 70.0,
+                "eps_fy2_year": "2028",
+            },
+            {
+                "eps_fy1": 60.0,
+                "eps_fy1_year": "2025",
+                "eps_fy2": 66.0,
+                "eps_fy2_year": "2026",
+            },
+        )
+        is None
+    )
+
+
+def test_fetch_a_share_d10_runtime_payload_uses_generic_d9_link_uncertainty(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_a_share_research_digest_entries",
+        lambda _target_context: [
+            {
+                "report_id": "rpt-001",
+                "date": "2026-04-21",
+                "institution": "开源证券",
+                "rating": "买入",
+                "title": "维持买入评级",
+                "source": "Eastmoney Data Center / 个股研报",
+                "provider_id": "akshare",
+            }
+        ],
+    )
+
+    payload = live_fetch.fetch_a_share_d10_runtime_payload(fake_a_share_equity)
+
+    assert payload.linked_d9_event_ids == []
+    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
