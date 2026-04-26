@@ -2758,6 +2758,44 @@ def _provider_id(value: Any) -> str | None:
     return normalized or None
 
 
+def _append_provider_id(value: Any, sink: list[str], seen: set[str]) -> None:
+    provider = _provider_id(value)
+    if provider is None or provider in seen:
+        return
+    seen.add(provider)
+    sink.append(provider)
+
+
+def _append_provider_ids_from_metadata(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, dict):
+        for key in ("primary_provider", "selected_provider", "fallback_provider"):
+            _append_provider_id(value.get(key), sink, seen)
+        fallback_providers = value.get("fallback_providers")
+        if isinstance(fallback_providers, list):
+            for provider in fallback_providers:
+                _append_provider_id(provider, sink, seen)
+        for provider in value.values():
+            _append_provider_id(provider, sink, seen)
+        return
+    if isinstance(value, list):
+        for provider in value:
+            _append_provider_id(provider, sink, seen)
+
+
+def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, dict):
+        _append_provider_id(value.get("provider"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("field_provenance"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("provider_resolution"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("source_resolution"), sink, seen)
+        for child in value.values():
+            _collect_provider_ids(child, sink, seen)
+        return
+    if isinstance(value, list):
+        for item in value:
+            _collect_provider_ids(item, sink, seen)
+
+
 def _field_provenance_for_price_like(price_like: dict[str, Any], *, provider: str | None) -> dict[str, str]:
     if provider is None:
         return {}
@@ -3030,27 +3068,10 @@ def _global_input_providers(global_inputs: dict[str, Any]) -> list[str]:
     providers: list[str] = []
     seen: set[str] = set()
 
-    def add(value: Any) -> None:
-        if not isinstance(value, str) or not value or value in seen:
-            return
-        seen.add(value)
-        providers.append(value)
+    for block_name in ("equity_indices", "index_futures", "commodities", "etf_flows", "fx", "rates", "volatility"):
+        _collect_provider_ids(global_inputs.get(block_name), providers, seen)
 
-    for entry in global_inputs.get("equity_indices") or []:
-        add(entry.get("provider"))
-    for entry in global_inputs.get("index_futures") or []:
-        add(entry.get("provider"))
-    for entry in global_inputs.get("commodities") or []:
-        add(entry.get("provider"))
-    for entry in global_inputs.get("etf_flows") or []:
-        add(entry.get("provider"))
-    for key in ["dxy", "broad_usd_proxy"]:
-        add(((global_inputs.get("fx") or {}).get(key) or {}).get("provider"))
-    for key in ["us2y", "us10y"]:
-        add(((global_inputs.get("rates") or {}).get(key) or {}).get("provider"))
-    if (global_inputs.get("volatility") or {}).get("vix"):
-        add(((global_inputs.get("volatility") or {}).get("vix") or {}).get("provider"))
-    add("local_derived")
+    _append_provider_id("local_derived", providers, seen)
     return providers
 
 def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRuntimeBundle:

@@ -451,12 +451,39 @@ def _derive_relative_value_factors(
     }
 
 
+def _append_provider_id(value: Any, sink: list[str], seen: set[str]) -> None:
+    provider = _string_or_none(value)
+    if provider is None or provider in seen:
+        return
+    seen.add(provider)
+    sink.append(provider)
+
+
+
+def _append_provider_ids_from_metadata(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, Mapping):
+        for key in ("primary_provider", "selected_provider", "fallback_provider"):
+            _append_provider_id(value.get(key), sink, seen)
+        fallback_providers = value.get("fallback_providers")
+        if isinstance(fallback_providers, Sequence) and not isinstance(fallback_providers, (str, bytes, bytearray)):
+            for provider in fallback_providers:
+                _append_provider_id(provider, sink, seen)
+        for provider in value.values():
+            _append_provider_id(provider, sink, seen)
+        return
+
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        for provider in value:
+            _append_provider_id(provider, sink, seen)
+
+
+
 def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
     if isinstance(value, Mapping):
-        provider = _string_or_none(value.get("provider"))
-        if provider is not None and provider not in seen:
-            seen.add(provider)
-            sink.append(provider)
+        _append_provider_id(value.get("provider"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("field_provenance"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("provider_resolution"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("source_resolution"), sink, seen)
         for child in value.values():
             _collect_provider_ids(child, sink, seen)
         return

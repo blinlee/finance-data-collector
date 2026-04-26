@@ -396,12 +396,24 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
         "fallback_used": True,
         "uses_proxy_history": True,
     }
+    assert packet["sub_analyses"]["macro"]["global_regime"]["volatility_source_resolution"] == {
+        "primary_provider": "yfinance",
+        "fallback_provider": "finance_data_reader",
+        "selected_provider": "yfinance",
+        "fallback_used": False,
+    }
     assert snapshot["market_data"]["global_regime"]["fx_source_resolution"] == {
         "primary_provider": "akshare",
         "fallback_provider": "fred",
         "selected_provider": "akshare",
         "fallback_used": True,
         "uses_proxy_history": True,
+    }
+    assert snapshot["market_data"]["global_regime"]["volatility_source_resolution"] == {
+        "primary_provider": "yfinance",
+        "fallback_provider": "finance_data_reader",
+        "selected_provider": "yfinance",
+        "fallback_used": False,
     }
 
 
@@ -791,6 +803,15 @@ def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
                         {"display_name": "Gold Futures", "last": 2388.2},
                         {"display_name": "Silver Futures", "last": 29.9},
                     ],
+                    "volatility": {
+                        "vix": {"last": 18.2},
+                        "source_resolution": {
+                            "primary_provider": "yfinance",
+                            "fallback_provider": "fred",
+                            "selected_provider": "yfinance",
+                            "fallback_used": False,
+                        },
+                    },
                     "fx": {
                         "dxy": {"last": 104.6},
                         "broad_usd_proxy": {"last": 123.4},
@@ -819,6 +840,12 @@ def test_rule_packet_truth_extracts_gold_from_d17_commodity_list_payloads():
         "selected_provider": "akshare",
         "fallback_used": True,
         "uses_proxy_history": True,
+    }
+    assert packet["sub_analyses"]["macro"]["global_regime"]["volatility_source_resolution"] == {
+        "primary_provider": "yfinance",
+        "fallback_provider": "fred",
+        "selected_provider": "yfinance",
+        "fallback_used": False,
     }
 
 

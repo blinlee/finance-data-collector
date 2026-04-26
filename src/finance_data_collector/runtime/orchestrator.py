@@ -1111,6 +1111,7 @@ def _shared_snapshot_sections(
             "D17",
             d17,
             relative_value_factors=d17["data"]["relative_value_factors"],
+            volatility_source_resolution=((d17["data"].get("volatility") or {}).get("source_resolution") or {}),
             fx_source_resolution=((d17["data"].get("fx") or {}).get("source_resolution") or {}),
             block_coverage=d17["data"].get("block_coverage", {}),
             etf_flows_status=(d17["data"].get("block_coverage", {}) or {}).get("etf_flows"),

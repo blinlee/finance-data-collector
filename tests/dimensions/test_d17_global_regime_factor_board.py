@@ -295,6 +295,65 @@ def test_d17_surfaces_provider_resolution_for_equity_fx_and_volatility_blocks(
     }
 
 
+def test_d17_provider_sources_include_provenance_only_fallback_contributors(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d17(
+        {
+            "target_context": fake_target_context,
+            "equity_indices": [
+                {
+                    "canonical_id": "index.us.sp500",
+                    "symbol": "^GSPC",
+                    "display_name": "S&P 500",
+                    "target_market": "us",
+                    "region": "US",
+                    "provider": "yfinance",
+                    "price_like": {
+                        "latest_value": 5188.0,
+                        "change_5d": -0.82,
+                        "field_provenance": {
+                            "latest_value": "yfinance",
+                            "change_5d": "fred",
+                        },
+                    },
+                    "provider_resolution": {
+                        "primary_provider": "yfinance",
+                        "selected_provider": "yfinance",
+                        "fallback_providers": ["fred"],
+                        "fallback_used": True,
+                    },
+                }
+            ],
+            "volatility": {
+                "vix": {
+                    "canonical_id": "vol.us.vix",
+                    "symbol": "^VIX",
+                    "display_name": "CBOE Volatility Index",
+                    "last": 18.2,
+                    "provider": "yfinance",
+                },
+                "source_resolution": {
+                    "primary_provider": "yfinance",
+                    "fallback_provider": "finance_data_reader",
+                    "selected_provider": "yfinance",
+                    "fallback_used": False,
+                },
+            },
+        },
+        run_id="run_demo_001",
+        as_of=as_of,
+    )
+
+    assert [source.provider_id for source in artifact.sources] == [
+        "yfinance",
+        "fred",
+        "finance_data_reader",
+        "local_derived",
+    ]
+
+
 def test_d17_derives_relative_value_factors_locally(fake_global_inputs: dict[str, object], as_of: datetime):
     artifact = build_d17(fake_global_inputs, run_id="run_demo_001", as_of=as_of)
 

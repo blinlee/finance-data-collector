@@ -4,6 +4,7 @@ import pandas as pd
 
 from finance_data_collector.runtime.live_fetch import (
     _frame_pick,
+    _global_input_providers,
     _merge_equity_indices,
     _merge_volatility_blocks,
 )
@@ -191,3 +192,43 @@ def test_merge_volatility_keeps_fred_as_backup_when_yahoo_primary_exists() -> No
         "selected_provider": "yfinance",
         "fallback_used": False,
     }
+
+
+def test_global_input_providers_include_provenance_only_fallback_contributors() -> None:
+    providers = _global_input_providers(
+        {
+            "equity_indices": [
+                {
+                    "provider": "yfinance",
+                    "price_like": {
+                        "latest_value": 7108.0,
+                        "change_5d": 1.2,
+                        "field_provenance": {
+                            "latest_value": "yfinance",
+                            "change_5d": "fred",
+                        },
+                    },
+                    "provider_resolution": {
+                        "primary_provider": "yfinance",
+                        "selected_provider": "yfinance",
+                        "fallback_providers": ["fred"],
+                        "fallback_used": True,
+                    },
+                }
+            ],
+            "volatility": {
+                "vix": {
+                    "provider": "yfinance",
+                    "last": 18.2,
+                },
+                "source_resolution": {
+                    "primary_provider": "yfinance",
+                    "fallback_provider": "finance_data_reader",
+                    "selected_provider": "yfinance",
+                    "fallback_used": False,
+                },
+            },
+        }
+    )
+
+    assert providers == ["yfinance", "fred", "finance_data_reader", "local_derived"]
