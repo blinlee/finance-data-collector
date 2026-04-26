@@ -101,12 +101,44 @@ def test_d3_representative_literals_degrade_to_honest_source_gap(
     assert artifact.data == {"profile_type": "issuer", "issuer_basics": {}, "product_basics": {}}
 
 
+def test_d3_placeholder_variants_degrade_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d3(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        basics={
+            "industry": "sample / demo",
+            "employees": "仅供演示",
+        },
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public fundamentals route did not return usable data"]
+    assert artifact.data == {"profile_type": "issuer", "issuer_basics": {}, "product_basics": {}}
+
+
 def test_d3_note_only_payload_does_not_report_available(fake_a_share_equity: TargetContext, as_of: datetime):
     artifact = build_d3(
         fake_a_share_equity,
         run_id="run_demo_001",
         as_of=as_of,
         basics={"note": "temporarily unavailable"},
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public fundamentals route did not return usable data"]
+    assert artifact.data == {"profile_type": "issuer", "issuer_basics": {}, "product_basics": {}}
+
+
+def test_d3_status_only_payload_does_not_report_available(fake_a_share_equity: TargetContext, as_of: datetime):
+    artifact = build_d3(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        basics={"status": "temporarily unavailable"},
     )
 
     assert artifact.coverage_status is CoverageStatus.SOURCE_GAP

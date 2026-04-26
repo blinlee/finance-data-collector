@@ -97,6 +97,35 @@ def test_d4_representative_literals_degrade_to_honest_source_gap(
     assert artifact.data == {"valuation_basis": "issuer_direct", "ratios": {}}
 
 
+def test_d4_placeholder_variants_degrade_to_honest_source_gap(
+    fake_a_share_equity: TargetContext,
+    as_of: datetime,
+):
+    artifact = build_d4(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        ratios={"pe_ttm": "仅供演示", "pb": "demo-data pb"},
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public valuation ratio route did not return usable data"]
+    assert artifact.data == {"valuation_basis": "issuer_direct", "ratios": {}}
+
+
+def test_d4_note_only_payload_does_not_report_available(fake_a_share_equity: TargetContext, as_of: datetime):
+    artifact = build_d4(
+        fake_a_share_equity,
+        run_id="run_demo_001",
+        as_of=as_of,
+        ratios={"note": "temporarily unavailable"},
+    )
+
+    assert artifact.coverage_status is CoverageStatus.SOURCE_GAP
+    assert artifact.state.missing_reasons == ["public valuation ratio route did not return usable data"]
+    assert artifact.data == {"valuation_basis": "issuer_direct", "ratios": {}}
+
+
 def test_d4_status_only_payload_does_not_report_available(fake_a_share_equity: TargetContext, as_of: datetime):
     artifact = build_d4(
         fake_a_share_equity,
