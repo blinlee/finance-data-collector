@@ -3,7 +3,7 @@
 - Date: 2026-04-24
 - Project: `finance-data-collector`
 - Doc type: frozen route proof matrix / freshness and provenance control sheet
-- Status: ready for Task 2 / Task 3 evidence fill-in
+- Status: Task 2 findings present; continue maintaining during Task 3+
 - Authority chain:
   - `docs/finance-data-collector-final-freeze-V3.md`
   - `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md`
