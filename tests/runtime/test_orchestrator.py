@@ -674,9 +674,6 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
         detail="AKShare A-share D7 route executed",
     )
 
-    def fail_legacy_bundle(_target_context):
-        raise AssertionError("legacy AH runtime bundle should not execute after Task 6 decontamination")
-
     def fake_d7_payload(_target_context):
         return runtime_live_fetch.D7RuntimePayload(
             northbound={"holding_value": 12000000000},
@@ -710,7 +707,6 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
             dimension_sources={},
         )
 
-    monkeypatch.setattr(runtime_orchestrator, "fetch_ah_runtime_bundle", fail_legacy_bundle, raising=False)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload, raising=False)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload, raising=False)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)

@@ -101,94 +101,26 @@ def test_fetch_a_share_d12_runtime_payload_keeps_local_rule_governance_inside_tr
     assert payload.derived_metrics == {"next_report_date": "2026-04-25"}
 
 
-def test_fetch_ah_runtime_bundle_does_not_mislabel_eastmoney_f173_as_dividend_yield(
-    monkeypatch: pytest.MonkeyPatch,
-    fake_a_share_equity: TargetContext,
-) -> None:
-    def fake_eastmoney_quote(_: TargetContext) -> dict[str, object]:
-        return {
-            "f43": 141201,
-            "f44": 141700,
-            "f45": 140800,
-            "f46": 141000,
-            "f47": 123456,
-            "f48": 789012345,
-            "f57": "600519",
-            "f58": "贵州茅台",
-            "f60": 141000,
-            "f116": 1768218000000,
-            "f117": 1768218000000,
-            "f127": "酿酒行业",
-            "f162": 2148,
-            "f167": 723,
-            "f168": 17,
-            "f169": 101,
-            "f170": 8,
-            "f171": 70,
-            "f173": 32.53,
-            "f189": 20010827,
-        }
-
-    def fake_tencent_quote(symbol: str) -> dict[str, object]:
-        if symbol == "sh000300":
-            return {
-                "symbol": symbol,
-                "name": "沪深300",
-                "last_price": 3500.0,
-                "pct_change": 0.5,
-                "high": 3510.0,
-                "low": 3490.0,
-                "timestamp": "20260422093000",
-            }
-        return {
-            "symbol": symbol,
-            "name": "贵州茅台",
-            "last_price": 1412.01,
-            "open": 1410.0,
-            "high": 1417.0,
-            "low": 1408.0,
-            "prev_close": 1411.0,
-            "volume": 123456,
-            "pct_change": 0.08,
-            "change_amount": 1.01,
-            "pe_ttm": 22.0,
-            "pb": 7.1,
-            "timestamp": "20260422093000",
-        }
-
-    def fake_tencent_bars(symbol: str) -> list[dict[str, object]]:
-        closes = [100, 101, 102, 103, 104, 105] if symbol == "sh000300" else [10, 10.2, 10.4, 10.6, 10.8, 11.0]
-        return [
-            {
-                "date": f"2026-04-{day:02d}",
-                "open": close - 0.1,
-                "close": close,
-                "high": close + 0.1,
-                "low": close - 0.2,
-                "volume": 1000 + day,
-            }
-            for day, close in enumerate(closes, start=16)
-        ]
-
-    monkeypatch.setattr(live_fetch, "_fetch_eastmoney_quote", fake_eastmoney_quote)
-    monkeypatch.setattr(live_fetch, "_fetch_tencent_quote", fake_tencent_quote)
-    monkeypatch.setattr(live_fetch, "_fetch_tencent_bars", fake_tencent_bars)
-    monkeypatch.setattr(live_fetch, "_fetch_a_share_research_digest_entries", lambda _: [])
-
-    bundle = live_fetch.fetch_ah_runtime_bundle(fake_a_share_equity)
-
-    assert bundle.ratios["pe_ttm"] == 21.48
-    assert bundle.ratios["pb"] == 7.23
-    assert "dividend_yield" not in bundle.ratios
-    assert bundle.dimension_sources["D4"] == ["eastmoney_public"]
+def test_legacy_d1_runtime_bundle_surface_is_removed() -> None:
+    assert not hasattr(live_fetch, "AhRuntimeBundle")
+    assert not hasattr(live_fetch, "fetch_ah_runtime_bundle")
 
 
-def test_fetch_d1_runtime_payload_surfaces_spot_fallback_attempt_and_degrades_unprovable_status(
+def test_fetch_d1_runtime_payload_drops_mixed_family_orderbook_when_quote_uses_spot_fallback(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
 ) -> None:
     monkeypatch.setattr(live_fetch, "_now_iso", lambda: "2026-04-27T09:35:00+08:00")
-    monkeypatch.setattr(live_fetch, "_fetch_akshare_bid_ask_snapshot", lambda _: {})
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_akshare_bid_ask_snapshot",
+        lambda _: {
+            "买一": 1687.9,
+            "买一量": 32,
+            "卖一": 1688.1,
+            "卖一量": 21,
+        },
+    )
     monkeypatch.setattr(
         live_fetch,
         "_fetch_akshare_spot_snapshot",
@@ -215,7 +147,7 @@ def test_fetch_d1_runtime_payload_surfaces_spot_fallback_attempt_and_degrades_un
     }
     assert payload.orderbook_lite == {}
     assert payload.trading_status == {}
-    assert [attempt.outcome for attempt in payload.provider_attempts] == ["insufficient", "available", "available"]
+    assert [attempt.outcome for attempt in payload.provider_attempts] == ["available", "available", "available"]
 
 
 def test_fetch_d1_runtime_payload_drops_halt_provenance_when_halt_truth_fails(
@@ -917,46 +849,3 @@ def test_fetch_a_share_pledge_falls_through_when_mx_query_errors(
     assert payload["data_basis"] == "cninfo_equity_mortgage"
 
 
-def test_fetch_ah_runtime_bundle_carries_d7_payload_into_bundle(
-    monkeypatch: pytest.MonkeyPatch,
-    fake_a_share_equity: TargetContext,
-) -> None:
-    attempted = live_fetch.ProviderAttempt(
-        provider="akshare",
-        route_role="mainline_public",
-        attempted=True,
-        outcome="available",
-        detail="AKShare A-share D7 route executed",
-    )
-
-    monkeypatch.setattr(live_fetch, "_fetch_eastmoney_quote", lambda _: {})
-    monkeypatch.setattr(live_fetch, "_fetch_tencent_quote", lambda _: {})
-    monkeypatch.setattr(live_fetch, "_fetch_tencent_bars", lambda _: [])
-    monkeypatch.setattr(live_fetch, "_fetch_a_share_research_digest_entries", lambda _: [])
-    monkeypatch.setattr(
-        live_fetch,
-        "fetch_a_share_d7_runtime_payload",
-        lambda _: live_fetch.D7RuntimePayload(
-            northbound={"holding_value": 1},
-            margin={"financing_balance": 2},
-            dragon_tiger=[{"trade_date": "2026-04-17"}],
-            shareholder_changes=[{"holder_name": "Test Holder"}],
-            pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}]},
-            derived_metrics={"populated_block_count": 6, "expected_block_count": 6},
-            provider_attempts=[attempted],
-            source_providers=["akshare"],
-        ),
-    )
-
-    bundle = live_fetch.fetch_ah_runtime_bundle(fake_a_share_equity)
-
-    assert bundle.d7_northbound["holding_value"] == 1
-    assert bundle.d7_margin["financing_balance"] == 2
-    assert bundle.d7_dragon_tiger[0]["trade_date"] == "2026-04-17"
-    assert bundle.d7_shareholder_changes[0]["holder_name"] == "Test Holder"
-    assert bundle.d7_pledge["pledged_ratio"] == 0.0
-    assert bundle.d7_seat_or_structure_meta["trading_seats"][0]["seat_name"] == "机构专用"
-    assert bundle.d7_metrics["populated_block_count"] == 6
-    assert bundle.dimension_sources["D7"] == ["akshare"]
-    assert bundle.dimension_attempts["D7"][0].provider == "akshare"
