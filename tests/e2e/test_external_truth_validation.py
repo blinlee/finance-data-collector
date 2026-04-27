@@ -156,8 +156,9 @@ def test_d1_external_truth_validation_against_frozen_quote_family_and_spec_clean
 
     assert "pct_change" not in packet["key_metrics"]
     assert packet["key_metrics"]["change_pct"] == pytest.approx(quote["change_pct"], abs=1.0)
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] == pytest.approx(quote["last_price"], rel=0.05)
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["change_pct"] == pytest.approx(quote["change_pct"], abs=1.0)
+    assert "quote_snapshot" not in packet["sub_analyses"]["market"]
+    assert packet["sub_analyses"]["market"]["quote"]["last_price"] == pytest.approx(quote["last_price"], rel=0.05)
+    assert packet["sub_analyses"]["market"]["quote"]["change_pct"] == pytest.approx(quote["change_pct"], abs=1.0)
 
 
 @pytest.mark.e2e

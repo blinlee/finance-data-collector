@@ -1093,7 +1093,7 @@ def _shared_snapshot_sections(
         }
 
     market_data = {
-        "quote_snapshot": section_surface(
+        "quote": section_surface(
             "D1",
             d1,
             snapshot=d1["data"].get("quote", {}),

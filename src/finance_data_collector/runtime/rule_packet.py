@@ -117,7 +117,7 @@ def build_rule_packet_truth(
 
     market_analysis = _compact_mapping(
         {
-            "quote_snapshot": _compact_mapping(
+            "quote": _compact_mapping(
                 {
                     "last_price": _positive_or_fallback(_d1_quote_value(d1_payload, "last_price"), _d1_quote_value(d1_payload, "prev_close")),
                     "change_pct": _d1_quote_value(d1_payload, "change_pct"),

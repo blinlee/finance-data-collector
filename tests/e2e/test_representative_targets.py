@@ -70,7 +70,8 @@ def test_a_share_equity_restores_real_fetch_mainline(tmp_path: Path) -> None:
     packet = json.loads(packet_path.read_text())
     assert packet["key_metrics"]["last_price"] > 0
     assert packet["key_metrics"]["pe_ttm"] > 0
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] > 0
+    assert "quote_snapshot" not in packet["sub_analyses"]["market"]
+    assert packet["sub_analyses"]["market"]["quote"]["last_price"] > 0
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
 
 

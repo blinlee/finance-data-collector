@@ -526,8 +526,10 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["key_metrics"]["last_price"] == 1688.0
     assert packet["key_metrics"]["change_pct"] == pytest.approx(0.939)
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] == 1688.0
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["change_pct"] == pytest.approx(0.939)
+    assert packet["sub_analyses"]["market"]["quote"]["last_price"] == 1688.0
+    assert packet["sub_analyses"]["market"]["quote"]["change_pct"] == pytest.approx(0.939)
+    assert snapshot["market_data"]["quote"]["snapshot"]["last_price"] == 1688.0
+    assert snapshot["market_data"]["quote"]["snapshot"]["change_pct"] == pytest.approx(0.939)
     assert packet["score"] == pytest.approx(51.88)
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
@@ -1173,7 +1175,8 @@ def test_rule_packet_truth_reads_d1_from_current_schema_without_legacy_quote_sna
     )
 
     assert packet["key_metrics"] == {"last_price": 123.0, "change_pct": 1.23}
-    assert packet["sub_analyses"]["market"]["quote_snapshot"] == {
+    assert "quote_snapshot" not in packet["sub_analyses"]["market"]
+    assert packet["sub_analyses"]["market"]["quote"] == {
         "last_price": 123.0,
         "change_pct": 1.23,
     }
