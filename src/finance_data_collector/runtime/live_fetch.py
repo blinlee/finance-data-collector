@@ -8,6 +8,7 @@ import re
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
+from functools import lru_cache
 from hashlib import sha1
 from typing import Any
 
@@ -1952,6 +1953,36 @@ def _trade_date_from_observed_at(observed_at: str) -> str:
     return _observed_at_local(observed_at).date().isoformat()
 
 
+@lru_cache(maxsize=1)
+def _cn_a_trade_calendar() -> tuple[str, ...]:
+    ak = _akshare_module()
+    df = _run_silently(lambda: ak.tool_trade_date_hist_sina())
+    if df is None or getattr(df, "empty", True):
+        raise LiveFetchError("akshare tool_trade_date_hist_sina returned empty payload")
+    dates: list[str] = []
+    for raw in df["trade_date"].tolist():
+        formatted = _format_date_text(raw)
+        if formatted:
+            dates.append(formatted)
+    if not dates:
+        raise LiveFetchError("akshare tool_trade_date_hist_sina returned no usable trade dates")
+    return tuple(dates)
+
+
+def _resolve_cn_a_snapshot_trade_date(observed_at: str) -> str | None:
+    observed_local = _observed_at_local(observed_at)
+    calendar = _cn_a_trade_calendar()
+    current_date = observed_local.date().isoformat()
+    prior_or_same = [trade_date for trade_date in calendar if trade_date <= current_date]
+    if not prior_or_same:
+        return None
+    if current_date not in calendar:
+        return prior_or_same[-1]
+    if observed_local.timetz().replace(tzinfo=None) < time(9, 15):
+        return prior_or_same[-2] if len(prior_or_same) >= 2 else None
+    return current_date
+
+
 def _eastmoney_volume_shares(value: Any) -> int | None:
     volume = _to_float(value)
     if volume is None:
@@ -2133,6 +2164,25 @@ def _fetch_akshare_spot_snapshot(symbol: str) -> dict[str, Any]:
     return matched.iloc[0].to_dict()
 
 
+def _xq_symbol(target_context: TargetContext) -> str:
+    if target_context.market is Market.CN_A:
+        exchange = (target_context.exchange or "SSE").upper()
+        prefix = "SH" if exchange in {"SSE", "SH"} else "SZ"
+        return f"{prefix}{target_context.symbol[-6:]}"
+    if target_context.market is Market.HK:
+        return f"HK{_numeric_code(target_context.symbol)}"
+    raise LiveFetchError(f"unsupported target market for xq feed: {target_context.market}")
+
+
+def _fetch_xq_individual_snapshot(target_context: TargetContext) -> dict[str, Any]:
+    ak = _akshare_module()
+    frame = _run_silently(lambda: ak.stock_individual_spot_xq(symbol=_xq_symbol(target_context)))
+    snapshot = _akshare_kv_snapshot(frame)
+    if not snapshot:
+        raise LiveFetchError(f"akshare stock_individual_spot_xq returned empty payload for {target_context.symbol}")
+    return snapshot
+
+
 def _akshare_volume_shares(snapshot: dict[str, Any]) -> int | None:
     total_hands = _to_float(snapshot.get("总手"))
     if total_hands is not None:
@@ -2147,7 +2197,14 @@ def _akshare_turnover_amount(snapshot: dict[str, Any]) -> float | None:
     return _to_float(snapshot.get("金额")) or _to_float(snapshot.get("成交额"))
 
 
-def _akshare_quote_payload(target_context: TargetContext, snapshot: dict[str, Any], *, observed_at: str) -> dict[str, Any]:
+def _akshare_quote_payload(
+    target_context: TargetContext,
+    snapshot: dict[str, Any],
+    *,
+    observed_at: str,
+    trade_date: str | None,
+    currency: str | None,
+) -> dict[str, Any]:
     payload = {
         "last_price": _to_float(snapshot.get("最新")) or _to_float(snapshot.get("最新价")),
         "prev_close": _to_float(snapshot.get("昨收")),
@@ -2159,8 +2216,8 @@ def _akshare_quote_payload(target_context: TargetContext, snapshot: dict[str, An
         "volume_shares": _akshare_volume_shares(snapshot),
         "turnover_amount": _akshare_turnover_amount(snapshot),
         "quote_timestamp": observed_at,
-        "trade_date": _trade_date_from_observed_at(observed_at),
-        "currency": target_context.currency or "CNY",
+        "trade_date": trade_date,
+        "currency": currency,
     }
     return {key: value for key, value in payload.items() if value is not None}
 
@@ -2230,6 +2287,16 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         )
 
     observed_at = _now_iso()
+    try:
+        trade_date = _resolve_cn_a_snapshot_trade_date(observed_at)
+    except Exception:
+        trade_date = None
+    try:
+        xq_snapshot = _fetch_xq_individual_snapshot(target_context)
+    except Exception:
+        xq_snapshot = {}
+    currency = _clean_text(xq_snapshot.get("货币"))
+
     bid_ask_snapshot, bid_ask_attempt = _attempt(
         "akshare",
         lambda: _fetch_akshare_bid_ask_snapshot(target_context.symbol),
@@ -2237,14 +2304,24 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
     )
     halt_rows, halt_attempt = _attempt(
         "akshare",
-        lambda: _fetch_cn_a_halt_rows(_trade_date_from_observed_at(observed_at)),
+        lambda: _fetch_cn_a_halt_rows(trade_date) if trade_date else [],
         detail="AKShare stock_tfp_em D1 halt registry route executed",
     )
 
     quote_source_family: str | None = None
     spot_attempt: ProviderAttempt | None = None
     quote_snapshot = bid_ask_snapshot or {}
-    quote = _akshare_quote_payload(target_context, quote_snapshot, observed_at=observed_at) if quote_snapshot else {}
+    quote = (
+        _akshare_quote_payload(
+            target_context,
+            quote_snapshot,
+            observed_at=observed_at,
+            trade_date=trade_date,
+            currency=currency,
+        )
+        if quote_snapshot
+        else {}
+    )
     if _quote_has_truth(quote):
         quote_source_family = AKSHARE_D1_QUOTE_SOURCE_FAMILY
     else:
@@ -2254,7 +2331,17 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
             detail="AKShare stock_zh_a_spot_em D1 spot fallback route executed",
         )
         quote_snapshot = spot_snapshot or {}
-        quote = _akshare_quote_payload(target_context, quote_snapshot, observed_at=observed_at) if quote_snapshot else {}
+        quote = (
+            _akshare_quote_payload(
+                target_context,
+                quote_snapshot,
+                observed_at=observed_at,
+                trade_date=trade_date,
+                currency=currency,
+            )
+            if quote_snapshot
+            else {}
+        )
         if _quote_has_truth(quote):
             quote_source_family = AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY
 

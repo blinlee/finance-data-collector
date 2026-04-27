@@ -81,6 +81,31 @@ def _assert_recent_trade_date(date_text: str, *, max_age_days: int = 10) -> None
     assert age <= timedelta(days=max_age_days)
 
 
+def _expected_cn_a_trade_date(observed_at: str) -> str:
+    import akshare as ak
+
+    observed_local = datetime.fromisoformat(observed_at).astimezone(timezone(timedelta(hours=8)))
+    calendar = [str(value)[:10] for value in ak.tool_trade_date_hist_sina()["trade_date"].tolist()]
+    current_date = observed_local.date().isoformat()
+    prior_or_same = [trade_date for trade_date in calendar if trade_date <= current_date]
+    assert prior_or_same
+    if current_date not in calendar:
+        return prior_or_same[-1]
+    if observed_local.timetz().replace(tzinfo=None) < datetime.strptime("09:15:00", "%H:%M:%S").time():
+        assert len(prior_or_same) >= 2
+        return prior_or_same[-2]
+    return current_date
+
+
+def _fetch_xq_currency(target: str) -> str:
+    import akshare as ak
+
+    symbol = f"SH{target}" if target.startswith("6") else f"SZ{target}"
+    df = ak.stock_individual_spot_xq(symbol=symbol)
+    mapping = {str(row[0]).strip(): row[1] for row in df.itertuples(index=False, name=None)}
+    return str(mapping["货币"]).strip()
+
+
 def _fetch_akshare_daily_bar(target: str) -> dict[str, float | str]:
     import akshare as ak
     import requests
@@ -133,6 +158,8 @@ def test_d1_external_truth_validation_against_frozen_quote_family_and_spec_clean
     assert isinstance(quote["change_pct"], float)
     _assert_recent_iso(quote["quote_timestamp"], max_age_minutes=120)
     _assert_recent_trade_date(quote["trade_date"], max_age_days=10)
+    assert quote["trade_date"] == _expected_cn_a_trade_date(quote["quote_timestamp"])
+    assert quote["currency"] == _fetch_xq_currency("600519")
 
     live_quote = _fetch_akshare_quote_snapshot("600519")
     assert quote["last_price"] == pytest.approx(float(live_quote["last_price"]), rel=0.05)

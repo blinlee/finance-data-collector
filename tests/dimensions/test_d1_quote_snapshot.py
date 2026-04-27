@@ -15,8 +15,8 @@ FULL_QUOTE = {
     "change_pct": 2.0248,
     "volume_shares": 123400,
     "turnover_amount": 15239900.0,
-    "quote_timestamp": "2026-04-27T09:35:00+08:00",
-    "trade_date": "2026-04-27",
+    "quote_timestamp": "2026-04-27T08:30:00+08:00",
+    "trade_date": "2026-04-24",
     "currency": "CNY",
 }
 FULL_ORDERBOOK_LITE = {
@@ -33,7 +33,7 @@ FULL_TRADING_STATUS = {
     "limit_state": "normal",
 }
 FULL_META = {
-    "provider_observed_at": "2026-04-27T09:35:00+08:00",
+    "provider_observed_at": "2026-04-27T08:30:00+08:00",
     "quote_source_family": "akshare.stock_bid_ask_em",
     "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
     "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",

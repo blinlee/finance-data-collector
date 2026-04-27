@@ -111,6 +111,8 @@ def test_fetch_d1_runtime_payload_drops_mixed_family_orderbook_when_quote_uses_s
     fake_a_share_equity: TargetContext,
 ) -> None:
     monkeypatch.setattr(live_fetch, "_now_iso", lambda: "2026-04-27T09:35:00+08:00")
+    monkeypatch.setattr(live_fetch, "_resolve_cn_a_snapshot_trade_date", lambda _: "2026-04-27")
+    monkeypatch.setattr(live_fetch, "_fetch_xq_individual_snapshot", lambda _: {"货币": "CNY"})
     monkeypatch.setattr(
         live_fetch,
         "_fetch_akshare_bid_ask_snapshot",
@@ -150,11 +152,87 @@ def test_fetch_d1_runtime_payload_drops_mixed_family_orderbook_when_quote_uses_s
     assert [attempt.outcome for attempt in payload.provider_attempts] == ["available", "available", "available"]
 
 
+def test_fetch_d1_runtime_payload_uses_calendar_trade_date_and_xq_currency(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    observed_at = "2026-04-27T08:30:00+08:00"
+    halt_dates: list[str] = []
+
+    monkeypatch.setattr(live_fetch, "_now_iso", lambda: observed_at)
+    monkeypatch.setattr(live_fetch, "_resolve_cn_a_snapshot_trade_date", lambda _: "2026-04-24")
+    monkeypatch.setattr(live_fetch, "_fetch_xq_individual_snapshot", lambda _: {"货币": "CNY"})
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_akshare_bid_ask_snapshot",
+        lambda _: {
+            "最新": 1688.0,
+            "昨收": 1672.3,
+            "今开": 1675.0,
+            "最高": 1692.5,
+            "最低": 1668.2,
+            "涨跌": 15.7,
+            "涨跌幅": 0.939,
+            "总手": 35201.8,
+            "金额": 5943000000,
+            "买一": 1687.9,
+            "买一量": 32,
+            "卖一": 1688.1,
+            "卖一量": 21,
+        },
+    )
+
+    def fetch_halts(trade_date: str) -> list[dict[str, object]]:
+        halt_dates.append(trade_date)
+        return []
+
+    monkeypatch.setattr(live_fetch, "_fetch_cn_a_halt_rows", fetch_halts)
+
+    payload = live_fetch.fetch_d1_runtime_payload(fake_a_share_equity)
+
+    assert payload.quote["quote_timestamp"] == observed_at
+    assert payload.quote["trade_date"] == "2026-04-24"
+    assert payload.quote["currency"] == "CNY"
+    assert halt_dates == ["2026-04-24"]
+
+
+def test_fetch_d1_runtime_payload_omits_unproven_trade_date_and_currency(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    monkeypatch.setattr(live_fetch, "_now_iso", lambda: "2026-04-27T09:35:00+08:00")
+    monkeypatch.setattr(live_fetch, "_resolve_cn_a_snapshot_trade_date", lambda _: None)
+    monkeypatch.setattr(live_fetch, "_fetch_xq_individual_snapshot", lambda _: {})
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_akshare_bid_ask_snapshot",
+        lambda _: {
+            "最新": 1688.0,
+            "昨收": 1672.3,
+            "今开": 1675.0,
+            "最高": 1692.5,
+            "最低": 1668.2,
+            "涨跌": 15.7,
+            "涨跌幅": 0.939,
+            "总手": 35201.8,
+            "金额": 5943000000,
+        },
+    )
+    monkeypatch.setattr(live_fetch, "_fetch_cn_a_halt_rows", lambda _: [{"代码": "000001", "停牌原因": "例行停牌"}])
+
+    payload = live_fetch.fetch_d1_runtime_payload(fake_a_share_equity)
+
+    assert "trade_date" not in payload.quote
+    assert "currency" not in payload.quote
+
+
 def test_fetch_d1_runtime_payload_drops_halt_provenance_when_halt_truth_fails(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
 ) -> None:
     monkeypatch.setattr(live_fetch, "_now_iso", lambda: "2026-04-27T09:35:00+08:00")
+    monkeypatch.setattr(live_fetch, "_resolve_cn_a_snapshot_trade_date", lambda _: "2026-04-27")
+    monkeypatch.setattr(live_fetch, "_fetch_xq_individual_snapshot", lambda _: {"货币": "CNY"})
     monkeypatch.setattr(
         live_fetch,
         "_fetch_akshare_bid_ask_snapshot",
