@@ -525,9 +525,9 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     assert packet["dimension_states"]["D1"] == "available"
     assert packet["dimension_states"]["D13"] == "not_applicable"
     assert packet["key_metrics"]["last_price"] == 1688.0
-    assert packet["key_metrics"]["pct_change"] == pytest.approx(0.939)
+    assert packet["key_metrics"]["change_pct"] == pytest.approx(0.939)
     assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] == 1688.0
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["pct_change"] == pytest.approx(0.939)
+    assert packet["sub_analyses"]["market"]["quote_snapshot"]["change_pct"] == pytest.approx(0.939)
     assert packet["score"] == pytest.approx(51.88)
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
@@ -1157,6 +1157,26 @@ def test_rule_packet_truth_gates_legacy_schema_reads_for_decontaminated_dimensio
 
     assert packet["key_metrics"] == {"global_risk_mode": "mixed"}
     assert packet["sub_analyses"] == {"macro": {"global_regime": {"global_risk_mode": "mixed"}}}
+
+
+def test_rule_packet_truth_reads_d1_from_current_schema_without_legacy_quote_snapshot_aliases():
+    packet = build_rule_packet_truth(
+        records=[],
+        payloads={
+            "D1": {
+                "data": {
+                    "quote_snapshot": {"last_price": 999.0, "pct_change": 9.9},
+                    "quote": {"last_price": 123.0, "change_pct": 1.23},
+                },
+            }
+        },
+    )
+
+    assert packet["key_metrics"] == {"last_price": 123.0, "change_pct": 1.23}
+    assert packet["sub_analyses"]["market"]["quote_snapshot"] == {
+        "last_price": 123.0,
+        "change_pct": 1.23,
+    }
 
 
 def test_shared_snapshot_builder_sees_persisted_registry_for_current_run(tmp_path, monkeypatch):

@@ -1302,16 +1302,7 @@ def _rule_packet_input_refs(records: list[DimensionRecord]) -> list[str]:
 
 
 def _rule_packet_payloads(payloads: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    compat_payloads = deepcopy(payloads)
-    d1_payload = compat_payloads.get("D1")
-    if isinstance(d1_payload, dict):
-        data = d1_payload.get("data")
-        if isinstance(data, dict) and isinstance(data.get("quote"), dict):
-            compat_quote = dict(data["quote"])
-            if "pct_change" not in compat_quote and "change_pct" in compat_quote:
-                compat_quote["pct_change"] = compat_quote["change_pct"]
-            data.setdefault("quote_snapshot", compat_quote)
-    return compat_payloads
+    return deepcopy(payloads)
 
 
 def _build_rule_packet(

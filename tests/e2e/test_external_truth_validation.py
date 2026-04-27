@@ -114,61 +114,50 @@ def _window_dates(start: datetime, end: datetime) -> list[str]:
 
 
 @pytest.mark.e2e
-def test_d1_runtime_payload_enforces_frozen_route_shape_freshness_and_old_surface_removal(monkeypatch) -> None:
-    observed_at = "2026-04-27T09:35:00+08:00"
-    target_context = TargetContext(
-        canonical_id="equity.cn_a.600519",
-        symbol="SH600519",
-        display_name="Kweichow Moutai",
-        asset_type=AssetType.EQUITY,
-        market=Market.CN_A,
-        exchange="SH",
-        currency="CNY",
-        timezone="Asia/Shanghai",
-    )
+def test_d1_external_truth_validation_against_frozen_quote_family_and_spec_clean_packet(tmp_path: Path) -> None:
+    status_payload, (d1_payload,) = _run_and_load_dimensions(tmp_path, "600519", "D1_quote_snapshot.json")
+    d1_status = status_payload["dimension_matrix"]["D1"]
+    packet = json.loads((tmp_path / status_payload["rule_packet"]).read_text())
 
-    monkeypatch.setattr(runtime_live_fetch, "_now_iso", lambda: observed_at)
-    monkeypatch.setattr(
-        runtime_live_fetch,
-        "_fetch_akshare_bid_ask_snapshot",
-        lambda symbol: {
-            "最新": 1688.0,
-            "昨收": 1672.3,
-            "今开": 1675.0,
-            "最高": 1692.5,
-            "最低": 1668.2,
-            "涨跌": 15.7,
-            "涨跌幅": 0.939,
-            "总手": 35201.8,
-            "金额": 5943000000,
-            "涨停": 1840.0,
-            "跌停": 1504.0,
-            "买一": 1687.9,
-            "买一量": 32,
-            "卖一": 1688.1,
-            "卖一量": 21,
-        },
-    )
-    monkeypatch.setattr(runtime_live_fetch, "_fetch_cn_a_halt_rows", lambda trade_date: [])
+    assert d1_status["runtime_mode"] == "real_fetch"
+    assert d1_status["coverage_status"] in {"available", "partial"}
+    assert d1_payload["source_providers"] == ["akshare"]
+    assert "quote_snapshot" not in d1_payload["data"]
 
-    payload = runtime_live_fetch.fetch_d1_runtime_payload(target_context)
+    quote = d1_payload["data"]["quote"]
+    meta = d1_payload["data"]["meta"]
+    assert quote["turnover_amount"] > 0
+    assert "turnover_cny" not in quote
+    assert "turnover_ratio" not in quote
+    assert "pct_change" not in quote
+    assert isinstance(quote["change_pct"], float)
+    _assert_recent_iso(quote["quote_timestamp"], max_age_minutes=120)
+    _assert_recent_trade_date(quote["trade_date"], max_age_days=10)
 
-    assert payload.source_providers == ["akshare"]
-    assert payload.quote["turnover_amount"] == 5943000000
-    assert "turnover_cny" not in payload.quote
-    assert "turnover_ratio" not in payload.quote
-    assert payload.quote["quote_timestamp"] == observed_at
-    assert payload.quote["trade_date"] == "2026-04-27"
-    assert payload.orderbook_lite["best_bid"] == 1687.9
-    assert payload.meta == {
-        "provider_observed_at": observed_at,
-        "quote_source_family": "akshare.stock_bid_ask_em",
-        "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
-        "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",
+    live_quote = _fetch_akshare_quote_snapshot("600519")
+    assert quote["last_price"] == pytest.approx(float(live_quote["last_price"]), rel=0.05)
+    assert quote["change_pct"] == pytest.approx(float(live_quote["change_pct"]), abs=1.0)
+    assert meta["quote_source_family"] in {
+        "akshare.stock_bid_ask_em",
+        "akshare.stock_zh_a_spot_em",
     }
-    assert payload.trading_status["tradable"] is True
-    assert payload.trading_status["limit_state"] == "normal"
-    assert [attempt.provider for attempt in payload.provider_attempts] == ["akshare", "akshare"]
+
+    if meta["quote_source_family"] == "akshare.stock_bid_ask_em":
+        assert d1_payload["data"]["orderbook_lite"]
+        assert meta.get("orderbook_lite_source_family") == "akshare.stock_bid_ask_em"
+    else:
+        assert d1_payload["data"]["orderbook_lite"] == {}
+        assert meta.get("orderbook_lite_source_family") is None
+
+    if d1_payload["data"]["trading_status"]:
+        assert meta.get("trading_status_source_family") == "akshare.stock_bid_ask_em+stock_tfp_em"
+    else:
+        assert meta.get("trading_status_source_family") is None
+
+    assert "pct_change" not in packet["key_metrics"]
+    assert packet["key_metrics"]["change_pct"] == pytest.approx(quote["change_pct"], abs=1.0)
+    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] == pytest.approx(quote["last_price"], rel=0.05)
+    assert packet["sub_analyses"]["market"]["quote_snapshot"]["change_pct"] == pytest.approx(quote["change_pct"], abs=1.0)
 
 
 @pytest.mark.e2e

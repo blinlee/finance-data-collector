@@ -20,7 +20,6 @@ from finance_data_collector.providers.ah_public import (
     AKSHARE_D1_QUOTE_SOURCE_FAMILY,
     AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY,
     AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY,
-    AKSHARE_D1_TRADING_STATUS_SPOT_FALLBACK_SOURCE_FAMILY,
 )
 from finance_data_collector.providers.base import ProviderRouteRole
 from finance_data_collector.providers.jin10 import (
@@ -2269,12 +2268,13 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
     )
 
     quote_source_family: str | None = None
+    spot_attempt: ProviderAttempt | None = None
     quote_snapshot = bid_ask_snapshot or {}
     quote = _akshare_quote_payload(target_context, quote_snapshot, observed_at=observed_at) if quote_snapshot else {}
     if _quote_has_truth(quote):
         quote_source_family = AKSHARE_D1_QUOTE_SOURCE_FAMILY
     else:
-        spot_snapshot, _ = _attempt(
+        spot_snapshot, spot_attempt = _attempt(
             "akshare",
             lambda: _fetch_akshare_spot_snapshot(target_context.symbol),
             detail="AKShare stock_zh_a_spot_em D1 spot fallback route executed",
@@ -2285,12 +2285,18 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
             quote_source_family = AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY
 
     orderbook_lite = _akshare_orderbook_lite(bid_ask_snapshot or {}) if bid_ask_snapshot else {}
-    trading_status = _trading_status_payload(
-        target_context,
-        observed_at=observed_at,
-        quote_snapshot=quote_snapshot,
-        halt_rows=halt_rows or [],
-    ) if quote else {}
+    halt_truth_proven = halt_attempt.outcome is ProviderAttemptOutcome.AVAILABLE
+    frozen_quote_truth_proven = quote_source_family == AKSHARE_D1_QUOTE_SOURCE_FAMILY
+    trading_status = (
+        _trading_status_payload(
+            target_context,
+            observed_at=observed_at,
+            quote_snapshot=quote_snapshot,
+            halt_rows=halt_rows or [],
+        )
+        if quote and frozen_quote_truth_proven and halt_truth_proven
+        else {}
+    )
 
     meta = {}
     if quote:
@@ -2298,15 +2304,13 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
             "provider_observed_at": observed_at,
             "quote_source_family": quote_source_family,
             "orderbook_lite_source_family": AKSHARE_D1_QUOTE_SOURCE_FAMILY if orderbook_lite else None,
-            "trading_status_source_family": (
-                AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY
-                if quote_source_family == AKSHARE_D1_QUOTE_SOURCE_FAMILY
-                else AKSHARE_D1_TRADING_STATUS_SPOT_FALLBACK_SOURCE_FAMILY
-            ) if trading_status else None,
+            "trading_status_source_family": AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY if trading_status else None,
         }
         meta = {key: value for key, value in meta.items() if value is not None}
 
     provider_attempts = [bid_ask_attempt, halt_attempt]
+    if spot_attempt is not None:
+        provider_attempts.append(spot_attempt)
     source_providers = ["akshare"] if quote else []
 
     return D1RuntimePayload(

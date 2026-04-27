@@ -58,21 +58,17 @@ def _is_decontaminated_payload(payload: Mapping[str, Any] | None) -> bool:
 
 
 def _d1_quote_value(payloads: Mapping[str, Any] | None, field: str) -> Any:
-    legacy_value = _deep_get(payloads, "data", "quote_snapshot", field)
-    if legacy_value is not None:
-        return legacy_value
-    current_field = "change_pct" if field == "pct_change" else field
-    return _deep_get(payloads, "data", "quote", current_field)
+    return _deep_get(payloads, "data", "quote", field)
 
 
 
 def _score_and_signal(payloads: Mapping[str, Mapping[str, Any]] | None) -> tuple[float, float, str]:
     payloads = payloads or {}
-    pct_change = _d1_quote_value(payloads.get("D1"), "pct_change")
+    change_pct = _d1_quote_value(payloads.get("D1"), "change_pct")
     global_risk_mode = _deep_get(payloads.get("D17"), "derived_metrics", "global_risk_mode")
     score = 50.0
-    if isinstance(pct_change, (int, float)):
-        score += max(min(float(pct_change) * 2, 20.0), -20.0)
+    if isinstance(change_pct, (int, float)):
+        score += max(min(float(change_pct) * 2, 20.0), -20.0)
     if global_risk_mode == "risk_on":
         score += 5.0
     elif global_risk_mode == "risk_off":
@@ -102,7 +98,7 @@ def build_rule_packet_truth(
     key_metrics = _compact_mapping(
         {
             "last_price": _positive_or_fallback(_d1_quote_value(d1_payload, "last_price"), _d1_quote_value(d1_payload, "prev_close")),
-            "pct_change": _d1_quote_value(d1_payload, "pct_change"),
+            "change_pct": _d1_quote_value(d1_payload, "change_pct"),
             "pe_ttm": _deep_get(d4_payload, "data", "ratios", "pe_ttm"),
             "pb": _deep_get(d4_payload, "data", "ratios", "pb"),
             "industry": _deep_get(payloads.get("D5"), "data", "industry", "level_1")
@@ -124,7 +120,7 @@ def build_rule_packet_truth(
             "quote_snapshot": _compact_mapping(
                 {
                     "last_price": _positive_or_fallback(_d1_quote_value(d1_payload, "last_price"), _d1_quote_value(d1_payload, "prev_close")),
-                    "pct_change": _d1_quote_value(d1_payload, "pct_change"),
+                    "change_pct": _d1_quote_value(d1_payload, "change_pct"),
                     "turnover_ratio": _d1_quote_value(d1_payload, "turnover_ratio"),
                 }
             ),
