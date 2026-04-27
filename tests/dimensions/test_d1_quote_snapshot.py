@@ -14,12 +14,12 @@ FULL_QUOTE = {
     "change_amount": 2.45,
     "change_pct": 2.0248,
     "volume_shares": 123400,
-    "turnover_cny": 15239900.0,
+    "turnover_amount": 15239900.0,
     "quote_timestamp": "2026-04-27T09:35:00+08:00",
     "trade_date": "2026-04-27",
     "currency": "CNY",
 }
-FULL_ORDER_BOOK = {
+FULL_ORDERBOOK_LITE = {
     "bids": [{"level": 1, "price": 123.44, "volume_shares": 1200}],
     "asks": [{"level": 1, "price": 123.46, "volume_shares": 900}],
     "best_bid": 123.44,
@@ -33,10 +33,10 @@ FULL_TRADING_STATUS = {
     "limit_state": "normal",
 }
 FULL_META = {
-    "provider_observed_at": "2026-04-27T01:35:00+00:00",
-    "quote_source_family": "eastmoney_public_quote_snapshot",
-    "order_book_source_family": "eastmoney_public_quote_snapshot",
-    "trading_status_source_family": "market_clock+akshare_halt_registry",
+    "provider_observed_at": "2026-04-27T09:35:00+08:00",
+    "quote_source_family": "akshare.stock_bid_ask_em",
+    "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
+    "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",
 }
 
 
@@ -49,27 +49,31 @@ def test_d1_public_entry_point_rebuilds_v3_surface_and_removes_legacy_shape(
         run_id="run_demo_001",
         as_of=as_of,
         quote=FULL_QUOTE,
-        order_book=FULL_ORDER_BOOK,
+        orderbook_lite=FULL_ORDERBOOK_LITE,
         trading_status=FULL_TRADING_STATUS,
         meta=FULL_META,
-        source_providers=["eastmoney_public"],
+        source_providers=["akshare"],
     )
 
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
     assert artifact.data == {
         "quote": FULL_QUOTE,
-        "order_book": FULL_ORDER_BOOK,
+        "orderbook_lite": FULL_ORDERBOOK_LITE,
         "trading_status": FULL_TRADING_STATUS,
         "meta": FULL_META,
     }
+    assert artifact.data["quote"]["quote_timestamp"] == artifact.data["meta"]["provider_observed_at"]
     assert "quote_snapshot" not in artifact.data
     assert "trading_session" not in artifact.data
-    assert [source.provider_id for source in artifact.sources] == ["eastmoney_public"]
-    assert D1_PUBLIC_ADAPTER.provider_id == "eastmoney_public"
+    assert "order_book" not in artifact.data
+    assert "turnover_cny" not in artifact.data["quote"]
+    assert "turnover_ratio" not in artifact.data["quote"]
+    assert [source.provider_id for source in artifact.sources] == ["akshare"]
+    assert D1_PUBLIC_ADAPTER.provider_id == "akshare"
 
 
 
-def test_d1_builder_marks_partial_when_quote_truth_exists_but_order_book_is_missing(
+def test_d1_builder_marks_partial_when_quote_truth_exists_but_orderbook_lite_is_missing(
     fake_a_share_equity: TargetContext,
     as_of: datetime,
 ):
@@ -78,17 +82,18 @@ def test_d1_builder_marks_partial_when_quote_truth_exists_but_order_book_is_miss
         run_id="run_demo_001",
         as_of=as_of,
         quote={"last_price": 123.45, "quote_timestamp": "2026-04-27T09:35:00+08:00"},
-        order_book={},
+        orderbook_lite={},
         trading_status={"market_status": "closed", "tradable": False},
-        meta={"provider_observed_at": "2026-04-27T01:35:00+00:00"},
-        source_providers=["tencent_quote"],
+        meta={"provider_observed_at": "2026-04-27T09:35:00+08:00", "quote_source_family": "akshare.stock_bid_ask_em"},
+        source_providers=["akshare"],
     )
 
     assert artifact.coverage_status is CoverageStatus.PARTIAL
     assert artifact.data["quote"] == {"last_price": 123.45, "quote_timestamp": "2026-04-27T09:35:00+08:00"}
-    assert artifact.data["order_book"] == {}
-    assert artifact.state.missing_reasons == ["missing_block:order_book"]
+    assert artifact.data["orderbook_lite"] == {}
+    assert artifact.state.missing_reasons == ["missing_block:orderbook_lite"]
     assert "quote_snapshot" not in artifact.data
+    assert "order_book" not in artifact.data
 
 
 
@@ -101,7 +106,7 @@ def test_d1_builder_preserves_explicit_empty_source_providers(
         run_id="run_demo_001",
         as_of=as_of,
         quote={"last_price": 123.45, "quote_timestamp": "2026-04-27T09:35:00+08:00"},
-        order_book={},
+        orderbook_lite={},
         trading_status={},
         meta={},
         source_providers=[],

@@ -10,15 +10,24 @@ from finance_data_collector.dimensions.base import (
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.providers.ah_public import clean_public_mapping, clean_public_mapping_list, clean_public_scalar
+from finance_data_collector.providers.ah_public import (
+    AKSHARE_D1_QUOTE_SOURCE_FAMILY,
+    AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY,
+    clean_public_mapping,
+    clean_public_mapping_list,
+    clean_public_scalar,
+)
 
 
 D1_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
     dimension_id="D1",
     route_name="quote_snapshot",
-    provider_id="eastmoney_public",
-    note="Task-12 public-first adapter stub for the rebuilt quote snapshot path.",
+    provider_id="akshare",
+    note="Task-12 public-first adapter stub for the frozen AKShare D1 quote snapshot path.",
 )
+
+assert AKSHARE_D1_QUOTE_SOURCE_FAMILY
+assert AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY
 
 
 _QUOTE_FIELDS = (
@@ -30,16 +39,15 @@ _QUOTE_FIELDS = (
     "change_amount",
     "change_pct",
     "volume_shares",
-    "turnover_cny",
+    "turnover_amount",
     "quote_timestamp",
     "trade_date",
     "currency",
-    "turnover_ratio",
 )
 _META_FIELDS = (
     "provider_observed_at",
     "quote_source_family",
-    "order_book_source_family",
+    "orderbook_lite_source_family",
     "trading_status_source_family",
 )
 _STATUS_FIELDS = (
@@ -62,7 +70,8 @@ def _normalize_quote(value: Mapping[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
-def _normalize_order_book(value: Mapping[str, Any] | None) -> dict[str, Any]:
+
+def _normalize_orderbook_lite(value: Mapping[str, Any] | None) -> dict[str, Any]:
     cleaned = clean_public_mapping(value)
     normalized: dict[str, Any] = {}
 
@@ -87,6 +96,7 @@ def _normalize_order_book(value: Mapping[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
+
 def _normalize_trading_status(value: Mapping[str, Any] | None) -> dict[str, Any]:
     cleaned = clean_public_mapping(value)
     normalized: dict[str, Any] = {}
@@ -95,6 +105,7 @@ def _normalize_trading_status(value: Mapping[str, Any] | None) -> dict[str, Any]
         if scalar is not None:
             normalized[field] = scalar
     return normalized
+
 
 
 def _normalize_meta(value: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -107,13 +118,14 @@ def _normalize_meta(value: Mapping[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 
+
 def build_d1_from_public(
     target_context: TargetContext,
     *,
     run_id: str,
     as_of: datetime | None = None,
     quote: Mapping[str, Any] | None = None,
-    order_book: Mapping[str, Any] | None = None,
+    orderbook_lite: Mapping[str, Any] | None = None,
     trading_status: Mapping[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
     source_providers: Sequence[str] | None = None,
@@ -123,11 +135,12 @@ def build_d1_from_public(
         run_id=run_id,
         as_of=as_of,
         quote=quote,
-        order_book=order_book,
+        orderbook_lite=orderbook_lite,
         trading_status=trading_status,
         meta=meta,
         source_providers=source_providers,
     )
+
 
 
 def build_d1(
@@ -136,13 +149,13 @@ def build_d1(
     run_id: str,
     as_of: datetime | None = None,
     quote: Mapping[str, Any] | None = None,
-    order_book: Mapping[str, Any] | None = None,
+    orderbook_lite: Mapping[str, Any] | None = None,
     trading_status: Mapping[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
     source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
     projected_quote = _normalize_quote(quote)
-    projected_order_book = _normalize_order_book(order_book)
+    projected_orderbook_lite = _normalize_orderbook_lite(orderbook_lite)
     projected_trading_status = _normalize_trading_status(trading_status)
     projected_meta = _normalize_meta(meta)
 
@@ -151,8 +164,8 @@ def build_d1(
         coverage_status = CoverageStatus.SOURCE_GAP
         missing_reasons.append("missing_block:quote")
     else:
-        if not projected_order_book:
-            missing_reasons.append("missing_block:order_book")
+        if not projected_orderbook_lite:
+            missing_reasons.append("missing_block:orderbook_lite")
         if not projected_trading_status:
             missing_reasons.append("missing_block:trading_status")
         if not projected_meta:
@@ -170,7 +183,7 @@ def build_d1(
         source_providers=D1_PUBLIC_ADAPTER.source_providers if source_providers is None else source_providers,
         data={
             "quote": projected_quote,
-            "order_book": projected_order_book,
+            "orderbook_lite": projected_orderbook_lite,
             "trading_status": projected_trading_status,
             "meta": projected_meta,
         },

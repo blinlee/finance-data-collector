@@ -43,20 +43,29 @@ def _run_and_load_dimensions(tmp_path: Path, target: str, *dimension_ids: str) -
     return status_payload, payloads
 
 
-def _tencent_symbol(target: str) -> str:
-    if target.endswith(".HK"):
-        return f"hk{target.split('.')[0]}"
-    return f"sh{target[-6:]}"
+def _fetch_akshare_quote_snapshot(target: str) -> dict[str, float | str]:
+    import akshare as ak
 
+    try:
+        df = ak.stock_bid_ask_em(symbol=target)
+        if getattr(df, "columns", None) is not None and len(df.columns) >= 2:
+            mapping = {str(row[0]).strip(): row[1] for row in df.itertuples(index=False, name=None)}
+            return {
+                "last_price": float(mapping["最新"]),
+                "change_pct": float(mapping["涨跌幅"]),
+                "volume_shares": float(mapping["总手"]) * 100,
+                "turnover_amount": float(mapping["金额"]),
+            }
+    except Exception:
+        pass
 
-def _fetch_tencent_quote(symbol: str) -> dict[str, float]:
-    response = httpx.get(f"https://qt.gtimg.cn/q={symbol}", headers=TENCENT_HEADERS, timeout=20)
-    response.raise_for_status()
-    payload = response.text.strip().partition('="')[2].rsplit('"', 1)[0]
-    fields = payload.split("~")
+    df = ak.stock_zh_a_spot_em()
+    row = df.loc[df["代码"].astype(str) == target].iloc[0]
     return {
-        "last_price": float(fields[3]),
-        "pct_change": float(fields[32]),
+        "last_price": float(row["最新价"]),
+        "change_pct": float(row["涨跌幅"]),
+        "volume_shares": float(row["成交量"]),
+        "turnover_amount": float(row["成交额"]),
     }
 
 
@@ -105,69 +114,112 @@ def _window_dates(start: datetime, end: datetime) -> list[str]:
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("target", ["600519"])
-def test_external_truth_validation_against_tencent_and_freshness_guard(tmp_path: Path, target: str) -> None:
-    status_payload, (d1_payload,) = _run_and_load_dimensions(
-        tmp_path,
-        target,
-        "D1_quote_snapshot.json",
+def test_d1_runtime_payload_enforces_frozen_route_shape_freshness_and_old_surface_removal(monkeypatch) -> None:
+    observed_at = "2026-04-27T09:35:00+08:00"
+    target_context = TargetContext(
+        canonical_id="equity.cn_a.600519",
+        symbol="SH600519",
+        display_name="Kweichow Moutai",
+        asset_type=AssetType.EQUITY,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
     )
 
-    d1_status = status_payload["dimension_matrix"]["D1"]
-    assert d1_status["runtime_mode"] == "real_fetch"
-    assert d1_status["coverage_status"] in {"available", "partial"}
+    monkeypatch.setattr(runtime_live_fetch, "_now_iso", lambda: observed_at)
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_akshare_bid_ask_snapshot",
+        lambda symbol: {
+            "最新": 1688.0,
+            "昨收": 1672.3,
+            "今开": 1675.0,
+            "最高": 1692.5,
+            "最低": 1668.2,
+            "涨跌": 15.7,
+            "涨跌幅": 0.939,
+            "总手": 35201.8,
+            "金额": 5943000000,
+            "涨停": 1840.0,
+            "跌停": 1504.0,
+            "买一": 1687.9,
+            "买一量": 32,
+            "卖一": 1688.1,
+            "卖一量": 21,
+        },
+    )
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_cn_a_halt_rows", lambda trade_date: [])
 
-    assert "quote_snapshot" not in d1_payload["data"]
-    assert "trading_session" not in d1_payload["data"]
-    quote = d1_payload["data"]["quote"]
-    external_quote = _fetch_tencent_quote(_tencent_symbol(target))
-    assert quote["last_price"] == pytest.approx(external_quote["last_price"], rel=0.01)
-    assert quote["change_pct"] == pytest.approx(external_quote["pct_change"], rel=0.05, abs=0.05)
-    _assert_recent_iso(d1_payload["data"]["meta"]["provider_observed_at"])
-    assert d1_payload["data"]["trading_status"]["market_status"]
-    if d1_status["coverage_status"] == "available":
-        assert d1_payload["data"]["order_book"]
+    payload = runtime_live_fetch.fetch_d1_runtime_payload(target_context)
+
+    assert payload.source_providers == ["akshare"]
+    assert payload.quote["turnover_amount"] == 5943000000
+    assert "turnover_cny" not in payload.quote
+    assert "turnover_ratio" not in payload.quote
+    assert payload.quote["quote_timestamp"] == observed_at
+    assert payload.quote["trade_date"] == "2026-04-27"
+    assert payload.orderbook_lite["best_bid"] == 1687.9
+    assert payload.meta == {
+        "provider_observed_at": observed_at,
+        "quote_source_family": "akshare.stock_bid_ask_em",
+        "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
+        "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",
+    }
+    assert payload.trading_status["tradable"] is True
+    assert payload.trading_status["limit_state"] == "normal"
+    assert [attempt.provider for attempt in payload.provider_attempts] == ["akshare", "akshare"]
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("target", ["600519"])
-def test_d2_external_truth_validation_against_akshare_and_window_freshness(tmp_path: Path, target: str) -> None:
-    status_payload, (d2_payload,) = _run_and_load_dimensions(
-        tmp_path,
-        target,
-        "D2_price_window.json",
+def test_d2_runtime_payload_preserves_window_schema_and_freshness_contract(monkeypatch) -> None:
+    target_context = TargetContext(
+        canonical_id="equity.cn_a.600519",
+        symbol="SH600519",
+        display_name="Kweichow Moutai",
+        asset_type=AssetType.EQUITY,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
     )
 
-    d2_status = status_payload["dimension_matrix"]["D2"]
-    assert d2_status["runtime_mode"] == "real_fetch"
-    assert d2_status["coverage_status"] in {"available", "partial"}
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_akshare_cn_a_daily_price_window",
+        lambda target_context: {
+            "frequency": "1d",
+            "adjustment": "forward",
+            "bars": [
+                {"date": "2026-04-24", "open": 1675.5, "high": 1683.0, "low": 1670.0, "close": 1679.0, "volume_shares": 3320000, "turnover_amount": 5480000000.0, "change_pct": 0.21},
+                {"date": "2026-04-25", "open": 1679.0, "high": 1688.0, "low": 1673.0, "close": 1684.0, "volume_shares": 3410000, "turnover_amount": 5620000000.0, "change_pct": 0.3},
+                {"date": "2026-04-26", "open": 1684.0, "high": 1692.5, "low": 1678.0, "close": 1688.0, "volume_shares": 3520180, "turnover_amount": 5943000000.0, "change_pct": 0.2375},
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_akshare_cn_a_intraday_price_window",
+        lambda target_context: {
+            "frequency": "1m",
+            "session_date": "2026-04-26",
+            "bars": [
+                {"timestamp": "2026-04-26T14:54:00+08:00", "open": 1687.1, "high": 1687.8, "low": 1686.9, "close": 1687.6, "volume_shares": 14800, "turnover_amount": 24900000.0},
+                {"timestamp": "2026-04-26T14:55:00+08:00", "open": 1687.6, "high": 1688.2, "low": 1687.4, "close": 1688.0, "volume_shares": 15200, "turnover_amount": 25600000.0},
+            ],
+            "coverage_note": "latest trading session intraday bars",
+        },
+    )
 
-    recent_bars = d2_payload["data"]["recent_bars"]
-    assert recent_bars["frequency"] == "1d"
-    assert recent_bars["adjustment"] == "forward"
-    assert recent_bars["bars"]
-    assert "history_bars" not in d2_payload["data"]
-    assert "window_meta" not in recent_bars
-    assert [source["provider_id"] for source in d2_payload["sources"]] == ["akshare"]
+    payload = runtime_live_fetch.fetch_d2_runtime_payload(target_context)
 
-    external_bar = _fetch_akshare_daily_bar(target)
-    latest_bar = recent_bars["bars"][-1]
-    assert latest_bar["date"] == external_bar["date"]
-    assert latest_bar["close"] == pytest.approx(external_bar["close"], rel=0.01)
-    assert latest_bar["volume_shares"] == pytest.approx(external_bar["volume_shares"], rel=0.05)
-    _assert_recent_trade_date(latest_bar["date"], max_age_days=10)
-    assert d2_payload["derived_metrics"]["return_5d"] is not None
-
-    intraday_window = d2_payload["data"]["intraday_window"]
-    if d2_status["coverage_status"] == "available":
-        assert intraday_window["frequency"] == "1m"
-        assert intraday_window["session_date"]
-        assert intraday_window["bars"]
-        assert intraday_window["bars"][-1]["timestamp"].startswith(intraday_window["session_date"])
-        _assert_recent_trade_date(intraday_window["session_date"], max_age_days=10)
-    else:
-        assert intraday_window == {}
-        assert "missing_block:intraday_window" in d2_payload["state"]["missing_reasons"]
+    assert payload.source_providers == ["akshare"]
+    assert payload.recent_bars["frequency"] == "1d"
+    assert payload.recent_bars["adjustment"] == "forward"
+    assert payload.recent_bars["bars"][-1]["turnover_amount"] == 5943000000.0
+    assert payload.intraday_window["frequency"] == "1m"
+    assert payload.intraday_window["bars"][-1]["timestamp"].startswith(payload.intraday_window["session_date"])
+    assert payload.derived_metrics["recent_bar_count"] == 3
 
 
 

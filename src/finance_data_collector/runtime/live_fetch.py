@@ -16,6 +16,12 @@ import httpx
 from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.common import ProviderAttempt, ProviderAttemptOutcome
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.providers.ah_public import (
+    AKSHARE_D1_QUOTE_SOURCE_FAMILY,
+    AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY,
+    AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY,
+    AKSHARE_D1_TRADING_STATUS_SPOT_FALLBACK_SOURCE_FAMILY,
+)
 from finance_data_collector.providers.base import ProviderRouteRole
 from finance_data_collector.providers.jin10 import (
     fetch_jin10_calendar,
@@ -103,7 +109,7 @@ class ExternalRuntimeBundle:
 @dataclass(frozen=True)
 class D1RuntimePayload:
     quote: dict[str, Any]
-    order_book: dict[str, Any]
+    orderbook_lite: dict[str, Any]
     trading_status: dict[str, Any]
     meta: dict[str, Any]
     provider_attempts: list[ProviderAttempt]
@@ -2116,11 +2122,111 @@ def _limit_state(last_price: Any, limit_up: Any, limit_down: Any) -> str:
     return "normal"
 
 
+def _akshare_kv_snapshot(frame: Any) -> dict[str, Any]:
+    if frame is None:
+        return {}
+    try:
+        columns = list(frame.columns)
+    except Exception:
+        return {}
+    if len(columns) < 2:
+        return {}
+    pairs = frame.iloc[:, :2].itertuples(index=False, name=None)
+    return {
+        str(key).strip(): value
+        for key, value in pairs
+        if str(key).strip() and value not in (None, "", "--")
+    }
+
+
+def _fetch_akshare_bid_ask_snapshot(symbol: str) -> dict[str, Any]:
+    ak = _akshare_module()
+    frame = _run_silently(lambda: ak.stock_bid_ask_em(symbol=symbol))
+    snapshot = _akshare_kv_snapshot(frame)
+    if not snapshot:
+        raise LiveFetchError(f"akshare stock_bid_ask_em returned empty payload for {symbol}")
+    return snapshot
+
+
+def _fetch_akshare_spot_snapshot(symbol: str) -> dict[str, Any]:
+    ak = _akshare_module()
+    frame = _run_silently(lambda: ak.stock_zh_a_spot_em())
+    if frame is None or getattr(frame, "empty", True):
+        raise LiveFetchError(f"akshare stock_zh_a_spot_em returned empty payload for {symbol}")
+    code = _numeric_code(symbol)
+    matched = frame.loc[frame["代码"].astype(str) == code]
+    if matched.empty:
+        raise LiveFetchError(f"akshare stock_zh_a_spot_em returned no row for {symbol}")
+    return matched.iloc[0].to_dict()
+
+
+def _akshare_volume_shares(snapshot: dict[str, Any]) -> int | None:
+    total_hands = _to_float(snapshot.get("总手"))
+    if total_hands is not None:
+        return int(total_hands * 100)
+    volume = _to_float(snapshot.get("成交量"))
+    if volume is not None:
+        return int(volume)
+    return None
+
+
+def _akshare_turnover_amount(snapshot: dict[str, Any]) -> float | None:
+    return _to_float(snapshot.get("金额")) or _to_float(snapshot.get("成交额"))
+
+
+def _akshare_quote_payload(target_context: TargetContext, snapshot: dict[str, Any], *, observed_at: str) -> dict[str, Any]:
+    payload = {
+        "last_price": _to_float(snapshot.get("最新")) or _to_float(snapshot.get("最新价")),
+        "prev_close": _to_float(snapshot.get("昨收")),
+        "open": _to_float(snapshot.get("今开")),
+        "high": _to_float(snapshot.get("最高")),
+        "low": _to_float(snapshot.get("最低")),
+        "change_amount": _to_float(snapshot.get("涨跌")) or _to_float(snapshot.get("涨跌额")),
+        "change_pct": _to_float(snapshot.get("涨跌幅")),
+        "volume_shares": _akshare_volume_shares(snapshot),
+        "turnover_amount": _akshare_turnover_amount(snapshot),
+        "quote_timestamp": observed_at,
+        "trade_date": _trade_date_from_observed_at(observed_at),
+        "currency": target_context.currency or "CNY",
+    }
+    return {key: value for key, value in payload.items() if value is not None}
+
+
+def _akshare_orderbook_lite(snapshot: dict[str, Any]) -> dict[str, Any]:
+    numerals = ((1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"))
+
+    def rows(side_prefix: str) -> list[dict[str, Any]]:
+        output: list[dict[str, Any]] = []
+        for level, numeral in numerals:
+            price = _to_float(snapshot.get(f"{side_prefix}{numeral}"))
+            volume_hands = _to_float(snapshot.get(f"{side_prefix}{numeral}量"))
+            if price is None or volume_hands is None:
+                continue
+            output.append(
+                {
+                    "level": level,
+                    "price": price,
+                    "volume_shares": int(volume_hands * 100),
+                }
+            )
+        return output
+
+    bids = rows("买")
+    asks = rows("卖")
+    payload = {
+        "bids": bids,
+        "asks": asks,
+        "best_bid": bids[0]["price"] if bids else None,
+        "best_ask": asks[0]["price"] if asks else None,
+    }
+    return {key: value for key, value in payload.items() if value not in (None, [], {})}
+
+
 def _trading_status_payload(
     target_context: TargetContext,
     *,
     observed_at: str,
-    eastmoney_data: dict[str, Any],
+    quote_snapshot: dict[str, Any],
     halt_rows: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     session_phase = _session_phase(target_context, observed_at)
@@ -2134,16 +2240,16 @@ def _trading_status_payload(
         "is_halted": is_halted,
         "halt_reason": halt_row.get("停牌原因") if halt_row is not None else None,
         "tradable": not is_halted and session_phase == "continuous_auction",
-        "limit_state": _limit_state(eastmoney_data.get("f43"), eastmoney_data.get("f51"), eastmoney_data.get("f52")),
+        "limit_state": _limit_state(quote_snapshot.get("最新"), quote_snapshot.get("涨停"), quote_snapshot.get("跌停")),
     }
     return {key: value for key, value in payload.items() if value is not None}
 
 
 def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
-    if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+    if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
         return D1RuntimePayload(
             quote={},
-            order_book={},
+            orderbook_lite={},
             trading_status={},
             meta={},
             provider_attempts=[],
@@ -2151,95 +2257,61 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         )
 
     observed_at = _now_iso()
-    eastmoney_data, eastmoney_attempt = _attempt(
-        "eastmoney_public",
-        lambda: _fetch_eastmoney_quote(target_context),
-        detail="eastmoney quote snapshot route executed",
+    bid_ask_snapshot, bid_ask_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_akshare_bid_ask_snapshot(target_context.symbol),
+        detail="AKShare stock_bid_ask_em D1 quote snapshot route executed",
     )
-    tencent_symbol = _tencent_symbol(target_context)
-    target_quote, target_quote_attempt = _attempt(
-        "tencent_quote",
-        lambda: _fetch_tencent_quote(tencent_symbol),
-        detail="tencent quote route executed",
+    halt_rows, halt_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_cn_a_halt_rows(_trade_date_from_observed_at(observed_at)),
+        detail="AKShare stock_tfp_em D1 halt registry route executed",
     )
-    halt_rows = []
-    halt_attempt = None
-    if target_context.market is Market.CN_A:
-        halt_rows, halt_attempt = _attempt(
-            "akshare",
-            lambda: _fetch_cn_a_halt_rows(_trade_date_from_observed_at(observed_at)),
-            detail="AKShare D1 halt registry route executed",
-        )
 
-    eastmoney_data = eastmoney_data or {}
-    target_quote = target_quote or {}
-    halt_rows = halt_rows or []
-
-    eastmoney_quote = _eastmoney_quote_payload(target_context, eastmoney_data, observed_at=observed_at) if eastmoney_data else {}
-    tencent_quote = _tencent_quote_payload(target_context, target_quote, observed_at=observed_at) if target_quote else {}
-
-    quote: dict[str, Any] = {}
-    quote_source_provider: str | None = None
     quote_source_family: str | None = None
-    if _quote_has_truth(eastmoney_quote):
-        quote = eastmoney_quote
-        quote_source_provider = "eastmoney_public"
-        quote_source_family = "eastmoney_public_quote_snapshot"
-    elif _quote_has_truth(tencent_quote):
-        quote = tencent_quote
-        quote_source_provider = "tencent_quote"
-        quote_source_family = "tencent_quote_snapshot"
+    quote_snapshot = bid_ask_snapshot or {}
+    quote = _akshare_quote_payload(target_context, quote_snapshot, observed_at=observed_at) if quote_snapshot else {}
+    if _quote_has_truth(quote):
+        quote_source_family = AKSHARE_D1_QUOTE_SOURCE_FAMILY
+    else:
+        spot_snapshot, _ = _attempt(
+            "akshare",
+            lambda: _fetch_akshare_spot_snapshot(target_context.symbol),
+            detail="AKShare stock_zh_a_spot_em D1 spot fallback route executed",
+        )
+        quote_snapshot = spot_snapshot or {}
+        quote = _akshare_quote_payload(target_context, quote_snapshot, observed_at=observed_at) if quote_snapshot else {}
+        if _quote_has_truth(quote):
+            quote_source_family = AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY
 
-    order_book = _eastmoney_order_book(target_context, eastmoney_data) if eastmoney_data else {}
+    orderbook_lite = _akshare_orderbook_lite(bid_ask_snapshot or {}) if bid_ask_snapshot else {}
     trading_status = _trading_status_payload(
         target_context,
         observed_at=observed_at,
-        eastmoney_data=eastmoney_data,
-        halt_rows=halt_rows,
+        quote_snapshot=quote_snapshot,
+        halt_rows=halt_rows or [],
     ) if quote else {}
-
-    trading_status_source_family = None
-    if trading_status:
-        trading_status_source_family = "market_clock"
-        if (
-            halt_attempt is not None
-            and halt_attempt.outcome is not ProviderAttemptOutcome.RUNTIME_FAILED
-            and target_context.market is Market.CN_A
-        ):
-            trading_status_source_family = "market_clock+akshare_halt_registry"
 
     meta = {}
     if quote:
         meta = {
             "provider_observed_at": observed_at,
             "quote_source_family": quote_source_family,
-            "order_book_source_family": "eastmoney_public_quote_snapshot" if order_book else None,
-            "trading_status_source_family": trading_status_source_family,
+            "orderbook_lite_source_family": AKSHARE_D1_QUOTE_SOURCE_FAMILY if orderbook_lite else None,
+            "trading_status_source_family": (
+                AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY
+                if quote_source_family == AKSHARE_D1_QUOTE_SOURCE_FAMILY
+                else AKSHARE_D1_TRADING_STATUS_SPOT_FALLBACK_SOURCE_FAMILY
+            ) if trading_status else None,
         }
         meta = {key: value for key, value in meta.items() if value is not None}
 
-    source_providers: list[str] = []
-    if quote and quote_source_provider is not None:
-        source_providers.append(quote_source_provider)
-    if order_book or (trading_status and eastmoney_data):
-        if "eastmoney_public" not in source_providers:
-            source_providers.append("eastmoney_public")
-    if (
-        trading_status
-        and halt_attempt is not None
-        and halt_attempt.outcome is not ProviderAttemptOutcome.RUNTIME_FAILED
-        and target_context.market is Market.CN_A
-        and "akshare" not in source_providers
-    ):
-        source_providers.append("akshare")
-
-    provider_attempts = [eastmoney_attempt, target_quote_attempt]
-    if halt_attempt is not None:
-        provider_attempts.append(halt_attempt)
+    provider_attempts = [bid_ask_attempt, halt_attempt]
+    source_providers = ["akshare"] if quote else []
 
     return D1RuntimePayload(
         quote=quote,
-        order_book=order_book,
+        orderbook_lite=orderbook_lite,
         trading_status=trading_status,
         meta=meta,
         provider_attempts=provider_attempts,

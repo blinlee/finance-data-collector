@@ -1440,7 +1440,7 @@ def _build_dimension_records(
     if d1_payload is not None:
         d1_kwargs = {
             "quote": d1_payload.quote,
-            "order_book": d1_payload.order_book,
+            "orderbook_lite": d1_payload.orderbook_lite,
             "trading_status": d1_payload.trading_status,
             "meta": d1_payload.meta,
             "source_providers": d1_payload.source_providers,
