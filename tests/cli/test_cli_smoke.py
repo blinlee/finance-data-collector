@@ -37,7 +37,7 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
         if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
             return runtime_live_fetch.D1RuntimePayload(
                 quote={},
-                order_book={},
+                orderbook_lite={},
                 trading_status={},
                 meta={},
                 provider_attempts=[],
@@ -53,13 +53,12 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
                 "change_amount": 15.7,
                 "change_pct": 0.939,
                 "volume_shares": 3520180,
-                "turnover_cny": 5943000000,
+                "turnover_amount": 5943000000,
                 "quote_timestamp": "2026-04-27T09:35:00+08:00",
                 "trade_date": "2026-04-27",
                 "currency": "CNY",
-                "turnover_ratio": 0.84,
             },
-            order_book={
+            orderbook_lite={
                 "bids": [{"level": 1, "price": 1687.9, "volume_shares": 3200}],
                 "asks": [{"level": 1, "price": 1688.1, "volume_shares": 2100}],
                 "best_bid": 1687.9,
@@ -74,16 +73,15 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
             },
             meta={
                 "provider_observed_at": "2026-04-27T01:35:00+00:00",
-                "quote_source_family": "eastmoney_public_quote_snapshot",
-                "order_book_source_family": "eastmoney_public_quote_snapshot",
-                "trading_status_source_family": "market_clock+akshare_halt_registry",
+                "quote_source_family": "akshare.stock_bid_ask_em",
+                "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
+                "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",
             },
             provider_attempts=[
-                available_attempt("eastmoney_public", "Eastmoney D1 quote snapshot route executed"),
-                available_attempt("tencent_quote", "Tencent D1 quote fallback route executed"),
-                available_attempt("akshare", "AKShare D1 halt registry route executed"),
+                available_attempt("akshare", "AKShare stock_bid_ask_em D1 quote snapshot route executed"),
+                available_attempt("akshare", "AKShare stock_tfp_em D1 halt registry route executed"),
             ],
-            source_providers=["eastmoney_public", "akshare"],
+            source_providers=["akshare"],
         )
 
     def fake_d7_payload(target_context):
@@ -407,8 +405,8 @@ def test_cli_status_surfaces_rebuilt_d1_provider_stack(runner: CliRunner, tmp_pa
     payload = json.loads(result.stdout)
     assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
     assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
-    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["eastmoney_public", "tencent_quote", "akshare"]
-    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["eastmoney_public", "akshare"]
+    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["akshare"]
+    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["akshare"]
     assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
 
 
@@ -509,10 +507,10 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     assert "preview" in payload
     assert payload["preview"]["coverage_status"] == "available"
     assert payload["preview"]["runtime_mode"] == "real_fetch"
-    assert payload["preview"]["attempted_providers"] == ["eastmoney_public", "tencent_quote", "akshare"]
-    assert payload["preview"]["source_providers"] == ["eastmoney_public", "akshare"]
+    assert payload["preview"]["attempted_providers"] == ["akshare"]
+    assert payload["preview"]["source_providers"] == ["akshare"]
     assert payload["preview"]["fixture_source_providers"] == []
-    assert payload["preview"]["data_keys"] == ["meta", "order_book", "quote", "trading_status"]
+    assert payload["preview"]["data_keys"] == ["meta", "orderbook_lite", "quote", "trading_status"]
     assert "data" not in payload
 
 

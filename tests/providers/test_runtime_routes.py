@@ -31,7 +31,7 @@ def stub_runtime_fetches(monkeypatch):
         if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
             return runtime_live_fetch.D1RuntimePayload(
                 quote={},
-                order_book={},
+                orderbook_lite={},
                 trading_status={},
                 meta={},
                 provider_attempts=[],
@@ -47,13 +47,12 @@ def stub_runtime_fetches(monkeypatch):
                 "change_amount": 15.7,
                 "change_pct": 0.939,
                 "volume_shares": 3520180,
-                "turnover_cny": 5943000000,
+                "turnover_amount": 5943000000,
                 "quote_timestamp": "2026-04-27T09:35:00+08:00",
                 "trade_date": "2026-04-27",
                 "currency": "CNY",
-                "turnover_ratio": 0.84,
             },
-            order_book={
+            orderbook_lite={
                 "bids": [{"level": 1, "price": 1687.9, "volume_shares": 3200}],
                 "asks": [{"level": 1, "price": 1688.1, "volume_shares": 2100}],
                 "best_bid": 1687.9,
@@ -68,16 +67,15 @@ def stub_runtime_fetches(monkeypatch):
             },
             meta={
                 "provider_observed_at": "2026-04-27T01:35:00+00:00",
-                "quote_source_family": "eastmoney_public_quote_snapshot",
-                "order_book_source_family": "eastmoney_public_quote_snapshot",
-                "trading_status_source_family": "market_clock+akshare_halt_registry",
+                "quote_source_family": "akshare.stock_bid_ask_em",
+                "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
+                "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",
             },
             provider_attempts=[
-                available_attempt("eastmoney_public", "Eastmoney D1 quote snapshot route executed"),
-                available_attempt("tencent_quote", "Tencent D1 quote fallback route executed"),
-                available_attempt("akshare", "AKShare D1 halt registry route executed"),
+                available_attempt("akshare", "AKShare stock_bid_ask_em D1 quote snapshot route executed"),
+                available_attempt("akshare", "AKShare stock_tfp_em D1 halt registry route executed"),
             ],
-            source_providers=["eastmoney_public", "akshare"],
+            source_providers=["akshare"],
         )
 
     def fake_d7_payload(target_context):
@@ -231,9 +229,9 @@ def test_default_runtime_route_restores_d1_quote_snapshot_with_honest_provider_s
     assert status["coverage_status"] == "available"
     assert status["runtime_state"] == "available"
     assert status["runtime_mode"] == "real_fetch"
-    assert status["source_providers"] == ["eastmoney_public", "akshare"]
-    assert status["attempted_providers"] == ["eastmoney_public", "tencent_quote", "akshare"]
-    assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert status["source_providers"] == ["akshare"]
+    assert status["attempted_providers"] == ["akshare"]
+    assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["akshare", "akshare"]
     assert all(attempt["outcome"] == "available" for attempt in status["provider_attempts"])
 
 
@@ -440,9 +438,9 @@ def test_runtime_route_plan_for_default_dimensions_is_mainline_public_truth():
     routes = resolve_runtime_routes("D1", "a_share_equity")
     attempts = build_provider_attempts_from_routes(routes, coverage_status=CoverageStatus.AVAILABLE)
 
-    assert [route.provider for route in routes] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert [route.provider for route in routes] == ["akshare"]
     assert all(route.attempt_evidence == "coverage_status" for route in routes)
-    assert [attempt.provider for attempt in attempts] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert [attempt.provider for attempt in attempts] == ["akshare"]
     assert all(attempt.attempted is True for attempt in attempts)
     assert all(attempt.outcome == "available" for attempt in attempts)
 
@@ -489,7 +487,7 @@ def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_reb
 @pytest.mark.parametrize(
     ("dimension_id", "target_class", "expected_providers"),
     [
-        ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote", "akshare"]),
+        ("D1", "a_share_equity", ["akshare"]),
         ("D2", "a_share_equity", ["akshare"]),
         ("D9", "a_share_equity", ["akshare"]),
         ("D16", "hk_equity", ["jin10_public_macro"]),
