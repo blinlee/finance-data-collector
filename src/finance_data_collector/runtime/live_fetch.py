@@ -21,6 +21,7 @@ from finance_data_collector.providers.ah_public import (
     AKSHARE_D1_QUOTE_SOURCE_FAMILY,
     AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY,
     AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY,
+    AKSHARE_D1_TRADING_STATUS_SPOT_FALLBACK_SOURCE_FAMILY,
 )
 from finance_data_collector.providers.base import ProviderRouteRole
 from finance_data_collector.providers.jin10 import (
@@ -2302,11 +2303,32 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         lambda: _fetch_akshare_bid_ask_snapshot(target_context.symbol),
         detail="AKShare stock_bid_ask_em D1 quote snapshot route executed",
     )
-    halt_rows, halt_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_cn_a_halt_rows(trade_date) if trade_date else [],
-        detail="AKShare stock_tfp_em D1 halt registry route executed",
-    )
+    if trade_date:
+        halt_rows, halt_attempt = _attempt(
+            "akshare",
+            lambda: _fetch_cn_a_halt_rows(trade_date),
+            detail="AKShare stock_tfp_em D1 halt registry route executed",
+        )
+        if halt_attempt.outcome is ProviderAttemptOutcome.INSUFFICIENT and halt_rows == []:
+            halt_attempt = ProviderAttempt(
+                provider="akshare",
+                route_role=ProviderRouteRole.MAINLINE_PUBLIC,
+                attempted=True,
+                outcome=ProviderAttemptOutcome.AVAILABLE,
+                detail=(
+                    "AKShare stock_tfp_em D1 halt registry route executed: "
+                    "provider returned an empty halt registry, proving non-halt by table miss"
+                ),
+            )
+    else:
+        halt_rows = []
+        halt_attempt = ProviderAttempt(
+            provider="akshare",
+            route_role=ProviderRouteRole.MAINLINE_PUBLIC,
+            attempted=False,
+            outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
+            detail="AKShare stock_tfp_em D1 halt registry route skipped: trade date unavailable",
+        )
 
     quote_source_family: str | None = None
     spot_attempt: ProviderAttempt | None = None
@@ -2351,7 +2373,6 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         else {}
     )
     halt_truth_proven = halt_attempt.outcome is ProviderAttemptOutcome.AVAILABLE
-    frozen_quote_truth_proven = quote_source_family == AKSHARE_D1_QUOTE_SOURCE_FAMILY
     trading_status = (
         _trading_status_payload(
             target_context,
@@ -2359,7 +2380,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
             quote_snapshot=quote_snapshot,
             halt_rows=halt_rows or [],
         )
-        if quote and frozen_quote_truth_proven and halt_truth_proven
+        if quote and halt_truth_proven
         else {}
     )
 
@@ -2369,7 +2390,13 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
             "provider_observed_at": observed_at,
             "quote_source_family": quote_source_family,
             "orderbook_lite_source_family": AKSHARE_D1_QUOTE_SOURCE_FAMILY if orderbook_lite else None,
-            "trading_status_source_family": AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY if trading_status else None,
+            "trading_status_source_family": (
+                AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY
+                if trading_status and quote_source_family == AKSHARE_D1_QUOTE_SOURCE_FAMILY
+                else AKSHARE_D1_TRADING_STATUS_SPOT_FALLBACK_SOURCE_FAMILY
+                if trading_status and quote_source_family == AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY
+                else None
+            ),
         }
         meta = {key: value for key, value in meta.items() if value is not None}
 

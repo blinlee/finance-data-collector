@@ -146,10 +146,55 @@ def test_fetch_d1_runtime_payload_drops_mixed_family_orderbook_when_quote_uses_s
     assert payload.meta == {
         "provider_observed_at": "2026-04-27T09:35:00+08:00",
         "quote_source_family": "akshare.stock_zh_a_spot_em",
+        "trading_status_source_family": "akshare.stock_zh_a_spot_em+stock_tfp_em",
     }
     assert payload.orderbook_lite == {}
-    assert payload.trading_status == {}
+    assert payload.trading_status == {
+        "market_status": "trading",
+        "session_phase": "continuous_auction",
+        "is_halted": False,
+        "tradable": True,
+        "limit_state": "normal",
+    }
     assert [attempt.outcome for attempt in payload.provider_attempts] == ["available", "available", "available"]
+
+
+def test_fetch_d1_runtime_payload_marks_non_halt_when_spot_fallback_misses_halt_table(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    monkeypatch.setattr(live_fetch, "_now_iso", lambda: "2026-04-27T09:35:00+08:00")
+    monkeypatch.setattr(live_fetch, "_resolve_cn_a_snapshot_trade_date", lambda _: "2026-04-27")
+    monkeypatch.setattr(live_fetch, "_fetch_xq_individual_snapshot", lambda _: {"货币": "CNY"})
+    monkeypatch.setattr(live_fetch, "_fetch_akshare_bid_ask_snapshot", lambda _: {})
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_akshare_spot_snapshot",
+        lambda _: {
+            "最新价": 1688.0,
+            "昨收": 1672.3,
+            "今开": 1675.0,
+            "最高": 1692.5,
+            "最低": 1668.2,
+            "涨跌额": 15.7,
+            "涨跌幅": 0.939,
+            "成交量": 3520180,
+            "成交额": 5943000000,
+        },
+    )
+    monkeypatch.setattr(live_fetch, "_fetch_cn_a_halt_rows", lambda _: [])
+
+    payload = live_fetch.fetch_d1_runtime_payload(fake_a_share_equity)
+
+    assert payload.trading_status == {
+        "market_status": "trading",
+        "session_phase": "continuous_auction",
+        "is_halted": False,
+        "tradable": True,
+        "limit_state": "normal",
+    }
+    assert payload.meta["trading_status_source_family"] == "akshare.stock_zh_a_spot_em+stock_tfp_em"
+    assert [attempt.outcome for attempt in payload.provider_attempts] == ["insufficient", "available", "available"]
 
 
 def test_fetch_d1_runtime_payload_uses_calendar_trade_date_and_xq_currency(
@@ -194,6 +239,14 @@ def test_fetch_d1_runtime_payload_uses_calendar_trade_date_and_xq_currency(
     assert payload.quote["trade_date"] == "2026-04-24"
     assert payload.quote["currency"] == "CNY"
     assert halt_dates == ["2026-04-24"]
+    assert payload.trading_status == {
+        "market_status": "pre_open",
+        "session_phase": "pre_open",
+        "is_halted": False,
+        "tradable": False,
+        "limit_state": "normal",
+    }
+    assert payload.meta["trading_status_source_family"] == "akshare.stock_bid_ask_em+stock_tfp_em"
 
 
 def test_fetch_d1_runtime_payload_omits_unproven_trade_date_and_currency(

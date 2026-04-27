@@ -177,7 +177,10 @@ def test_d1_external_truth_validation_against_frozen_quote_family_and_spec_clean
         assert meta.get("orderbook_lite_source_family") is None
 
     if d1_payload["data"]["trading_status"]:
-        assert meta.get("trading_status_source_family") == "akshare.stock_bid_ask_em+stock_tfp_em"
+        assert meta.get("trading_status_source_family") in {
+            "akshare.stock_bid_ask_em+stock_tfp_em",
+            "akshare.stock_zh_a_spot_em+stock_tfp_em",
+        }
     else:
         assert meta.get("trading_status_source_family") is None
 
