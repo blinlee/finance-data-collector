@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
@@ -98,7 +98,56 @@ def test_fetch_a_share_d12_runtime_payload_keeps_local_rule_governance_inside_tr
     assert payload.earnings_calendar["next_disclosure_date"] == "2026-04-25"
     assert payload.trading_rules["lot_size"] == 100
     assert payload.trading_rules["price_limit_pct"] == pytest.approx(0.1)
-    assert payload.derived_metrics == {"next_report_date": "2026-04-25"}
+    assert payload.derived_metrics["next_report_date"] == "2026-04-25"
+    assert payload.derived_metrics["delivery_governance"]["blocks"]["trading_rules"]["delivery_class"] == "local_governance_only"
+
+
+def test_fetch_a_share_d12_runtime_payload_splits_actions_and_earnings_cache_policies(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(live_fetch, "ARTIFACTS_ROOT", tmp_path)
+    now = datetime.now(timezone.utc)
+    live_fetch._write_runtime_cache_entry(
+        "d12_actions",
+        fake_a_share_equity,
+        payload={"actions": [{"action_type": "dividend", "effective_date": "2026-04-18"}]},
+        source_providers=["akshare"],
+        provider_attempts=[],
+        cached_at=(now - timedelta(hours=25)).isoformat(),
+    )
+    live_fetch._write_runtime_cache_entry(
+        "d12_earnings_calendar",
+        fake_a_share_equity,
+        payload={"earnings_calendar": {"next_disclosure_date": "2026-04-25", "schedule": [{"report_period": "2026-03-31"}]}},
+        source_providers=["akshare"],
+        provider_attempts=[],
+        cached_at=(now - timedelta(hours=2)).isoformat(),
+    )
+
+    action_calls = {"count": 0}
+
+    def fresh_actions(_target_context):
+        action_calls["count"] += 1
+        return [{"action_type": "buyback", "effective_date": "2026-04-20"}]
+
+    monkeypatch.setattr(live_fetch, "_fetch_a_share_actions", fresh_actions)
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_a_share_earnings_calendar",
+        lambda _target_context: pytest.fail("fresh earnings cache should avoid disclosure scan"),
+    )
+
+    payload = live_fetch.fetch_a_share_d12_runtime_payload(fake_a_share_equity)
+
+    assert action_calls["count"] == 1
+    assert payload.actions[0]["action_type"] == "buyback"
+    assert payload.earnings_calendar["next_disclosure_date"] == "2026-04-25"
+    assert payload.provider_attempts[0].attempted is True
+    assert payload.provider_attempts[1].attempted is False
+    assert payload.derived_metrics["delivery_governance"]["blocks"]["actions"]["state"] == "live_refresh"
+    assert payload.derived_metrics["delivery_governance"]["blocks"]["earnings_calendar"]["state"] == "fresh_hit"
 
 
 def test_legacy_d1_runtime_bundle_surface_is_removed() -> None:

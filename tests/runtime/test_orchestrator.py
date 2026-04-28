@@ -869,6 +869,71 @@ def test_run_collection_emits_real_d10_digest_entries_for_a_share_equity(tmp_pat
     assert first_entry["derived_metrics"] == {"importance": 0.88}
 
 
+def test_run_collection_passes_d10_cache_governance_into_sidecar(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D1 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D12 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=False,
+        outcome="not_attempted",
+        detail="served fresh cached D10 research digest snapshot",
+    )
+
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_a_share_d10_runtime_payload",
+        lambda _target_context: runtime_live_fetch.D10RuntimePayload(
+            entries=[
+                {
+                    "report_id": "cached-rpt-001",
+                    "date": "2026-04-21",
+                    "institution": "开源证券",
+                    "rating": "买入",
+                    "title": "缓存研报快照",
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "provider_id": "akshare",
+                }
+            ],
+            source_breakdown=[
+                {
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "type": "research_report",
+                    "item_count": 1,
+                    "effective_item_count": 1,
+                }
+            ],
+            top_topics=[],
+            linked_d9_event_ids=[],
+            coverage_window={"start": "2026-04-21", "end": "2026-04-21"},
+            uncertainty_flags=["linked_d9_event_ids_unavailable"],
+            provider_attempts=[attempted],
+            source_providers=["akshare"],
+            derived_metrics={
+                "delivery_governance": {
+                    "state": "fresh_hit",
+                    "cached": True,
+                    "stale_served": False,
+                    "enrich_pending": False,
+                }
+            },
+        ),
+        raising=False,
+    )
+
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D10"])
+    sidecar_payload = json.loads(
+        (tmp_path / "runs" / result["run_id"] / "dimensions" / "D10_research_index.json").read_text(encoding="utf-8")
+    )
+
+    assert sidecar_payload["derived_metrics"]["delivery_governance"]["state"] == "fresh_hit"
+    assert sidecar_payload["derived_metrics"]["delivery_governance"]["cached"] is True
+    assert sidecar_payload["attempted_providers"] == []
+
 
 def test_run_collection_excludes_removed_sentiment_runtime_surfaces(tmp_path):
     result = run_collection("600519", root=tmp_path)

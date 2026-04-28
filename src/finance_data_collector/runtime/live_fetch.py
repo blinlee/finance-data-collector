@@ -10,10 +10,11 @@ from time import monotonic, perf_counter
 from contextlib import contextmanager
 from contextlib import redirect_stderr, redirect_stdout
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 from hashlib import sha1
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -39,6 +40,7 @@ from finance_data_collector.providers.jin10 import (
     fetch_jin10_xnews_detail,
     fetch_jin10_xnews_listing,
 )
+from finance_data_collector.settings import ARTIFACTS_ROOT
 
 _EASTMONEY_HEADERS = {
     "User-Agent": "Mozilla/5.0",
@@ -127,6 +129,7 @@ class D10RuntimePayload:
     uncertainty_flags: list[str]
     provider_attempts: list[ProviderAttempt]
     source_providers: list[str]
+    derived_metrics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,19 @@ class D17RuntimeBundle:
     global_inputs: dict[str, Any]
     provider_attempts: list[ProviderAttempt]
     source_providers: list[str]
+
+
+@dataclass(frozen=True)
+class RuntimeCachePolicy:
+    fresh_ttl_seconds: int
+    stale_ttl_seconds: int
+
+
+_RUNTIME_CACHE_VERSION = 1
+_RUNTIME_CACHE_SHARED_DIR = "runtime_cache"
+_D10_CACHE_POLICY = RuntimeCachePolicy(fresh_ttl_seconds=24 * 60 * 60, stale_ttl_seconds=3 * 24 * 60 * 60)
+_D12_ACTIONS_CACHE_POLICY = RuntimeCachePolicy(fresh_ttl_seconds=6 * 60 * 60, stale_ttl_seconds=24 * 60 * 60)
+_D12_EARNINGS_CACHE_POLICY = RuntimeCachePolicy(fresh_ttl_seconds=24 * 60 * 60, stale_ttl_seconds=3 * 24 * 60 * 60)
 
 
 _PROVIDER_RUNTIME_GUARDS: dict[str, dict[str, int]] = {
@@ -238,6 +254,153 @@ def _provider_runtime_slot(provider: str):
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _runtime_cache_key(namespace: str, target_context: TargetContext) -> str:
+    raw = "|".join(
+        [
+            namespace,
+            target_context.canonical_id,
+            target_context.symbol,
+            target_context.market.value,
+            target_context.asset_type.value,
+        ]
+    )
+    return sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _runtime_cache_path(namespace: str, target_context: TargetContext) -> Path:
+    safe_namespace = re.sub(r"[^a-z0-9_.-]+", "_", namespace.lower())
+    return ARTIFACTS_ROOT / "shared" / _RUNTIME_CACHE_SHARED_DIR / safe_namespace / f"{_runtime_cache_key(namespace, target_context)}.json"
+
+
+def _cache_age_seconds(cached_at: str | None, *, now: datetime | None = None) -> int | None:
+    if not cached_at:
+        return None
+    try:
+        cached_dt = datetime.fromisoformat(cached_at)
+    except ValueError:
+        return None
+    reference_now = now or datetime.now(timezone.utc)
+    if cached_dt.tzinfo is None:
+        cached_dt = cached_dt.replace(tzinfo=timezone.utc)
+    age = reference_now - cached_dt.astimezone(timezone.utc)
+    return max(0, int(age.total_seconds()))
+
+
+def _load_runtime_cache_entry(namespace: str, target_context: TargetContext) -> dict[str, Any] | None:
+    path = _runtime_cache_path(namespace, target_context)
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _write_runtime_cache_entry(
+    namespace: str,
+    target_context: TargetContext,
+    *,
+    payload: Any,
+    source_providers: list[str],
+    provider_attempts: list[ProviderAttempt],
+    cached_at: str | None = None,
+) -> None:
+    path = _runtime_cache_path(namespace, target_context)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cache_payload = {
+        "version": _RUNTIME_CACHE_VERSION,
+        "namespace": namespace,
+        "cache_key": _runtime_cache_key(namespace, target_context),
+        "cached_at": cached_at or _now_iso(),
+        "target_context": {
+            "canonical_id": target_context.canonical_id,
+            "symbol": target_context.symbol,
+            "market": target_context.market.value,
+            "asset_type": target_context.asset_type.value,
+        },
+        "payload": payload,
+        "source_providers": list(source_providers),
+        "provider_attempts": [attempt.model_dump(mode="json") for attempt in provider_attempts],
+    }
+    temp_path = path.with_name(f".{path.name}.tmp")
+    temp_path.write_text(json.dumps(cache_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temp_path.replace(path)
+
+
+def _runtime_cache_state(
+    namespace: str,
+    target_context: TargetContext,
+    *,
+    policy: RuntimeCachePolicy,
+) -> tuple[str, dict[str, Any] | None, int | None]:
+    entry = _load_runtime_cache_entry(namespace, target_context)
+    if entry is None:
+        return "miss", None, None
+    age_seconds = _cache_age_seconds(entry.get("cached_at"))
+    if age_seconds is None:
+        return "expired", entry, None
+    if age_seconds <= policy.fresh_ttl_seconds:
+        return "fresh", entry, age_seconds
+    if age_seconds <= max(policy.stale_ttl_seconds, policy.fresh_ttl_seconds):
+        return "stale", entry, age_seconds
+    return "expired", entry, age_seconds
+
+
+def _provider_provenance(provider: str) -> dict[str, Any]:
+    provider_governance = provider_governance_details(provider, allow_unknown=True)
+    return {
+        "provider_id": provider_governance.get("provider_id"),
+        "family_name": provider_governance.get("family_name"),
+        "provenance": provider_governance.get("provenance"),
+        "activation_policy": provider_governance.get("activation_policy"),
+    }
+
+
+def _cache_snapshot_attempt(provider: str, *, detail: str) -> ProviderAttempt:
+    return ProviderAttempt(
+        provider=provider,
+        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
+        attempted=False,
+        outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
+        detail=detail,
+    )
+
+
+def _cache_delivery_governance(
+    *,
+    provider: str,
+    policy: RuntimeCachePolicy,
+    state: str,
+    cache_age_seconds: int | None,
+    cached_at: str | None,
+    cached: bool,
+    stale_served: bool,
+    enrich_pending: bool,
+    refresh_on_demand_available: bool,
+    last_refresh_attempt: ProviderAttempt | None,
+) -> dict[str, Any]:
+    governance: dict[str, Any] = {
+        "policy": {
+            "fresh_ttl_seconds": policy.fresh_ttl_seconds,
+            "stale_ttl_seconds": max(policy.stale_ttl_seconds, policy.fresh_ttl_seconds),
+            "mode": "stale_while_revalidate",
+            "async_refresh_implemented": False,
+            "refresh_on_demand_available": refresh_on_demand_available,
+        },
+        "state": state,
+        "cached": cached,
+        "stale_served": stale_served,
+        "enrich_pending": enrich_pending,
+        "cache_age_seconds": cache_age_seconds,
+        "cached_at": cached_at,
+        "provider_provenance": _provider_provenance(provider),
+    }
+    if last_refresh_attempt is not None:
+        governance["last_refresh_attempt"] = last_refresh_attempt.model_dump(mode="json")
+    return governance
 
 
 def _attempt(provider: str, fetcher, *, detail: str, route: str | None = None) -> tuple[Any, ProviderAttempt]:
@@ -2139,7 +2302,11 @@ def _d10_top_topics(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10RuntimePayload:
+def fetch_a_share_d10_runtime_payload(
+    target_context: TargetContext,
+    *,
+    force_refresh: bool = False,
+) -> D10RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D10RuntimePayload(
             entries=[],
@@ -2152,13 +2319,90 @@ def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10Runti
             source_providers=[],
         )
 
+    cache_state, cache_entry, cache_age_seconds = _runtime_cache_state(
+        "d10_research_digest",
+        target_context,
+        policy=_D10_CACHE_POLICY,
+    )
+    if not force_refresh and cache_state in {"fresh", "stale"}:
+        cached_payload = dict(cache_entry.get("payload") or {}) if cache_entry is not None else {}
+        stale_served = cache_state == "stale"
+        uncertainty_flags = list(cached_payload.get("uncertainty_flags") or [])
+        if stale_served and "stale_cache_served" not in uncertainty_flags:
+            uncertainty_flags.append("stale_cache_served")
+        derived_metrics = dict(cached_payload.get("derived_metrics") or {})
+        derived_metrics["delivery_governance"] = _cache_delivery_governance(
+            provider="akshare",
+            policy=_D10_CACHE_POLICY,
+            state=f"{cache_state}_hit",
+            cache_age_seconds=cache_age_seconds,
+            cached_at=(cache_entry or {}).get("cached_at"),
+            cached=True,
+            stale_served=stale_served,
+            enrich_pending=stale_served,
+            refresh_on_demand_available=True,
+            last_refresh_attempt=None,
+        )
+        return D10RuntimePayload(
+            entries=list(cached_payload.get("entries") or []),
+            source_breakdown=list(cached_payload.get("source_breakdown") or []),
+            top_topics=list(cached_payload.get("top_topics") or []),
+            linked_d9_event_ids=list(cached_payload.get("linked_d9_event_ids") or []),
+            coverage_window=cached_payload.get("coverage_window"),
+            uncertainty_flags=uncertainty_flags,
+            provider_attempts=[
+                _cache_snapshot_attempt(
+                    "akshare",
+                    detail=(
+                        "served fresh cached D10 research digest snapshot"
+                        if cache_state == "fresh"
+                        else "served stale cached D10 research digest snapshot; async refresh not yet implemented"
+                    ),
+                )
+            ],
+            source_providers=list((cache_entry or {}).get("source_providers") or ["akshare"]),
+            derived_metrics=derived_metrics,
+        )
+
     research_entries, d10_attempt = _attempt(
         "akshare",
         lambda: _fetch_a_share_research_digest_entries(target_context),
         detail="AKShare Eastmoney research digest route executed",
+        route="d10_live_research_digest",
     )
     research_entries = research_entries or []
     uncertainty_flags = ["linked_d9_event_ids_unavailable"] if research_entries else []
+    derived_metrics = {
+        "delivery_governance": _cache_delivery_governance(
+            provider="akshare",
+            policy=_D10_CACHE_POLICY,
+            state="force_refresh" if force_refresh else ("live_refresh" if cache_state != "miss" else "cache_miss_live_refresh"),
+            cache_age_seconds=cache_age_seconds,
+            cached_at=_now_iso() if research_entries else (cache_entry or {}).get("cached_at"),
+            cached=False,
+            stale_served=False,
+            enrich_pending=False,
+            refresh_on_demand_available=True,
+            last_refresh_attempt=d10_attempt,
+        )
+    }
+    if research_entries:
+        _write_runtime_cache_entry(
+            "d10_research_digest",
+            target_context,
+            payload={
+                "entries": research_entries,
+                "source_breakdown": _d10_source_breakdown(research_entries),
+                "top_topics": _d10_top_topics(research_entries),
+                "linked_d9_event_ids": [],
+                "coverage_window": _d10_coverage_window(research_entries),
+                "uncertainty_flags": uncertainty_flags,
+                "derived_metrics": {},
+            },
+            source_providers=["akshare"],
+            provider_attempts=[d10_attempt],
+            cached_at=derived_metrics["delivery_governance"]["cached_at"],
+        )
     return D10RuntimePayload(
         entries=research_entries,
         source_breakdown=_d10_source_breakdown(research_entries),
@@ -2168,10 +2412,15 @@ def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10Runti
         uncertainty_flags=uncertainty_flags,
         provider_attempts=[d10_attempt],
         source_providers=["akshare"] if research_entries else [],
+        derived_metrics=derived_metrics,
     )
 
 
-def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12RuntimePayload:
+def fetch_a_share_d12_runtime_payload(
+    target_context: TargetContext,
+    *,
+    force_refresh: bool = False,
+) -> D12RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D12RuntimePayload(
             actions=[],
@@ -2185,20 +2434,139 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12Runti
             source_providers=[],
         )
 
-    actions, actions_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_actions(target_context),
-        detail="AKShare A-share corporate actions route executed",
+    action_cache_state, action_cache_entry, action_cache_age = _runtime_cache_state(
+        "d12_actions",
+        target_context,
+        policy=_D12_ACTIONS_CACHE_POLICY,
     )
-    earnings_calendar, earnings_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_earnings_calendar(target_context),
-        detail="AKShare A-share earnings calendar route executed",
+    earnings_cache_state, earnings_cache_entry, earnings_cache_age = _runtime_cache_state(
+        "d12_earnings_calendar",
+        target_context,
+        policy=_D12_EARNINGS_CACHE_POLICY,
     )
 
+    actions_attempts: list[ProviderAttempt] = []
+    earnings_attempts: list[ProviderAttempt] = []
+    cached_actions_payload = dict((action_cache_entry or {}).get("payload") or {})
+    cached_earnings_payload = dict((earnings_cache_entry or {}).get("payload") or {})
+    action_cached_at = (action_cache_entry or {}).get("cached_at")
+    earnings_cached_at = (earnings_cache_entry or {}).get("cached_at")
+
+    if not force_refresh and action_cache_state in {"fresh", "stale"}:
+        actions = list(cached_actions_payload.get("actions") or [])
+        actions_attempts.append(
+            _cache_snapshot_attempt(
+                "akshare",
+                detail=(
+                    "served fresh cached D12 actions snapshot"
+                    if action_cache_state == "fresh"
+                    else "served stale cached D12 actions snapshot; async refresh not yet implemented"
+                ),
+            )
+        )
+    else:
+        actions, actions_attempt = _attempt(
+            "akshare",
+            lambda: _fetch_a_share_actions(target_context),
+            detail="AKShare A-share corporate actions route executed",
+            route="d12_live_actions",
+        )
+        actions = actions or []
+        actions_attempts.append(actions_attempt)
+        if actions:
+            action_cached_at = _now_iso()
+            _write_runtime_cache_entry(
+                "d12_actions",
+                target_context,
+                payload={"actions": actions},
+                source_providers=["akshare"],
+                provider_attempts=[actions_attempt],
+                cached_at=action_cached_at,
+            )
+
+    if not force_refresh and earnings_cache_state in {"fresh", "stale"}:
+        earnings_calendar = dict(cached_earnings_payload.get("earnings_calendar") or {})
+        earnings_attempts.append(
+            _cache_snapshot_attempt(
+                "akshare",
+                detail=(
+                    "served fresh cached D12 earnings calendar snapshot"
+                    if earnings_cache_state == "fresh"
+                    else "served stale cached D12 earnings calendar snapshot; async refresh not yet implemented"
+                ),
+            )
+        )
+    else:
+        earnings_calendar, earnings_attempt = _attempt(
+            "akshare",
+            lambda: _fetch_a_share_earnings_calendar(target_context),
+            detail="AKShare A-share earnings calendar route executed",
+            route="d12_live_earnings_calendar",
+        )
+        earnings_calendar = earnings_calendar or {}
+        earnings_attempts.append(earnings_attempt)
+        if earnings_calendar:
+            earnings_cached_at = _now_iso()
+            _write_runtime_cache_entry(
+                "d12_earnings_calendar",
+                target_context,
+                payload={"earnings_calendar": earnings_calendar},
+                source_providers=["akshare"],
+                provider_attempts=[earnings_attempt],
+                cached_at=earnings_cached_at,
+            )
+
     trading_rules = _a_share_trading_rules(target_context)
+    next_report_date = (earnings_calendar or {}).get("next_disclosure_date")
     derived_metrics = {
-        "next_report_date": (earnings_calendar or {}).get("next_disclosure_date"),
+        "next_report_date": next_report_date,
+        "delivery_governance": {
+            "path_governance": {
+                "sync_path": "cache_or_live",
+                "stale_while_revalidate_enabled": True,
+                "async_refresh_implemented": False,
+            },
+            "blocks": {
+                "actions": _cache_delivery_governance(
+                    provider="akshare",
+                    policy=_D12_ACTIONS_CACHE_POLICY,
+                    state=(
+                        f"{action_cache_state}_hit"
+                        if not force_refresh and action_cache_state in {"fresh", "stale"}
+                        else ("force_refresh" if force_refresh else ("live_refresh" if action_cache_state != "miss" else "cache_miss_live_refresh"))
+                    ),
+                    cache_age_seconds=action_cache_age,
+                    cached_at=action_cached_at,
+                    cached=not force_refresh and action_cache_state in {"fresh", "stale"},
+                    stale_served=not force_refresh and action_cache_state == "stale",
+                    enrich_pending=not force_refresh and action_cache_state == "stale",
+                    refresh_on_demand_available=True,
+                    last_refresh_attempt=actions_attempts[-1] if actions_attempts and actions_attempts[-1].attempted else None,
+                ),
+                "earnings_calendar": _cache_delivery_governance(
+                    provider="akshare",
+                    policy=_D12_EARNINGS_CACHE_POLICY,
+                    state=(
+                        f"{earnings_cache_state}_hit"
+                        if not force_refresh and earnings_cache_state in {"fresh", "stale"}
+                        else ("force_refresh" if force_refresh else ("live_refresh" if earnings_cache_state != "miss" else "cache_miss_live_refresh"))
+                    ),
+                    cache_age_seconds=earnings_cache_age,
+                    cached_at=earnings_cached_at,
+                    cached=not force_refresh and earnings_cache_state in {"fresh", "stale"},
+                    stale_served=not force_refresh and earnings_cache_state == "stale",
+                    enrich_pending=not force_refresh and earnings_cache_state == "stale",
+                    refresh_on_demand_available=True,
+                    last_refresh_attempt=earnings_attempts[-1] if earnings_attempts and earnings_attempts[-1].attempted else None,
+                ),
+                "trading_rules": {
+                    "delivery_class": "local_governance_only",
+                    "cached": False,
+                    "enrich_pending": False,
+                    "provider_provenance": {"provider_id": None, "provenance": "local_governance_only"},
+                },
+            },
+        },
     }
     derived_metrics = {key: value for key, value in derived_metrics.items() if value is not None}
 
@@ -2211,7 +2579,7 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12Runti
         delivery_rules={},
         trading_rules=trading_rules,
         derived_metrics=derived_metrics,
-        provider_attempts=[actions_attempt, earnings_attempt],
+        provider_attempts=[*actions_attempts, *earnings_attempts],
         source_providers=["akshare"] if has_provider_payload else [],
     )
 

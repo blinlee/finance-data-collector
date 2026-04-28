@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
@@ -244,3 +244,60 @@ def test_fetch_a_share_d10_runtime_payload_uses_generic_d9_link_uncertainty(
 
     assert payload.linked_d9_event_ids == []
     assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
+
+
+def test_fetch_a_share_d10_runtime_payload_serves_stale_cache_snapshot_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+    tmp_path,
+) -> None:
+    monkeypatch.setattr(live_fetch, "ARTIFACTS_ROOT", tmp_path)
+    stale_cached_at = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+    live_fetch._write_runtime_cache_entry(
+        "d10_research_digest",
+        fake_a_share_equity,
+        payload={
+            "entries": [
+                {
+                    "report_id": "cached-rpt-001",
+                    "date": "2026-04-19",
+                    "institution": "开源证券",
+                    "rating": "买入",
+                    "title": "缓存研报快照",
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "provider_id": "akshare",
+                }
+            ],
+            "source_breakdown": [
+                {
+                    "source": "Eastmoney Data Center / 个股研报",
+                    "type": "research_report",
+                    "item_count": 1,
+                    "effective_item_count": 1,
+                }
+            ],
+            "top_topics": [],
+            "linked_d9_event_ids": [],
+            "coverage_window": {"start": "2026-04-19", "end": "2026-04-19"},
+            "uncertainty_flags": ["linked_d9_event_ids_unavailable"],
+            "derived_metrics": {},
+        },
+        source_providers=["akshare"],
+        provider_attempts=[],
+        cached_at=stale_cached_at,
+    )
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_a_share_research_digest_entries",
+        lambda _target_context: pytest.fail("stale cache snapshot should satisfy default D10 path"),
+    )
+
+    payload = live_fetch.fetch_a_share_d10_runtime_payload(fake_a_share_equity)
+
+    assert payload.entries[0]["report_id"] == "cached-rpt-001"
+    assert payload.provider_attempts[0].attempted is False
+    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable", "stale_cache_served"]
+    assert payload.derived_metrics["delivery_governance"]["state"] == "stale_hit"
+    assert payload.derived_metrics["delivery_governance"]["cached"] is True
+    assert payload.derived_metrics["delivery_governance"]["stale_served"] is True
+    assert payload.derived_metrics["delivery_governance"]["enrich_pending"] is True

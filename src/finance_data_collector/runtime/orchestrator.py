@@ -1617,6 +1617,7 @@ def _build_dimension_records(
         d10_linked_d9_event_ids = None
         d10_coverage_window = None
         d10_uncertainty_flags = None
+        d10_derived_metrics = None
         d10_attempted_providers = None
         d10_execution_truth = None
         if target_class == "a_share_equity" and d10_payload is not None:
@@ -1626,6 +1627,7 @@ def _build_dimension_records(
             d10_linked_d9_event_ids = getattr(d10_payload, "linked_d9_event_ids", None)
             d10_coverage_window = getattr(d10_payload, "coverage_window", None)
             d10_uncertainty_flags = getattr(d10_payload, "uncertainty_flags", None)
+            d10_derived_metrics = getattr(d10_payload, "derived_metrics", None)
             d10_attempted_providers = attempted_provider_ids(d10_payload.provider_attempts)
             d10_execution_truth = live_truth(
                 sources=d10_payload.source_providers,
@@ -1641,6 +1643,7 @@ def _build_dimension_records(
             top_topics=d10_top_topics,
             linked_d9_event_ids=d10_linked_d9_event_ids,
             coverage_window=d10_coverage_window,
+            derived_metrics=d10_derived_metrics,
             attempted_providers=d10_attempted_providers,
             uncertainty_flags=d10_uncertainty_flags,
         )
