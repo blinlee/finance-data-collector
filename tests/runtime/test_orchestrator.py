@@ -28,6 +28,13 @@ REMOVED_SENTIMENT_SIDECAR = REMOVED_SENTIMENT_DIMENSION + "_sentiment_scores.jso
 
 
 @pytest.fixture(autouse=True)
+def reset_live_fetch_runtime_state():
+    runtime_live_fetch.reset_runtime_provider_state()
+    yield
+    runtime_live_fetch.reset_runtime_provider_state()
+
+
+@pytest.fixture(autouse=True)
 def stub_runtime_fetches(monkeypatch):
     def available_attempt(provider: str, detail: str):
         return runtime_orchestrator.ProviderAttempt(
@@ -267,7 +274,24 @@ def stub_runtime_fetches(monkeypatch):
                 "start": "2026-04-16T09:30:00+00:00",
                 "end": "2026-04-19T09:30:00+00:00",
             },
-            "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
+            "derived_metrics": {
+                "global_risk_bias": "mixed",
+                "urgency_score": 0.71,
+                "path_governance": {"fast_path": "available", "enrich_path": "available"},
+                "delivery_governance": {
+                    "artifact_contract": {
+                        "dimension_id": "D16",
+                        "mode": "single_artifact_plus_enrich_governance",
+                        "separate_fast_path_artifact": False,
+                        "separate_enrich_artifact": False,
+                        "standard_run_artifacts": {
+                            "digest": "dimensions/D16_external_macro_geopolitical_context.md",
+                            "sidecar": "dimensions/D16_external_macro_events_index.json",
+                        },
+                        "reason": "V3 freezes D16 as one markdown digest plus one sidecar; fast/enrich split only changes execution staging, not artifact contract.",
+                    }
+                },
+            },
             "uncertainty_flags": ["cross-market transmission_still_evolving"],
         }
         global_inputs = {
@@ -456,6 +480,17 @@ def stub_runtime_fetches(monkeypatch):
             "derived_metrics": {
                 "global_risk_mode": "mixed",
                 "asia_open_pressure": "watch_usd_and_rates",
+                "path_governance": {"core_path": "available", "etf_enrich_path": "gated_before_enablement"},
+                "delivery_governance": {
+                    "artifact_contract": {
+                        "dimension_id": "D17",
+                        "mode": "single_artifact_plus_staged_enrich_governance",
+                        "separate_fast_path_artifact": False,
+                        "separate_enrich_artifact": False,
+                        "standard_run_artifacts": {"board": "dimensions/D17_global_regime_factor_board.json"},
+                        "reason": "V3 freezes D17 as one canonical board artifact; staged enrich only changes provider assembly inside the same mandatory-block contract.",
+                    }
+                },
             },
             "uncertainty_flags": ["cross_market_linkage_requires_human_synthesis"],
         }
@@ -546,6 +581,18 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
         "selected_provider": "yfinance",
         "fallback_used": False,
     }
+    assert packet["dimension_governance"]["D16"]["delivery_governance"]["artifact_contract"] == {
+        "dimension_id": "D16",
+        "mode": "single_artifact_plus_enrich_governance",
+        "separate_fast_path_artifact": False,
+        "separate_enrich_artifact": False,
+        "standard_run_artifacts": {
+            "digest": "dimensions/D16_external_macro_geopolitical_context.md",
+            "sidecar": "dimensions/D16_external_macro_events_index.json",
+        },
+        "reason": "V3 freezes D16 as one markdown digest plus one sidecar; fast/enrich split only changes execution staging, not artifact contract.",
+    }
+    assert packet["dimension_governance"]["D17"]["delivery_governance"]["artifact_contract"]["mode"] == "single_artifact_plus_staged_enrich_governance"
     assert snapshot["market_data"]["global_regime"]["fx_source_resolution"] == {
         "primary_provider": "akshare",
         "fallback_provider": "fred",
@@ -1299,6 +1346,7 @@ def test_runtime_helpers_support_explicit_rule_packet_selection(tmp_path):
 
     assert first_location["ref"] == f"runs/{first['run_id']}/rule_packets/technical_analyst.json"
     assert second_preview["preview"]["master_id"] == "fundamental_analyst"
+    assert second_preview["preview"]["dimension_governance"]["D16"]["delivery_governance"]["artifact_contract"]["mode"] == "single_artifact_plus_enrich_governance"
     assert "explicit allowlisted refs" in explanation["message"]
 
 
@@ -1336,6 +1384,8 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert packet["dimension_states"]["D16"] == "available"
     assert packet["dimension_coverages"]["D16"] == "available"
     assert packet["dimension_coverages"]["D17"] == "partial"
+    assert packet["dimension_governance"]["D16"]["path_governance"]["fast_path"] == "available"
+    assert packet["dimension_governance"]["D17"]["path_governance"]["etf_enrich_path"] == "gated_before_enablement"
     assert packet["sub_analyses"]["macro"]["global_regime"]["etf_flows_status"] != "gated_before_enablement"
 
     assert snapshot["market_data"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"

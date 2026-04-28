@@ -493,6 +493,16 @@ def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
             _collect_provider_ids(item, sink, seen)
 
 
+def collect_global_regime_provider_ids(*values: Any, include_local_derived: bool = False) -> list[str]:
+    providers: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        _collect_provider_ids(value, providers, seen)
+    if include_local_derived and "local_derived" not in seen:
+        providers.append("local_derived")
+    return providers
+
+
 def _block_has_payload(value: Any, *, ignored_keys: Sequence[str] = ()) -> bool:
     if isinstance(value, Mapping):
         ignored = set(ignored_keys)

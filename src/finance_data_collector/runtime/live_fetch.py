@@ -27,6 +27,7 @@ from finance_data_collector.providers.ah_public import (
     AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY,
 )
 from finance_data_collector.providers.base import ProviderRouteRole
+from finance_data_collector.providers.global_regime import collect_global_regime_provider_ids
 from finance_data_collector.providers.governance import provider_governance_details
 from finance_data_collector.providers.jin10 import (
     build_jin10_gated_attempt,
@@ -183,6 +184,12 @@ _PROVIDER_RUNTIME_GUARDS: dict[str, dict[str, int]] = {
 _PROVIDER_ACTIVE_COUNTS: dict[str, int] = {}
 _PROVIDER_LAST_FAILURE: dict[str, float] = {}
 _PROVIDER_LAST_FAILURE_REASON: dict[str, str] = {}
+
+
+def reset_runtime_provider_state() -> None:
+    _PROVIDER_ACTIVE_COUNTS.clear()
+    _PROVIDER_LAST_FAILURE.clear()
+    _PROVIDER_LAST_FAILURE_REASON.clear()
 
 
 class LiveFetchError(RuntimeError):
@@ -367,6 +374,23 @@ def _cache_snapshot_attempt(provider: str, *, detail: str) -> ProviderAttempt:
         outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
         detail=detail,
     )
+
+
+def _artifact_contract_governance(
+    *,
+    dimension_id: str,
+    mode: str,
+    standard_run_artifacts: dict[str, str],
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "dimension_id": dimension_id,
+        "mode": mode,
+        "separate_fast_path_artifact": False,
+        "separate_enrich_artifact": False,
+        "standard_run_artifacts": dict(standard_run_artifacts),
+        "reason": reason,
+    }
 
 
 def _cache_delivery_governance(
@@ -3666,6 +3690,17 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
                 "fast_path": ProviderAttemptOutcome.AVAILABLE.value if events or macro_releases or policy_risk_events or holiday_context else ProviderAttemptOutcome.INSUFFICIENT.value,
                 "enrich_path": ProviderAttemptOutcome.NOT_ATTEMPTED.value,
             },
+            "delivery_governance": {
+                "artifact_contract": _artifact_contract_governance(
+                    dimension_id="D16",
+                    mode="single_artifact_plus_enrich_governance",
+                    standard_run_artifacts={
+                        "digest": "dimensions/D16_external_macro_geopolitical_context.md",
+                        "sidecar": "dimensions/D16_external_macro_events_index.json",
+                    },
+                    reason="V3 freezes D16 as one markdown digest plus one sidecar; fast/enrich split only changes execution staging, not artifact contract.",
+                )
+            },
         },
         "uncertainty_flags": uncertainty_flags,
         "source_providers": ["jin10_public_macro"],
@@ -3957,44 +3992,6 @@ def _provider_id(value: Any) -> str | None:
     return normalized or None
 
 
-def _append_provider_id(value: Any, sink: list[str], seen: set[str]) -> None:
-    provider = _provider_id(value)
-    if provider is None or provider in seen:
-        return
-    seen.add(provider)
-    sink.append(provider)
-
-
-def _append_provider_ids_from_metadata(value: Any, sink: list[str], seen: set[str]) -> None:
-    if isinstance(value, dict):
-        for key in ("primary_provider", "selected_provider", "fallback_provider"):
-            _append_provider_id(value.get(key), sink, seen)
-        fallback_providers = value.get("fallback_providers")
-        if isinstance(fallback_providers, list):
-            for provider in fallback_providers:
-                _append_provider_id(provider, sink, seen)
-        for provider in value.values():
-            _append_provider_id(provider, sink, seen)
-        return
-    if isinstance(value, list):
-        for provider in value:
-            _append_provider_id(provider, sink, seen)
-
-
-def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
-    if isinstance(value, dict):
-        _append_provider_id(value.get("provider"), sink, seen)
-        _append_provider_ids_from_metadata(value.get("field_provenance"), sink, seen)
-        _append_provider_ids_from_metadata(value.get("provider_resolution"), sink, seen)
-        _append_provider_ids_from_metadata(value.get("source_resolution"), sink, seen)
-        for child in value.values():
-            _collect_provider_ids(child, sink, seen)
-        return
-    if isinstance(value, list):
-        for item in value:
-            _collect_provider_ids(item, sink, seen)
-
-
 def _field_provenance_for_price_like(price_like: dict[str, Any], *, provider: str | None) -> dict[str, str]:
     if provider is None:
         return {}
@@ -4264,14 +4261,16 @@ def _derive_global_metrics(global_inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def _global_input_providers(global_inputs: dict[str, Any]) -> list[str]:
-    providers: list[str] = []
-    seen: set[str] = set()
-
-    for block_name in ("equity_indices", "index_futures", "commodities", "etf_flows", "fx", "rates", "volatility"):
-        _collect_provider_ids(global_inputs.get(block_name), providers, seen)
-
-    _append_provider_id("local_derived", providers, seen)
-    return providers
+    return collect_global_regime_provider_ids(
+        global_inputs.get("equity_indices"),
+        global_inputs.get("index_futures"),
+        global_inputs.get("commodities"),
+        global_inputs.get("etf_flows"),
+        global_inputs.get("fx"),
+        global_inputs.get("rates"),
+        global_inputs.get("volatility"),
+        include_local_derived=True,
+    )
 
 def _default_d16_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     observed_at = datetime.now(timezone.utc)
@@ -4293,6 +4292,17 @@ def _default_d16_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
             "path_governance": {
                 "fast_path": ProviderAttemptOutcome.INSUFFICIENT.value,
                 "enrich_path": ProviderAttemptOutcome.NOT_ATTEMPTED.value,
+            },
+            "delivery_governance": {
+                "artifact_contract": _artifact_contract_governance(
+                    dimension_id="D16",
+                    mode="single_artifact_plus_enrich_governance",
+                    standard_run_artifacts={
+                        "digest": "dimensions/D16_external_macro_geopolitical_context.md",
+                        "sidecar": "dimensions/D16_external_macro_events_index.json",
+                    },
+                    reason="V3 freezes D16 as one markdown digest plus one sidecar; fast/enrich split only changes execution staging, not artifact contract.",
+                )
             },
         },
         "attempted_providers": ["jin10_public_macro"],
@@ -4414,6 +4424,14 @@ def fetch_d17_runtime_bundle(target_context: TargetContext) -> D17RuntimeBundle:
     derived_metrics["path_governance"] = {
         "core_path": ProviderAttemptOutcome.AVAILABLE.value if _global_input_providers(global_inputs) else ProviderAttemptOutcome.INSUFFICIENT.value,
         "etf_enrich_path": ProviderAttemptOutcome.GATED_BEFORE_ENABLEMENT.value,
+    }
+    derived_metrics["delivery_governance"] = {
+        "artifact_contract": _artifact_contract_governance(
+            dimension_id="D17",
+            mode="single_artifact_plus_staged_enrich_governance",
+            standard_run_artifacts={"board": "dimensions/D17_global_regime_factor_board.json"},
+            reason="V3 freezes D17 as one canonical board artifact; staged enrich only changes provider assembly inside the same mandatory-block contract.",
+        )
     }
     global_inputs["derived_metrics"] = derived_metrics
 

@@ -1430,6 +1430,7 @@ def _build_rule_packet(
         dimension_states=truth["dimension_states"],
         dimension_coverages=truth["dimension_coverages"],
         dimension_messages=truth["dimension_messages"],
+        dimension_governance=truth["dimension_governance"],
         uncertainty_flags=truth["uncertainty_flags"],
         missing_data_flags=truth["missing_data_flags"],
     )
@@ -2057,6 +2058,9 @@ def _rule_packet_preview(payload: dict[str, Any]) -> dict[str, Any]:
         "run_scope_ref": payload.get("run_scope_ref"),
         "input_refs": payload["input_refs"],
         "dimension_states": payload.get("dimension_states", {}),
+        "dimension_coverages": payload.get("dimension_coverages", {}),
+        "dimension_messages": payload.get("dimension_messages", {}),
+        "dimension_governance": payload.get("dimension_governance", {}),
         "uncertainty_flags": payload.get("uncertainty_flags", []),
         "missing_data_flags": payload.get("missing_data_flags", []),
     }
@@ -2110,6 +2114,7 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
             "dimension_id": entry["dimension_id"],
             "ref": None,
             "preview": {
+                "coverage_status": entry.get("coverage_status"),
                 "runtime_state": entry["runtime_state"],
                 "runtime_mode": entry.get("runtime_mode"),
                 "delivery_class": entry["delivery_class"],
@@ -2201,6 +2206,7 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "planned_ref": entry.get("planned_ref"),
             "planned_path": entry.get("planned_path"),
             "message": entry["message"],
+            "coverage_status": entry.get("coverage_status"),
             "runtime_state": entry["runtime_state"],
             "runtime_mode": entry.get("runtime_mode"),
             "applicability_code": entry["applicability_code"],

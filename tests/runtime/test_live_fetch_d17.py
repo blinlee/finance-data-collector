@@ -13,6 +13,16 @@ from finance_data_collector.runtime.live_fetch import (
 )
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def reset_live_fetch_runtime_state() -> None:
+    live_fetch.reset_runtime_provider_state()
+    yield
+    live_fetch.reset_runtime_provider_state()
+
+
 def test_frame_pick_prefers_exact_code_for_sp500_over_broad_token_match() -> None:
     frame = pd.DataFrame(
         [
