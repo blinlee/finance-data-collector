@@ -1871,7 +1871,9 @@ def run_collection(
     stage_order.append("resolve")
 
     with runtime_artifact_root(root):
-        with runtime_profile_sink(lambda event: runtime_profile_events.append({**event, "dimension_id": None})):
+        with runtime_profile_sink(
+            lambda event: runtime_profile_events.append({"dimension_id": event.get("dimension_id"), **event})
+        ):
             records, payloads = _build_dimension_records(
                 layout,
                 normalized=normalized,
@@ -1884,20 +1886,21 @@ def run_collection(
     built_records = list(records)
     built_dimensions = {record.dimension_id for record in built_records}
     for event in runtime_profile_events:
-        if event["dimension_id"] is None:
-            detail = event["route"]
-            if "jin10_macro" in detail:
-                event["dimension_id"] = "D16"
-            elif any(token in detail for token in ("yfinance", "fred", "etf", "global", "_fetch_akshare_bundle")):
-                event["dimension_id"] = "D17"
-            elif any(token in detail for token in ("bid_ask", "halt_rows", "spot_snapshot")):
-                event["dimension_id"] = "D1"
-            elif "price_window" in detail:
-                event["dimension_id"] = "D2"
-            elif detail.startswith("_fetch_a_share_") and "research" in detail:
-                event["dimension_id"] = "D10"
-            else:
-                event["dimension_id"] = next(iter(built_dimensions), None)
+        if event["dimension_id"] is not None:
+            continue
+        detail = event["route"]
+        if "jin10_macro" in detail:
+            event["dimension_id"] = "D16"
+        elif any(token in detail for token in ("yfinance", "fred", "etf", "global", "_fetch_akshare_bundle")):
+            event["dimension_id"] = "D17"
+        elif any(token in detail for token in ("bid_ask", "halt_rows", "spot_snapshot")):
+            event["dimension_id"] = "D1"
+        elif "price_window" in detail:
+            event["dimension_id"] = "D2"
+        elif detail.startswith("_fetch_a_share_") and "research" in detail:
+            event["dimension_id"] = "D10"
+        else:
+            event["dimension_id"] = next(iter(built_dimensions), None)
     _persist_runtime_profile(
         layout,
         generated_at=generated_at,

@@ -22,8 +22,7 @@ def runner() -> CliRunner:
     return CliRunner()
 
 
-@pytest.fixture()
-def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
+def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
     def available_attempt(provider: str, detail: str):
         return runtime_orchestrator.ProviderAttempt(
             provider=provider,
@@ -34,7 +33,7 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
         )
 
     def fake_d1_payload(target_context):
-        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
             return runtime_live_fetch.D1RuntimePayload(
                 quote={},
                 orderbook_lite={},
@@ -65,8 +64,6 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
                 "best_ask": 1688.1,
             },
             trading_status={
-                "market_status": "trading",
-                "session_phase": "continuous_auction",
                 "is_halted": False,
                 "tradable": True,
                 "limit_state": "normal",
@@ -107,10 +104,22 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
             },
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
-            shareholder_changes=[{"holder_name": "Test Holder"}],
-            pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
-            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
+            shareholder_changes=[],
+            pledge={"pledged_share_pct_of_total": 0.0},
+            seat_or_structure_meta={},
+            derived_metrics={
+                "populated_block_count": 5,
+                "expected_block_count": 7,
+                "provider_backed_block_count": 4,
+                "path_governance": {"sync_path": "available", "enrich_path": "not_attempted"},
+                "delivery_governance": {
+                    "coverage_status_mapping": {"internal_partial": "source_gap"},
+                    "block_delivery": {
+                        "shareholder_changes": {"delivery_class": "enrich", "enrich_pending": True},
+                        "seat_or_structure_meta": {"delivery_class": "enrich", "enrich_pending": True},
+                    },
+                },
+            },
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
         )
@@ -215,6 +224,13 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
+
+
+@pytest.fixture(autouse=True)
+def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
+    if request.node.get_closest_marker("live_provider_smoke") is not None:
+        return
+    _install_stub_runtime_fetches(monkeypatch)
 
 
 def test_project_skill_assets_exist():
@@ -394,6 +410,18 @@ def test_cli_run_supports_dimension_scoped_execution(runner: CliRunner, tmp_path
     status_result = runner.invoke(app, ["status", payload["run_id"], "--out", str(tmp_path)])
     status_payload = json.loads(status_result.stdout)
     assert set(status_payload["dimension_matrix"]) == {"D1"}
+
+
+@pytest.mark.live_provider_smoke
+@pytest.mark.skipif(os.getenv("FDC_ENABLE_LIVE_SMOKE") != "1", reason="live-provider smoke is opt-in")
+def test_cli_run_live_provider_smoke_isolated_from_default_acceptance(runner: CliRunner, tmp_path):
+    result = runner.invoke(app, ["run", "600519", "--dimension", "D1", "--out", str(tmp_path)])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["artifact_count"] == 1
+    assert payload["selected_dimensions"] == ["D1"]
+    assert payload["runtime_profile_ref"].endswith("runtime_profile.json")
 
 
 @pytest.mark.parametrize(

@@ -1788,6 +1788,89 @@ def test_run_collection_persists_structured_runtime_profile_events(tmp_path, mon
     assert all("error_type" in event for event in profile["events"])
 
 
+def test_run_collection_persists_d10_cache_hit_runtime_profile_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D1 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D12 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", runtime_live_fetch.fetch_a_share_d10_runtime_payload)
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_a_share_research_digest_entries",
+        lambda _target_context: [
+            {
+                "report_id": "cache-rpt-001",
+                "date": "2026-04-21",
+                "institution": "开源证券",
+                "rating": "买入",
+                "title": "缓存命中测试",
+                "source": "Eastmoney Data Center / 个股研报",
+                "provider_id": "akshare",
+            }
+        ],
+    )
+
+    run_collection("600519", root=tmp_path, selected_dimensions=["D10"])
+    second = run_collection("600519", root=tmp_path, selected_dimensions=["D10"])
+    profile = json.loads((tmp_path / second["runtime_profile_ref"]).read_text(encoding="utf-8"))
+
+    assert profile["events"] == [
+        {
+            "provider": "akshare",
+            "route": "d10_cache_research_digest",
+            "outcome": "fresh_hit",
+            "elapsed_ms": 0,
+            "error_type": None,
+            "dimension_id": "D10",
+        }
+    ]
+
+
+
+def test_run_collection_persists_d12_cache_hit_runtime_profile_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D1 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D10 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", runtime_live_fetch.fetch_a_share_d12_runtime_payload)
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_a_share_actions",
+        lambda _target_context: [{"action_type": "dividend", "effective_date": "2026-04-20"}],
+    )
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_a_share_earnings_calendar",
+        lambda _target_context: {"schedule": [{"date": "2026-04-30", "period": "2026Q1"}]},
+    )
+
+    run_collection("600519", root=tmp_path, selected_dimensions=["D12"])
+    second = run_collection("600519", root=tmp_path, selected_dimensions=["D12"])
+    profile = json.loads((tmp_path / second["runtime_profile_ref"]).read_text(encoding="utf-8"))
+
+    assert profile["events"] == [
+        {
+            "provider": "akshare",
+            "route": "d12_cache_actions",
+            "outcome": "fresh_hit",
+            "elapsed_ms": 0,
+            "error_type": None,
+            "dimension_id": "D12",
+        },
+        {
+            "provider": "akshare",
+            "route": "d12_cache_earnings_calendar",
+            "outcome": "fresh_hit",
+            "elapsed_ms": 0,
+            "error_type": None,
+            "dimension_id": "D12",
+        },
+    ]
+
+
+
 def test_runtime_cache_scopes_to_run_root(tmp_path, monkeypatch):
     root_a = tmp_path / "root-a"
     root_b = tmp_path / "root-b"

@@ -209,18 +209,39 @@ def runtime_profile_sink(callback):
         _PROFILE_SINK.reset(token)
 
 
-def _emit_profile_event(*, provider: str, route: str, outcome: str, elapsed_ms: int, error_type: str | None) -> None:
+def _emit_profile_event(
+    *,
+    provider: str,
+    route: str,
+    outcome: str,
+    elapsed_ms: int,
+    error_type: str | None,
+    dimension_id: str | None = None,
+) -> None:
     sink = _PROFILE_SINK.get()
     if sink is None:
         return
-    sink(
-        {
-            "provider": provider,
-            "route": route,
-            "outcome": outcome,
-            "elapsed_ms": elapsed_ms,
-            "error_type": error_type,
-        }
+    event = {
+        "provider": provider,
+        "route": route,
+        "outcome": outcome,
+        "elapsed_ms": elapsed_ms,
+        "error_type": error_type,
+    }
+    if dimension_id is not None:
+        event["dimension_id"] = dimension_id
+    sink(event)
+
+
+
+def _emit_cache_profile_event(*, provider: str, route: str, state: str, dimension_id: str) -> None:
+    _emit_profile_event(
+        provider=provider,
+        route=route,
+        outcome=state,
+        elapsed_ms=0,
+        error_type=None,
+        dimension_id=dimension_id,
     )
 
 
@@ -2363,6 +2384,12 @@ def fetch_a_share_d10_runtime_payload(
         policy=_D10_CACHE_POLICY,
     )
     if not force_refresh and cache_state in {"fresh", "stale"}:
+        _emit_cache_profile_event(
+            provider="akshare",
+            route="d10_cache_research_digest",
+            state=f"{cache_state}_hit",
+            dimension_id="D10",
+        )
         cached_payload = dict(cache_entry.get("payload") or {}) if cache_entry is not None else {}
         stale_served = cache_state == "stale"
         uncertainty_flags = list(cached_payload.get("uncertainty_flags") or [])
@@ -2491,6 +2518,12 @@ def fetch_a_share_d12_runtime_payload(
     earnings_cached_at = (earnings_cache_entry or {}).get("cached_at")
 
     if not force_refresh and action_cache_state in {"fresh", "stale"}:
+        _emit_cache_profile_event(
+            provider="akshare",
+            route="d12_cache_actions",
+            state=f"{action_cache_state}_hit",
+            dimension_id="D12",
+        )
         actions = list(cached_actions_payload.get("actions") or [])
         actions_attempts.append(
             _cache_snapshot_attempt(
@@ -2523,6 +2556,12 @@ def fetch_a_share_d12_runtime_payload(
             )
 
     if not force_refresh and earnings_cache_state in {"fresh", "stale"}:
+        _emit_cache_profile_event(
+            provider="akshare",
+            route="d12_cache_earnings_calendar",
+            state=f"{earnings_cache_state}_hit",
+            dimension_id="D12",
+        )
         earnings_calendar = dict(cached_earnings_payload.get("earnings_calendar") or {})
         earnings_attempts.append(
             _cache_snapshot_attempt(
