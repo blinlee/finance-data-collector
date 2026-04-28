@@ -3539,7 +3539,6 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
     holiday_context: list[dict[str, Any]] = []
     background_explainers: list[dict[str, Any]] = []
     uncertainty_flags: list[str] = []
-    jiedu_partial = False
 
     calendar_rows = _dedupe_jin10_rows(
         [row for date_str in window_dates for row in fetch_jin10_calendar(date_str)[:8]],
@@ -3555,39 +3554,27 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
         summary = _text_blob(f"actual={actual}" if actual else None, f"forecast={forecast}" if forecast else None)
         data_id = row.get("data_id") or row.get("id")
         evidence_refs = [f"jin10://calendar/{data_id}"] if data_id else []
-        if data_id:
-            try:
-                jiedu_payload = fetch_jin10_jiedu(data_id)
-            except Exception:
-                jiedu_partial = True
-            else:
-                jiedu_summary = _text_blob(
-                    jiedu_payload.get("paraphrase"),
-                    jiedu_payload.get("impact"),
-                    jiedu_payload.get("concern"),
-                    jiedu_payload.get("method"),
-                )
-                if jiedu_summary:
-                    summary = _text_blob(summary, jiedu_summary)
-                evidence_refs.append(f"jin10://jiedu/{data_id}")
+        macro_release_index = len(macro_releases)
         macro_releases.append(
             {
                 "text": title if not summary else f"{title} | {summary}",
                 "event_time": row.get("pub_time") or row.get("time") or row.get("public_time"),
             }
         )
-        events.append(
-            _d16_event(
-                event_id=f"jin10-calendar-{data_id or len(events)+1}",
-                title=title,
-                source="jin10_calendar",
-                event_time=row.get("pub_time") or row.get("time") or row.get("public_time"),
-                region=_region_from_text(row.get("country"), title),
-                category="macro_release",
-                summary=summary or None,
-                evidence_refs=evidence_refs,
-            )
+        calendar_event = _d16_event(
+            event_id=f"jin10-calendar-{data_id or len(events)+1}",
+            title=title,
+            source="jin10_calendar",
+            event_time=row.get("pub_time") or row.get("time") or row.get("public_time"),
+            region=_region_from_text(row.get("country"), title),
+            category="macro_release",
+            summary=summary or None,
+            evidence_refs=evidence_refs,
         )
+        if data_id:
+            calendar_event["jin10_calendar_data_id"] = str(data_id)
+            calendar_event["macro_release_index"] = macro_release_index
+        events.append(calendar_event)
 
     event_rows = _dedupe_jin10_rows(
         [row for date_str in window_dates for row in fetch_jin10_events(date_str)[:8]],
@@ -3648,9 +3635,6 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
         )
         if len(events) >= 12:
             break
-
-    if jiedu_partial:
-        uncertainty_flags.append("jin10_jiedu_partial")
 
     try:
         holiday_payload = fetch_jin10_holidays()
@@ -3713,7 +3697,17 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
                         "sidecar": "dimensions/D16_external_macro_events_index.json",
                     },
                     reason="V3 freezes D16 as one markdown digest plus one sidecar; fast/enrich split only changes execution staging, not artifact contract.",
-                )
+                ),
+                "blocks": {
+                    "calendar_jiedu": {
+                        "delivery_class": "enrich",
+                        "enrich_pending": any(event.get("jin10_calendar_data_id") for event in events),
+                    },
+                    "background_explainers": {
+                        "delivery_class": "enrich",
+                        "enrich_pending": True,
+                    },
+                },
             },
         },
         "uncertainty_flags": uncertainty_flags,
@@ -3724,8 +3718,42 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
 
 def _enrich_d16_macro_bundle_with_xnews(bundle: dict[str, Any]) -> dict[str, Any]:
     enriched = dict(bundle)
-    events = list(enriched.get("events") or [])
+    events = [dict(event) for event in enriched.get("events") or []]
+    macro_releases = [dict(item) for item in enriched.get("macro_releases") or []]
     background_explainers = list(enriched.get("background_explainers") or [])
+    uncertainty_flags = list(enriched.get("uncertainty_flags") or [])
+    jiedu_completed = True
+
+    for event in events:
+        data_id = event.get("jin10_calendar_data_id")
+        if not data_id:
+            continue
+        if any(str(ref).startswith("jin10://jiedu/") for ref in event.get("evidence_refs") or []):
+            continue
+        try:
+            jiedu_payload = fetch_jin10_jiedu(data_id)
+        except Exception:
+            jiedu_completed = False
+            continue
+        jiedu_summary = _text_blob(
+            jiedu_payload.get("paraphrase"),
+            jiedu_payload.get("impact"),
+            jiedu_payload.get("concern"),
+            jiedu_payload.get("method"),
+        )
+        if jiedu_summary:
+            event["summary"] = _text_blob(event.get("summary"), jiedu_summary)
+        evidence_refs = list(event.get("evidence_refs") or [])
+        evidence_refs.append(f"jin10://jiedu/{data_id}")
+        event["evidence_refs"] = evidence_refs
+        macro_release_index = event.get("macro_release_index")
+        if isinstance(macro_release_index, int) and 0 <= macro_release_index < len(macro_releases) and jiedu_summary:
+            macro_entry = dict(macro_releases[macro_release_index])
+            macro_entry["text"] = _text_blob(macro_entry.get("text"), jiedu_summary)
+            macro_releases[macro_release_index] = macro_entry
+
+    if not jiedu_completed and "jin10_jiedu_partial" not in uncertainty_flags:
+        uncertainty_flags.append("jin10_jiedu_partial")
 
     listing = fetch_jin10_xnews_listing(section_id=53, page=1)
     for item in listing[:3]:
@@ -3754,7 +3782,9 @@ def _enrich_d16_macro_bundle_with_xnews(bundle: dict[str, Any]) -> dict[str, Any
         )
 
     enriched["events"] = events
+    enriched["macro_releases"] = macro_releases[:6]
     enriched["background_explainers"] = background_explainers[:3]
+    enriched["uncertainty_flags"] = uncertainty_flags
     enriched["source_breakdown"] = _d16_source_breakdown(events)
     enriched["top_topics"] = _d16_top_topics(events)
     derived_metrics = dict(enriched.get("derived_metrics") or {})
@@ -3764,6 +3794,20 @@ def _enrich_d16_macro_bundle_with_xnews(bundle: dict[str, Any]) -> dict[str, Any
     path_governance["fast_path"] = path_governance.get("fast_path") or ProviderAttemptOutcome.AVAILABLE.value
     path_governance["enrich_path"] = ProviderAttemptOutcome.AVAILABLE.value
     derived_metrics["path_governance"] = path_governance
+    delivery_governance = dict(derived_metrics.get("delivery_governance") or {})
+    blocks = dict(delivery_governance.get("blocks") or {})
+    if "calendar_jiedu" in blocks:
+        blocks["calendar_jiedu"] = {
+            **dict(blocks["calendar_jiedu"]),
+            "enrich_pending": not jiedu_completed,
+        }
+    if "background_explainers" in blocks:
+        blocks["background_explainers"] = {
+            **dict(blocks["background_explainers"]),
+            "enrich_pending": False,
+        }
+    delivery_governance["blocks"] = blocks
+    derived_metrics["delivery_governance"] = delivery_governance
     enriched["derived_metrics"] = derived_metrics
     return enriched
 

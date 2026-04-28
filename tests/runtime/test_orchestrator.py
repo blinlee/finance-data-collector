@@ -1025,6 +1025,7 @@ def test_run_collection_passes_d10_cache_governance_into_sidecar(tmp_path, monke
         (tmp_path / "runs" / result["run_id"] / "dimensions" / "D10_research_index.json").read_text(encoding="utf-8")
     )
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D10"]
+    location = locate_artifact(tmp_path, result["run_id"], "D10")
     preview = read_artifact(tmp_path, result["run_id"], "D10")
     explanation = explain_artifact(tmp_path, result["run_id"], "D10")
 
@@ -1036,9 +1037,17 @@ def test_run_collection_passes_d10_cache_governance_into_sidecar(tmp_path, monke
     assert status["attempted_providers"] == []
     assert status["source_providers"] == ["akshare"]
     assert status["governance"]["delivery_governance"]["state"] == "fresh_hit"
+    assert location["ref"].endswith("D10_research_index.json")
+    assert location["digest_ref"].endswith("D10_research_digest.md")
+    assert preview["ref"].endswith("D10_research_index.json")
+    assert preview["digest_ref"].endswith("D10_research_digest.md")
     assert preview["preview"]["coverage_status"] == "available"
+    assert preview["preview"]["entry_count"] == 1
     assert preview["preview"]["governance"]["delivery_governance"]["state"] == "fresh_hit"
     assert explanation["runtime_state"] == "available"
+    assert explanation["ref"].endswith("D10_research_index.json")
+    assert explanation["digest_ref"].endswith("D10_research_digest.md")
+    assert "structured sidecar first" in explanation["message"]
 
 
 def test_run_collection_surfaces_cached_d12_blocks_as_partial_runtime_truth(tmp_path, monkeypatch):
@@ -1589,6 +1598,108 @@ def test_run_collection_can_limit_execution_to_selected_dimensions(tmp_path, mon
     assert set(status["dimension_matrix"]) == {"D1"}
     assert status["coverage_summary"]["dimensions"]["D1"] in {"available", "partial"}
     assert (tmp_path / result["runtime_profile_ref"]).exists()
+
+
+def test_selected_d16_run_stays_dimension_scoped_and_prefers_sidecar_control_plane(tmp_path, monkeypatch):
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="jin10_public_macro",
+        route_role="mainline_public",
+        attempted=True,
+        outcome="available",
+        detail="Jin10 D16 route executed",
+    )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("shared external bundle should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d17_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("D17 bundle should not run"))
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_d16_runtime_bundle",
+        lambda target_context: runtime_live_fetch.D16RuntimeBundle(
+            macro_bundle={
+                **runtime_orchestrator._representative_macro_bundle(target_context),
+                "events": [
+                    {
+                        "event_id": "macro-001",
+                        "title": "Fed guidance",
+                        "source": "jin10_calendar",
+                        "event_time": "2026-04-19T02:00:00+00:00",
+                        "category": "macro_release",
+                        "summary": "Fed held rates steady.",
+                        "evidence_refs": ["jin10://calendar/macro-001", "jin10://jiedu/macro-001"],
+                    }
+                ],
+                "macro_releases": [{"text": "Fed guidance | held rates steady", "event_time": "2026-04-19T02:00:00+00:00"}],
+                "source_breakdown": [{"source": "jin10_calendar", "type": "macro_release", "item_count": 1, "effective_item_count": 1}],
+                "top_topics": [{"topic": "Fed guidance", "topic_scope": "market_wide", "stance": "neutral_or_mixed", "mention_count": 1}],
+                "coverage_window": {"start": "2026-04-16T09:30:00+00:00", "end": "2026-04-19T09:30:00+00:00"},
+                "derived_metrics": {
+                    "path_governance": {"fast_path": "available", "enrich_path": "available"},
+                    "delivery_governance": {"artifact_contract": {"mode": "single_artifact_plus_enrich_governance"}},
+                },
+                "uncertainty_flags": ["linked_d9_event_ids_unavailable_d9_digest"],
+            },
+            provider_attempts=[attempted],
+            source_providers=["jin10_public_macro"],
+        ),
+    )
+
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D16"])
+    status = status_for_run(result["run_id"], root=tmp_path)
+    location = locate_artifact(tmp_path, result["run_id"], "D16")
+    preview = read_artifact(tmp_path, result["run_id"], "D16")
+    explanation = explain_artifact(tmp_path, result["run_id"], "D16")
+
+    assert result["selected_dimensions"] == ["D16"]
+    assert set(status["dimension_matrix"]) == {"D16"}
+    assert location["ref"].endswith("D16_external_macro_events_index.json")
+    assert location["digest_ref"].endswith("D16_external_macro_geopolitical_context.md")
+    assert preview["ref"].endswith("D16_external_macro_events_index.json")
+    assert preview["digest_ref"].endswith("D16_external_macro_geopolitical_context.md")
+    assert preview["preview"]["entry_count"] == 1
+    assert explanation["ref"].endswith("D16_external_macro_events_index.json")
+    assert explanation["digest_ref"].endswith("D16_external_macro_geopolitical_context.md")
+
+
+
+def test_selected_d17_run_stays_dimension_scoped(tmp_path, monkeypatch):
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="yfinance",
+        route_role="mainline_public",
+        attempted=True,
+        outcome="available",
+        detail="YFinance D17 route executed",
+    )
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("shared external bundle should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d16_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("D16 bundle should not run"))
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_d17_runtime_bundle",
+        lambda target_context: runtime_live_fetch.D17RuntimeBundle(
+            global_inputs={
+                **runtime_orchestrator._representative_global_inputs(target_context),
+                "equity_indices": [],
+                "index_futures": [],
+                "volatility": {"vix": {}, "vix_backup": {}},
+                "fx": {},
+                "rates": {},
+                "commodities": [],
+                "etf_flows": [],
+                "provider_stack": ["yfinance", "local_derived"],
+                "derived_metrics": {"path_governance": {"core_path": "available", "etf_enrich_path": "gated_before_enablement"}},
+                "uncertainty_flags": [],
+            },
+            provider_attempts=[attempted],
+            source_providers=["yfinance"],
+        ),
+    )
+
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D17"])
+    status = status_for_run(result["run_id"], root=tmp_path)
+
+    assert result["selected_dimensions"] == ["D17"]
+    assert set(status["dimension_matrix"]) == {"D17"}
+
 
 
 def test_dimension_scoped_run_status_and_read_stay_artifact_index_first(tmp_path, monkeypatch):

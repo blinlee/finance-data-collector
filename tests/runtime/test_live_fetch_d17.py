@@ -247,6 +247,32 @@ def test_global_input_providers_include_provenance_only_fallback_contributors() 
     assert providers == ["yfinance", "fred", "finance_data_reader", "local_derived"]
 
 
+def test_d16_fast_path_does_not_sync_fetch_jiedu(monkeypatch) -> None:
+    target_context = TargetContext(
+        canonical_id="equity.hk.00700",
+        symbol="00700.HK",
+        display_name="Tencent Holdings",
+        asset_type=AssetType.EQUITY,
+        market=Market.HK,
+        exchange="HKEX",
+        currency="HKD",
+        timezone="Asia/Hong_Kong",
+    )
+
+    monkeypatch.setattr(live_fetch, "fetch_jin10_calendar", lambda _date: [{"data_id": "cal-001", "country": "美国", "indicator_name": "CPI", "pub_time": "2026-04-19T02:00:00+00:00"}])
+    monkeypatch.setattr(live_fetch, "_jin10_window_dates", lambda **_kwargs: ["2026-04-19"])
+    monkeypatch.setattr(live_fetch, "fetch_jin10_events", lambda _date: [])
+    monkeypatch.setattr(live_fetch, "fetch_jin10_flash", lambda page=1: [])
+    monkeypatch.setattr(live_fetch, "fetch_jin10_holidays", lambda: {})
+    monkeypatch.setattr(live_fetch, "fetch_jin10_jiedu", lambda _data_id: pytest.fail("fast path must not sync fetch jiedu"))
+
+    bundle = live_fetch._fetch_jin10_macro_fast_bundle(target_context)
+
+    assert bundle["events"][0]["evidence_refs"] == ["jin10://calendar/cal-001"]
+    assert bundle["derived_metrics"]["delivery_governance"]["blocks"]["calendar_jiedu"]["enrich_pending"] is True
+
+
+
 def test_fetch_d16_runtime_bundle_keeps_fast_path_when_enrichment_fails(monkeypatch) -> None:
     target_context = TargetContext(
         canonical_id="equity.hk.00700",

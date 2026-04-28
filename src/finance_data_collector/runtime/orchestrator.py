@@ -64,6 +64,8 @@ from finance_data_collector.runtime.live_fetch import (
     fetch_a_share_d12_runtime_payload,
     fetch_a_share_d7_runtime_payload,
     fetch_d1_runtime_payload,
+    fetch_d16_runtime_bundle,
+    fetch_d17_runtime_bundle,
     fetch_d2_runtime_payload,
     fetch_external_runtime_bundle,
     runtime_artifact_root,
@@ -208,6 +210,10 @@ _TARGET_SCOPE_PREFIX = "scope_"
 _LEGACY_RUN_PREFIX = "run_"
 _SHARED_REGISTRY_ARTIFACT_ID = "shared_canonical_identity_registry"
 _SHARED_REGISTRY_ARTIFACT_ALIASES = {_SHARED_REGISTRY_ARTIFACT_ID, "shared_registry"}
+_CONTROL_PLANE_SIDECAR_PATHS = {
+    "D10": "dimensions/D10_research_index.json",
+    "D16": "dimensions/D16_external_macro_events_index.json",
+}
 _REPRESENTATIVE_CONVERTIBLE_MAPPINGS: dict[str, dict[str, Any]] = {}
 
 
@@ -1571,7 +1577,19 @@ def _build_dimension_records(
     d7_payload = fetch_a_share_d7_runtime_payload(target_context) if should_build("D7") and target_class == "a_share_equity" else None
     d10_payload = fetch_a_share_d10_runtime_payload(target_context) if should_build("D10") and target_class == "a_share_equity" else None
     d12_payload = fetch_a_share_d12_runtime_payload(target_context) if should_build("D12") and target_class == "a_share_equity" else None
-    external_bundle = fetch_external_runtime_bundle(target_context) if selected_set & {"D16", "D17"} else None
+    build_d16_selected = should_build("D16")
+    build_d17_selected = should_build("D17")
+    external_bundle = fetch_external_runtime_bundle(target_context) if build_d16_selected and build_d17_selected else None
+    d16_bundle = (
+        fetch_d16_runtime_bundle(target_context)
+        if build_d16_selected and external_bundle is None
+        else None
+    )
+    d17_bundle = (
+        fetch_d17_runtime_bundle(target_context)
+        if build_d17_selected and external_bundle is None
+        else None
+    )
 
     def live_truth(*, sources: list[str], attempts: list[ProviderAttempt]) -> DimensionExecutionTruth:
         return _real_fetch_execution_truth(
@@ -1758,8 +1776,12 @@ def _build_dimension_records(
             )
         )
 
-    if should_build("D16"):
-        macro_bundle = dict((external_bundle.macro_bundle if external_bundle is not None else _representative_macro_bundle(target_context)))
+    if build_d16_selected:
+        macro_bundle = dict(
+            external_bundle.macro_bundle
+            if external_bundle is not None
+            else (d16_bundle.macro_bundle if d16_bundle is not None else _representative_macro_bundle(target_context))
+        )
         if not macro_bundle.get("linked_d9_event_ids") and not macro_bundle.get("linked_d9_event_ids_status"):
             macro_bundle["linked_d9_event_ids_status"] = (
                 "d9_digest_unavailable"
@@ -1772,25 +1794,44 @@ def _build_dimension_records(
             output_dir=layout.run_dir,
             as_of=generated_at,
         )
+        d16_sources = (
+            external_bundle.dimension_sources.get("D16", [])
+            if external_bundle is not None
+            else (d16_bundle.source_providers if d16_bundle is not None else [])
+        )
+        d16_attempts = (
+            external_bundle.dimension_attempts.get("D16", [])
+            if external_bundle is not None
+            else (d16_bundle.provider_attempts if d16_bundle is not None else [])
+        )
         add_digest(
             d16_sidecar,
-            execution_truth=live_truth(
-                sources=(external_bundle.dimension_sources.get("D16", []) if external_bundle is not None else []),
-                attempts=(external_bundle.dimension_attempts.get("D16", []) if external_bundle is not None else []),
-            ),
+            execution_truth=live_truth(sources=d16_sources, attempts=d16_attempts),
         )
 
-    if should_build("D17"):
+    if build_d17_selected:
+        d17_inputs = (
+            external_bundle.global_inputs
+            if external_bundle is not None
+            else (d17_bundle.global_inputs if d17_bundle is not None else _representative_global_inputs(target_context))
+        )
+        d17_sources = (
+            external_bundle.dimension_sources.get("D17", [])
+            if external_bundle is not None
+            else (d17_bundle.source_providers if d17_bundle is not None else [])
+        )
+        d17_attempts = (
+            external_bundle.dimension_attempts.get("D17", [])
+            if external_bundle is not None
+            else (d17_bundle.provider_attempts if d17_bundle is not None else [])
+        )
         add_structured(
             build_d17(
-                external_bundle.global_inputs if external_bundle is not None else _representative_global_inputs(target_context),
+                d17_inputs,
                 run_id=layout.run_id,
                 as_of=generated_at,
             ),
-            execution_truth=live_truth(
-                sources=(external_bundle.dimension_sources.get("D17", []) if external_bundle is not None else []),
-                attempts=(external_bundle.dimension_attempts.get("D17", []) if external_bundle is not None else []),
-            ),
+            execution_truth=live_truth(sources=d17_sources, attempts=d17_attempts),
         )
 
     return records, payloads
@@ -2018,6 +2059,38 @@ def _resolve_dimension_entry(layout: RuntimeLayout, artifact_id: str) -> dict[st
     return None
 
 
+def _control_plane_sidecar_location(
+    root: Path | str,
+    *,
+    run_id: str,
+    entry: dict[str, Any] | None,
+) -> ArtifactLocation | None:
+    if not isinstance(entry, dict):
+        return None
+    relative_path = _CONTROL_PLANE_SIDECAR_PATHS.get(entry.get("dimension_id"))
+    if relative_path is None:
+        return None
+    ref = _run_relative_ref(run_id, relative_path)
+    if ref is None:
+        return None
+    location = locate_from_ref(root, ref, artifact_id=entry["artifact_id"])
+    return location if location.path.exists() else None
+
+
+def _dimension_control_plane_location(
+    root: Path | str,
+    *,
+    run_id: str,
+    resolved: ResolvedArtifact,
+) -> ArtifactLocation | None:
+    if resolved.matrix_entry is None:
+        return None
+    location = _control_plane_sidecar_location(root, run_id=run_id, entry=resolved.matrix_entry)
+    if location is not None:
+        return location
+    return resolved.location
+
+
 def _resolve_artifact(identifier: str, artifact_id: str, *, root: Path | str = ARTIFACTS_ROOT) -> ResolvedArtifact:
     layout = _layout_for(identifier, root=root)
     if artifact_id == "request":
@@ -2070,15 +2143,17 @@ def locate_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict
 
     location = resolved.location
     assert location is not None
+    control_plane_location = _dimension_control_plane_location(root, run_id=run_id, resolved=resolved)
+    surfaced_location = control_plane_location or location
     payload = {
         "action": "locate",
         "ok": True,
         "run_id": run_id,
-        "artifact_id": location.artifact_id,
-        "ref": location.ref,
-        "path": location.path.as_posix(),
-        "format": location.format,
-        "exists": location.path.exists(),
+        "artifact_id": surfaced_location.artifact_id,
+        "ref": surfaced_location.ref,
+        "path": surfaced_location.path.as_posix(),
+        "format": surfaced_location.format,
+        "exists": surfaced_location.path.exists(),
     }
     if resolved.dimension_id is not None and resolved.matrix_entry is not None:
         payload.update(
@@ -2089,6 +2164,8 @@ def locate_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict
                 "applicability_code": resolved.matrix_entry["applicability_code"],
             }
         )
+        if control_plane_location is not None and control_plane_location.ref != location.ref:
+            payload.update({"digest_ref": location.ref, "digest_path": location.path.as_posix()})
     return payload
 
 
@@ -2263,45 +2340,51 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
 
     location = resolved.location
     assert location is not None
-
-    if resolved.dimension_id is not None and resolved.matrix_entry is not None and location.format in {"markdown", "md"}:
-        preview = {
-            "title": resolved.matrix_entry["title"],
-            "coverage_status": resolved.matrix_entry["coverage_status"],
-            "runtime_state": resolved.matrix_entry.get("runtime_state"),
-            "runtime_mode": resolved.matrix_entry.get("runtime_mode"),
-            "missing_reasons": resolved.matrix_entry.get("missing_reasons", []),
-            "uncertainty_flags": resolved.matrix_entry.get("uncertainty_flags", []),
-            "source_providers": resolved.matrix_entry["source_providers"],
-            "fixture_source_providers": resolved.matrix_entry.get("fixture_source_providers", []),
-            "attempted_providers": resolved.matrix_entry.get("attempted_providers", []),
-            "provider_attempts": resolved.matrix_entry.get("provider_attempts", []),
-            "governance": resolved.matrix_entry.get("governance", {}),
-            "digest_ref": location.ref,
-        }
-        return {
-            "action": "read",
-            "ok": True,
-            "run_id": run_id,
-            "artifact_id": location.artifact_id,
-            "dimension_id": resolved.dimension_id,
-            "ref": location.ref,
-            "preview": preview,
-        }
-
-    payload = load_json(location)
+    control_plane_location = _dimension_control_plane_location(root, run_id=run_id, resolved=resolved)
 
     if resolved.dimension_id is not None and resolved.matrix_entry is not None:
+        surfaced_location = control_plane_location or location
+        if surfaced_location.format in {"markdown", "md"}:
+            preview = {
+                "title": resolved.matrix_entry["title"],
+                "coverage_status": resolved.matrix_entry["coverage_status"],
+                "runtime_state": resolved.matrix_entry.get("runtime_state"),
+                "runtime_mode": resolved.matrix_entry.get("runtime_mode"),
+                "missing_reasons": resolved.matrix_entry.get("missing_reasons", []),
+                "uncertainty_flags": resolved.matrix_entry.get("uncertainty_flags", []),
+                "source_providers": resolved.matrix_entry["source_providers"],
+                "fixture_source_providers": resolved.matrix_entry.get("fixture_source_providers", []),
+                "attempted_providers": resolved.matrix_entry.get("attempted_providers", []),
+                "provider_attempts": resolved.matrix_entry.get("provider_attempts", []),
+                "governance": resolved.matrix_entry.get("governance", {}),
+                "digest_ref": surfaced_location.ref,
+            }
+            return {
+                "action": "read",
+                "ok": True,
+                "run_id": run_id,
+                "artifact_id": surfaced_location.artifact_id,
+                "dimension_id": resolved.dimension_id,
+                "ref": surfaced_location.ref,
+                "preview": preview,
+            }
+
+        payload = load_json(surfaced_location)
         preview = _dimension_preview(payload, resolved.matrix_entry)
-        return {
+        response = {
             "action": "read",
             "ok": True,
             "run_id": run_id,
-            "artifact_id": location.artifact_id,
+            "artifact_id": surfaced_location.artifact_id,
             "dimension_id": resolved.dimension_id,
-            "ref": location.ref,
+            "ref": surfaced_location.ref,
             "preview": preview,
         }
+        if control_plane_location is not None and control_plane_location.ref != location.ref:
+            response["digest_ref"] = location.ref
+        return response
+
+    payload = load_json(location)
 
     preview_builders = {
         "request": _request_preview,
@@ -2330,13 +2413,22 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
 
     if resolved.matrix_entry is not None:
         entry = resolved.matrix_entry
-        return {
+        control_plane_location = (
+            _dimension_control_plane_location(root, run_id=run_id, resolved=resolved)
+            if resolved.location is not None
+            else None
+        )
+        response = {
             "action": "explain",
             "ok": True,
             "run_id": run_id,
             "artifact_id": entry["artifact_id"],
             "dimension_id": entry["dimension_id"],
-            "ref": entry["ref"] if entry["runtime_state"] != "deferred_runtime" else None,
+            "ref": (
+                control_plane_location.ref
+                if control_plane_location is not None
+                else (entry["ref"] if entry["runtime_state"] != "deferred_runtime" else None)
+            ),
             "planned_ref": entry.get("planned_ref"),
             "planned_path": entry.get("planned_path"),
             "message": entry["message"],
@@ -2349,6 +2441,13 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "provider_attempts": entry.get("provider_attempts", []),
             "governance": entry.get("governance", {}),
         }
+        if control_plane_location is not None and resolved.location is not None and control_plane_location.ref != resolved.location.ref:
+            response["digest_ref"] = resolved.location.ref
+            response["message"] = (
+                f"{entry['message']} Control-plane read/locate/explain resolves through the structured sidecar first; "
+                "markdown digest remains the companion narrative artifact."
+            )
+        return response
 
     location = resolved.location
     assert location is not None
