@@ -20,7 +20,7 @@ This is not a "just raise timeout" problem. The required fix is architectural: s
 
 **Important scope constraint:** this audit recommends **execution-model optimization only**. It does **not** recommend deleting any already-frozen field, block, or user-visible capability. Where a route is too slow or unstable for the sync path, the correct remedy is to preserve the field / capability via cached or async-enrich delivery with honest status semantics.
 
-**Evidence discipline constraint:** any future optimization of provider selection, route substitution, or fallback ranking must first回链 `docs/2026-04-21-ah-v2-frozen-techstack-reference-links.md` 这一 central canonical reference doc；若该表未覆盖目标 provider / route，则必须先补 canonical reference 并登记，再开始实现。No route changes should be made from memory or inference alone.
+**Evidence discipline constraint:** any future optimization of provider selection, route substitution, or fallback ranking must first回链 `docs/2026-04-21-ah-v2-frozen-techstack-reference-links.md` 这一 central canonical reference doc；若该表未覆盖目标 provider / route，则必须先补 canonical reference 并登记，再开始实现；不得凭记忆或推断直接改路由。
 
 ---
 

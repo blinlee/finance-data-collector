@@ -9,10 +9,10 @@
 
 按**最小返工、不中断字段合同、不砍功能**的原则，把当前 runtime 从“慢、炸、测不准、执行边界混乱”的状态，收敛到：
 
-1. **先测得准**
-2. **再拆对执行边界**
+1. **先拆对执行边界**
+2. **再统一执行入口并测得准**
 3. **再把同步主链止血**
-4. **最后补缓存、富化、上限治理**
+4. **最后补预算、缓存、富化、上限治理**
 
 ---
 
@@ -160,21 +160,6 @@
 ### Task 1.3 — D1 去掉同步重 fallback，但保留字段合同
 
 **现状问题**
-`fetch_external_runtime_bundle()` 把 D16 + D17 provider families 绑成一个同步外部总包。
-
-**动作**
-- 拆成至少两个边界：
-  - `fetch_d16_fast_context(...)`
-  - `fetch_d17_global_core(...)`
-- 后续 enrich 单独挂载
-- 禁止继续让 D16 / D17 共用一个同步故障域
-
-**验收**
-- D16 与 D17 可独立测量、独立退化、独立优化
-
-### Task 1.2 — D1 去掉同步重 fallback，但保留字段合同
-
-**现状问题**
 轻量 quote 失败后，同步路径掉到全市场 fallback。
 
 **动作**
@@ -256,7 +241,7 @@ D17 当前同步要求多 provider 聚合。
 ### Task 2.1 — D7 block 并行化 + 重块迁出同步主链
 
 **前提**
-Task 1.5 已完成最小 provider 治理。
+Task 1.6 已完成最小 provider 治理。
 
 **动作**
 - D7 block fetch 并行化
@@ -279,17 +264,18 @@ Task 1.5 已完成最小 provider 治理。
 不要等到最后才补状态语义。
 
 **动作**
-- 为 block / artifact 明确状态（回链 `docs/superpowers/contracts/2026-04-19-dimension-artifact-contract.md`）：
+- `coverage_status` 只使用 contract 核心状态（回链 `docs/superpowers/contracts/2026-04-19-dimension-artifact-contract.md`），例如：
   - `available`
-  - `partial`
-  - `degraded`
+  - `not_applicable`
   - `source_gap`
-  - `cached`
-  - `enrich_pending`
-- 带上 provider provenance / observed_at / cache_age / fallback_used
+  - `runtime_failed`
+  - `requirement_gap`
+- `cached / enrich_pending / cache_age / fallback_used / provider provenance` 作为附加治理字段，不与 `coverage_status` 混成同一层
+- 如确需内部使用 `partial / degraded`，必须先定义其到 contract core states 的映射，再落实现
 
 **验收**
 - 性能优化不会造成“结果更快但更不诚实”
+- 状态语义与 contract 一致，附加治理字段不冒充 coverage state
 
 ---
 
