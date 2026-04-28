@@ -48,8 +48,16 @@ def run(
         "--packet-master-id",
         help="Master/consumer id used when --packet is enabled.",
     ),
+    dimension: list[str] = typer.Option(
+        None,
+        "--dimension",
+        help="Restrict execution to one or more dimensions. Repeat the option for multiple dimensions.",
+    ),
 ) -> None:
     """Run the representative orchestration flow for a target."""
+
+    if dimension and (include_packet or packet_master_id != "default.packet"):
+        raise typer.BadParameter("selected_dimensions runs do not support packet generation")
 
     _echo_json(
         run_collection(
@@ -57,6 +65,7 @@ def run(
             root=out,
             include_packet=include_packet,
             packet_master_id=packet_master_id,
+            selected_dimensions=dimension or None,
         )
     )
 

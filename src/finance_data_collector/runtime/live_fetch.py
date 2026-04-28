@@ -5,7 +5,10 @@ import json
 import math
 import os
 import re
+from time import perf_counter
+from contextlib import contextmanager
 from contextlib import redirect_stderr, redirect_stdout
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
@@ -143,16 +146,53 @@ class LiveFetchError(RuntimeError):
     pass
 
 
+_PROFILE_SINK: ContextVar[Any | None] = ContextVar("finance_data_collector_runtime_profile_sink", default=None)
+
+
+@contextmanager
+def runtime_profile_sink(callback):
+    token = _PROFILE_SINK.set(callback)
+    try:
+        yield
+    finally:
+        _PROFILE_SINK.reset(token)
+
+
+def _emit_profile_event(*, provider: str, route: str, outcome: str, elapsed_ms: int, error_type: str | None) -> None:
+    sink = _PROFILE_SINK.get()
+    if sink is None:
+        return
+    sink(
+        {
+            "provider": provider,
+            "route": route,
+            "outcome": outcome,
+            "elapsed_ms": elapsed_ms,
+            "error_type": error_type,
+        }
+    )
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _attempt(provider: str, fetcher, *, detail: str) -> tuple[Any, ProviderAttempt]:
+def _attempt(provider: str, fetcher, *, detail: str, route: str | None = None) -> tuple[Any, ProviderAttempt]:
+    route_name = route or getattr(fetcher, "__name__", provider)
     last_exc: Exception | None = None
     for _ in range(3):
+        started_at = perf_counter()
         try:
             payload = fetcher()
             has_payload = _payload_has_data(payload)
+            elapsed_ms = max(0, round((perf_counter() - started_at) * 1000))
+            _emit_profile_event(
+                provider=provider,
+                route=route_name,
+                outcome=(ProviderAttemptOutcome.AVAILABLE if has_payload else ProviderAttemptOutcome.INSUFFICIENT).value,
+                elapsed_ms=elapsed_ms,
+                error_type=None,
+            )
             return payload, ProviderAttempt(
                 provider=provider,
                 route_role=ProviderRouteRole.MAINLINE_PUBLIC,
@@ -162,6 +202,14 @@ def _attempt(provider: str, fetcher, *, detail: str) -> tuple[Any, ProviderAttem
             )
         except Exception as exc:  # pragma: no cover - network/runtime dependent
             last_exc = exc
+            elapsed_ms = max(0, round((perf_counter() - started_at) * 1000))
+            _emit_profile_event(
+                provider=provider,
+                route=route_name,
+                outcome=ProviderAttemptOutcome.RUNTIME_FAILED.value,
+                elapsed_ms=elapsed_ms,
+                error_type=type(exc).__name__,
+            )
 
     return None, ProviderAttempt(
         provider=provider,
@@ -2302,12 +2350,14 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         "akshare",
         lambda: _fetch_akshare_bid_ask_snapshot(target_context.symbol),
         detail="AKShare stock_bid_ask_em D1 quote snapshot route executed",
+        route="_fetch_akshare_bid_ask_snapshot",
     )
     if trade_date:
         halt_rows, halt_attempt = _attempt(
             "akshare",
             lambda: _fetch_cn_a_halt_rows(trade_date),
             detail="AKShare stock_tfp_em D1 halt registry route executed",
+            route="_fetch_cn_a_halt_rows",
         )
         if halt_attempt.outcome is ProviderAttemptOutcome.INSUFFICIENT and halt_rows == []:
             halt_attempt = ProviderAttempt(
@@ -2351,6 +2401,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
             "akshare",
             lambda: _fetch_akshare_spot_snapshot(target_context.symbol),
             detail="AKShare stock_zh_a_spot_em D1 spot fallback route executed",
+            route="_fetch_akshare_spot_snapshot",
         )
         quote_snapshot = spot_snapshot or {}
         quote = (
@@ -2631,11 +2682,13 @@ def fetch_d2_runtime_payload(target_context: TargetContext) -> D2RuntimePayload:
         "akshare",
         lambda: _fetch_akshare_cn_a_daily_price_window(target_context),
         detail="AKShare D2 daily price-window route executed",
+        route="_fetch_akshare_cn_a_daily_price_window",
     )
     intraday_window, intraday_attempt = _attempt(
         "akshare",
         lambda: _fetch_akshare_cn_a_intraday_price_window(target_context),
         detail="AKShare D2 intraday price-window route executed",
+        route="_fetch_akshare_cn_a_intraday_price_window",
     )
 
     recent_bars = recent_bars or {}
@@ -3659,11 +3712,36 @@ def _global_input_providers(global_inputs: dict[str, Any]) -> list[str]:
     return providers
 
 def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRuntimeBundle:
-    macro_bundle, d16_attempt = _attempt("jin10_public_macro", lambda: _fetch_jin10_macro_bundle(target_context), detail="Jin10 public-only macro context route executed")
-    yfinance_bundle, yfinance_attempt = _attempt("yfinance", _fetch_yfinance_bundle, detail="yfinance global regime route executed")
-    fred_bundle, fred_attempt = _attempt("fred", _fetch_fred_bundle, detail="FRED rates / broad USD route executed")
-    akshare_bundle, akshare_attempt = _attempt("akshare", _fetch_akshare_bundle, detail="AKShare global board route executed")
-    jin10_etf_bundle, jin10_etf_attempt = _attempt("jin10_etf_flows", _fetch_jin10_etf_bundle, detail="Jin10 ETF DataCenter route executed")
+    macro_bundle, d16_attempt = _attempt(
+        "jin10_public_macro",
+        lambda: _fetch_jin10_macro_bundle(target_context),
+        detail="Jin10 public-only macro context route executed",
+        route="_fetch_jin10_macro_bundle",
+    )
+    yfinance_bundle, yfinance_attempt = _attempt(
+        "yfinance",
+        _fetch_yfinance_bundle,
+        detail="yfinance global regime route executed",
+        route="_fetch_yfinance_bundle",
+    )
+    fred_bundle, fred_attempt = _attempt(
+        "fred",
+        _fetch_fred_bundle,
+        detail="FRED rates / broad USD route executed",
+        route="_fetch_fred_bundle",
+    )
+    akshare_bundle, akshare_attempt = _attempt(
+        "akshare",
+        _fetch_akshare_bundle,
+        detail="AKShare global board route executed",
+        route="_fetch_akshare_bundle",
+    )
+    jin10_etf_bundle, jin10_etf_attempt = _attempt(
+        "jin10_etf_flows",
+        _fetch_jin10_etf_bundle,
+        detail="Jin10 ETF DataCenter route executed",
+        route="_fetch_jin10_etf_bundle",
+    )
 
     macro_bundle = macro_bundle or {"target_context": target_context, "events": [], "macro_releases": [], "policy_risk_events": [], "holiday_context": [], "background_explainers": [], "source_breakdown": [], "top_topics": [], "linked_d9_event_ids": [], "coverage_window": {"start": (datetime.now(timezone.utc) - timedelta(hours=72)).isoformat(), "end": datetime.now(timezone.utc).isoformat()}, "derived_metrics": {}, "attempted_providers": ["jin10_public_macro"]}
     yfinance_bundle = yfinance_bundle or {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}}

@@ -349,6 +349,21 @@ def test_python_module_entry_runs_cli_help(tmp_path):
     assert "resolve" in result.stdout
 
 
+def test_doctor_script_reports_guarded_worktree_import_paths():
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [str(root / "scripts" / "doctor")],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "IMPORT_OK" in result.stdout
+    assert f"PACKAGE_FILE= {root / 'src' / 'finance_data_collector' / '__init__.py'}" in result.stdout
+
+
 def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_path):
     result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
 
@@ -364,6 +379,35 @@ def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_pa
     assert payload["packet_ref"] is None
     assert "request" not in payload
     assert "shared_snapshot" not in payload
+
+
+def test_cli_run_supports_dimension_scoped_execution(runner: CliRunner, tmp_path, stub_runtime_fetches):
+    result = runner.invoke(app, ["run", "600519", "--dimension", "D1", "--out", str(tmp_path)])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assert payload["artifact_count"] == 1
+    assert payload["selected_dimensions"] == ["D1"]
+    assert payload["shared_snapshot_ref"] is None
+    assert payload["runtime_profile_ref"].endswith("runtime_profile.json")
+
+    status_result = runner.invoke(app, ["status", payload["run_id"], "--out", str(tmp_path)])
+    status_payload = json.loads(status_result.stdout)
+    assert set(status_payload["dimension_matrix"]) == {"D1"}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["run", "600519", "--dimension", "D1", "--packet", "--out", "ARTIFACTS"],
+        ["run", "600519", "--dimension", "D1", "--packet-master-id", "technical_analyst", "--out", "ARTIFACTS"],
+    ],
+)
+def test_cli_rejects_packet_flags_for_dimension_scoped_runs(runner: CliRunner, tmp_path, args):
+    normalized_args = [str(tmp_path) if value == "ARTIFACTS" else value for value in args]
+    result = runner.invoke(app, normalized_args)
+
+    assert result.exit_code != 0
 
 
 def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner, tmp_path):

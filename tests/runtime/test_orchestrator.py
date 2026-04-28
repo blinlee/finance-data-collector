@@ -1308,3 +1308,83 @@ def test_runtime_helpers_fail_for_missing_runs_without_creating_directories(tmp_
 
     assert not (tmp_path / "shared").exists(), name
     assert not (tmp_path / "runs").exists(), name
+
+
+def test_run_collection_can_limit_execution_to_selected_dimensions(tmp_path, monkeypatch):
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=True,
+        outcome="available",
+        detail="AKShare stock_bid_ask_em D1 quote snapshot route executed",
+    )
+
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_d1_runtime_payload",
+        lambda _target_context: runtime_live_fetch.D1RuntimePayload(
+            quote={
+                "last_price": 1688.0,
+                "change_pct": 0.939,
+                "quote_timestamp": "2026-04-27T09:35:00+08:00",
+                "trade_date": "2026-04-27",
+                "currency": "CNY",
+            },
+            orderbook_lite={},
+            trading_status={},
+            meta={"quote_source_family": "akshare.stock_bid_ask_em"},
+            provider_attempts=[attempted],
+            source_providers=["akshare"],
+        ),
+    )
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D10 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D12 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D1"])
+    status = status_for_run(result["run_id"], root=tmp_path)
+
+    assert result["artifact_count"] == 1
+    assert result["selected_dimensions"] == ["D1"]
+    assert result["shared_snapshot_ref"] is None
+    assert result["packet_ref"] is None
+    assert set(status["dimension_matrix"]) == {"D1"}
+    assert status["coverage_summary"]["dimensions"]["D1"] in {"available", "partial"}
+    assert (tmp_path / result["runtime_profile_ref"]).exists()
+
+
+def test_run_collection_persists_structured_runtime_profile_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", runtime_live_fetch.fetch_d1_runtime_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D10 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D12 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+
+    monkeypatch.setattr(runtime_live_fetch, "_resolve_cn_a_snapshot_trade_date", lambda _observed_at: "2026-04-27")
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_xq_individual_snapshot", lambda _target_context: {"货币": "CNY"})
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_akshare_bid_ask_snapshot",
+        lambda _symbol: {"最新": 1688.0, "涨跌额": 15.7, "涨跌幅": 0.939, "总手": 35201.8, "金额": 5943000000.0},
+    )
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_cn_a_halt_rows", lambda _trade_date: [{"代码": "000001"}])
+    monkeypatch.setattr(runtime_live_fetch, "_fetch_akshare_spot_snapshot", lambda _symbol: pytest.fail("spot fallback should not run"))
+
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D1"])
+    profile = json.loads((tmp_path / result["runtime_profile_ref"]).read_text(encoding="utf-8"))
+
+    assert profile["run_id"] == result["run_id"]
+    assert profile["selected_dimensions"] == ["D1"]
+    assert profile["events"]
+    assert {event["provider"] for event in profile["events"]} == {"akshare"}
+    assert {event["route"] for event in profile["events"]} >= {
+        "_fetch_akshare_bid_ask_snapshot",
+        "_fetch_cn_a_halt_rows",
+    }
+    assert all(isinstance(event["elapsed_ms"], int) and event["elapsed_ms"] >= 0 for event in profile["events"])
+    assert all(event["outcome"] == "available" for event in profile["events"])
+    assert all("dimension_id" in event for event in profile["events"])
+    assert all("error_type" in event for event in profile["events"])

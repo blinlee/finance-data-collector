@@ -31,6 +31,7 @@ class RuntimeLayout:
     request: ArtifactLocation
     artifact_index: ArtifactLocation
     shared_snapshot: ArtifactLocation
+    runtime_profile: ArtifactLocation
 
     @property
     def registry(self) -> ArtifactLocation:
@@ -114,6 +115,7 @@ def build_runtime_layout(
     request_path = _ensure_within_root(root_path, run_dir / "request.json")
     artifact_index_path = _ensure_within_root(root_path, run_dir / "artifact_index.json")
     shared_snapshot_path = _ensure_within_root(root_path, run_dir / "shared_snapshot.json")
+    runtime_profile_path = _ensure_within_root(root_path, run_dir / "runtime_profile.json")
 
     return RuntimeLayout(
         root=root_path,
@@ -145,6 +147,12 @@ def build_runtime_layout(
             artifact_id="shared_snapshot",
             ref=_ref(root_path, shared_snapshot_path),
             path=shared_snapshot_path,
+            format="json",
+        ),
+        runtime_profile=ArtifactLocation(
+            artifact_id="runtime_profile",
+            ref=_ref(root_path, runtime_profile_path),
+            path=runtime_profile_path,
             format="json",
         ),
     )

@@ -15,9 +15,11 @@ echo "PYTHON=$VENV_PY"
 echo "PYTHONPATH=$PYTHONPATH"
 "$VENV_PY" - <<'PY'
 import os
-import finance_data_collector
-import finance_data_collector.runtime.live_fetch as live_fetch
-print("PACKAGE_FILE=", os.path.realpath(finance_data_collector.__file__))
-print("LIVE_FETCH_FILE=", os.path.realpath(live_fetch.__file__))
+from finance_data_collector.dev_guard import emit_import_guard_report
+emit_import_guard_report(
+    "finance_data_collector",
+    os.environ["FDC_PROJECT_ROOT"],
+    extra_modules=("finance_data_collector.runtime.live_fetch",),
+)
 PY
 "$VENV_PY" -m pip show finance-data-collector || true

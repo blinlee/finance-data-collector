@@ -66,6 +66,7 @@ from finance_data_collector.runtime.live_fetch import (
     fetch_d1_runtime_payload,
     fetch_d2_runtime_payload,
     fetch_external_runtime_bundle,
+    runtime_profile_sink,
 )
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 from finance_data_collector.runtime.shared_snapshot import dataset_coverage_from_dimensions
@@ -181,6 +182,25 @@ _APPLICABILITY_MATRIX = {
     },
 }
 
+
+_DIMENSION_ORDER = (
+    "D1",
+    "D2",
+    "D3",
+    "D4",
+    "D5",
+    "D6",
+    "D7",
+    "D8",
+    "D9",
+    "D10",
+    "D12",
+    "D13",
+    "D14",
+    "D15",
+    "D16",
+    "D17",
+)
 
 _DIGEST_DIMENSIONS = {"D9", "D10", "D16"}
 _TARGET_SCOPE_PREFIX = "scope_"
@@ -1057,6 +1077,47 @@ def _dimension_matrix(records: list[DimensionRecord]) -> dict[str, dict[str, Any
 
 
 
+def _normalize_selected_dimensions(selected_dimensions: list[str] | tuple[str, ...] | None) -> list[str] | None:
+    if selected_dimensions is None:
+        return None
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for dimension_id in _DIMENSION_ORDER:
+        if dimension_id in selected_dimensions and dimension_id not in seen:
+            normalized.append(dimension_id)
+            seen.add(dimension_id)
+
+    unknown = [dimension_id for dimension_id in selected_dimensions if dimension_id not in seen]
+    if unknown:
+        msg = f"unknown selected_dimensions: {', '.join(unknown)}"
+        raise ValueError(msg)
+    if not normalized:
+        raise ValueError("selected_dimensions must not be empty")
+    return normalized
+
+
+
+def _persist_runtime_profile(
+    layout: RuntimeLayout,
+    *,
+    generated_at: datetime,
+    selected_dimensions: list[str] | None,
+    events: list[dict[str, Any]],
+) -> None:
+    persist_json(
+        layout.runtime_profile,
+        {
+            "schema_version": SCHEMA_VERSION,
+            "run_id": layout.run_id,
+            "generated_at": generated_at,
+            "selected_dimensions": selected_dimensions,
+            "events": events,
+        },
+    )
+
+
+
 def _dataset_coverage_from_dimensions(*dimension_statuses: str | None) -> CoverageStatus:
     return dataset_coverage_from_dimensions(*dimension_statuses)
 
@@ -1386,17 +1447,24 @@ def _build_dimension_records(
     generated_at: datetime,
     include_packet: bool,
     packet_master_id: str,
+    selected_dimensions: list[str] | None,
 ) -> tuple[list[DimensionRecord], dict[str, dict[str, Any]]]:
+    del include_packet, packet_master_id
     target_class = _target_class_for(normalized)
     applicability = _APPLICABILITY_MATRIX[target_class]
     records: list[DimensionRecord] = []
     payloads: dict[str, dict[str, Any]] = {}
+    selected_set = set(selected_dimensions or _DIMENSION_ORDER)
 
-    d1_payload = fetch_d1_runtime_payload(target_context) if target_context.asset_type is AssetType.EQUITY else None
-    d2_payload = fetch_d2_runtime_payload(target_context) if target_class == "a_share_equity" else None
-    d7_payload = fetch_a_share_d7_runtime_payload(target_context) if target_class == "a_share_equity" else None
-    d10_payload = fetch_a_share_d10_runtime_payload(target_context) if target_class == "a_share_equity" else None
-    external_bundle = fetch_external_runtime_bundle(target_context)
+    def should_build(dimension_id: str) -> bool:
+        return dimension_id in selected_set
+
+    d1_payload = fetch_d1_runtime_payload(target_context) if should_build("D1") and target_class == "a_share_equity" else None
+    d2_payload = fetch_d2_runtime_payload(target_context) if should_build("D2") and target_class == "a_share_equity" else None
+    d7_payload = fetch_a_share_d7_runtime_payload(target_context) if should_build("D7") and target_class == "a_share_equity" else None
+    d10_payload = fetch_a_share_d10_runtime_payload(target_context) if should_build("D10") and target_class == "a_share_equity" else None
+    d12_payload = fetch_a_share_d12_runtime_payload(target_context) if should_build("D12") and target_class == "a_share_equity" else None
+    external_bundle = fetch_external_runtime_bundle(target_context) if selected_set & {"D16", "D17"} else None
 
     def live_truth(*, sources: list[str], attempts: list[ProviderAttempt]) -> DimensionExecutionTruth:
         return _real_fetch_execution_truth(
@@ -1426,183 +1494,194 @@ def _build_dimension_records(
         records.append(record)
         payloads[record.dimension_id] = _persist_dimension_payload(record, sidecar.model_dump(mode="json"))
 
-    d1_kwargs: dict[str, Any] = {}
-    d1_execution_truth = None
-    if d1_payload is not None:
-        d1_kwargs = {
-            "quote": d1_payload.quote,
-            "orderbook_lite": d1_payload.orderbook_lite,
-            "trading_status": d1_payload.trading_status,
-            "meta": d1_payload.meta,
-            "source_providers": d1_payload.source_providers,
-        }
-        d1_execution_truth = live_truth(
-            sources=d1_payload.source_providers,
-            attempts=d1_payload.provider_attempts,
+    if should_build("D1"):
+        d1_kwargs: dict[str, Any] = {}
+        d1_execution_truth = None
+        if d1_payload is not None:
+            d1_kwargs = {
+                "quote": d1_payload.quote,
+                "orderbook_lite": d1_payload.orderbook_lite,
+                "trading_status": d1_payload.trading_status,
+                "meta": d1_payload.meta,
+                "source_providers": d1_payload.source_providers,
+            }
+            d1_execution_truth = live_truth(
+                sources=d1_payload.source_providers,
+                attempts=d1_payload.provider_attempts,
+            )
+        add_structured(
+            build_d1(target_context, run_id=layout.run_id, as_of=generated_at, **d1_kwargs),
+            execution_truth=d1_execution_truth,
         )
-    add_structured(
-        build_d1(target_context, run_id=layout.run_id, as_of=generated_at, **d1_kwargs),
-        execution_truth=d1_execution_truth,
-    )
 
-    d2_kwargs: dict[str, Any] = {}
-    d2_execution_truth = None
-    if d2_payload is not None:
-        d2_kwargs = {
-            "recent_bars": d2_payload.recent_bars,
-            "intraday_window": d2_payload.intraday_window,
-            "derived_metrics": d2_payload.derived_metrics,
-            "source_providers": d2_payload.source_providers,
-        }
-        d2_execution_truth = live_truth(
-            sources=d2_payload.source_providers,
-            attempts=d2_payload.provider_attempts,
+    if should_build("D2"):
+        d2_kwargs: dict[str, Any] = {}
+        d2_execution_truth = None
+        if d2_payload is not None:
+            d2_kwargs = {
+                "recent_bars": d2_payload.recent_bars,
+                "intraday_window": d2_payload.intraday_window,
+                "derived_metrics": d2_payload.derived_metrics,
+                "source_providers": d2_payload.source_providers,
+            }
+            d2_execution_truth = live_truth(
+                sources=d2_payload.source_providers,
+                attempts=d2_payload.provider_attempts,
+            )
+        add_structured(
+            build_d2(target_context, run_id=layout.run_id, as_of=generated_at, **d2_kwargs),
+            execution_truth=d2_execution_truth,
         )
-    add_structured(
-        build_d2(target_context, run_id=layout.run_id, as_of=generated_at, **d2_kwargs),
-        execution_truth=d2_execution_truth,
-    )
 
-    add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D3"):
+        add_structured(build_d3(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D4"):
+        add_structured(build_d4(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D5"):
+        add_structured(build_d5(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D6"):
+        add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(build_d4(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D7"):
+        add_structured(
+            build_d7(
+                target_context,
+                run_id=layout.run_id,
+                as_of=generated_at,
+                northbound=d7_payload.northbound if d7_payload is not None else None,
+                southbound=d7_payload.southbound if d7_payload is not None else None,
+                margin=d7_payload.margin if d7_payload is not None else None,
+                dragon_tiger=d7_payload.dragon_tiger if d7_payload is not None else None,
+                shareholder_changes=d7_payload.shareholder_changes if d7_payload is not None else None,
+                pledge=d7_payload.pledge if d7_payload is not None else None,
+                seat_or_structure_meta=d7_payload.seat_or_structure_meta if d7_payload is not None else None,
+                derived_metrics=d7_payload.derived_metrics if d7_payload is not None else None,
+            ),
+            execution_truth=(
+                live_truth(sources=d7_payload.source_providers, attempts=d7_payload.provider_attempts)
+                if d7_payload is not None
+                else None
+            ),
+        )
 
-    add_structured(build_d5(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D8"):
+        add_structured(build_d8(target_context, run_id=layout.run_id, as_of=generated_at))
 
-    add_structured(build_d6(target_context, run_id=layout.run_id, as_of=generated_at))
-
-    add_structured(
-        build_d7(
+    d9_coverage_status: CoverageStatus | None = None
+    if should_build("D9"):
+        _, d9_sidecar = build_d9(
             target_context,
             run_id=layout.run_id,
+            output_dir=layout.run_dir,
             as_of=generated_at,
-            northbound=d7_payload.northbound if d7_payload is not None else None,
-            southbound=d7_payload.southbound if d7_payload is not None else None,
-            margin=d7_payload.margin if d7_payload is not None else None,
-            dragon_tiger=d7_payload.dragon_tiger if d7_payload is not None else None,
-            shareholder_changes=d7_payload.shareholder_changes if d7_payload is not None else None,
-            pledge=d7_payload.pledge if d7_payload is not None else None,
-            seat_or_structure_meta=d7_payload.seat_or_structure_meta if d7_payload is not None else None,
-            derived_metrics=d7_payload.derived_metrics if d7_payload is not None else None,
-        ),
-        execution_truth=(
-            live_truth(sources=d7_payload.source_providers, attempts=d7_payload.provider_attempts)
-            if d7_payload is not None
-            else None
-        ),
-    )
-
-    add_structured(build_d8(target_context, run_id=layout.run_id, as_of=generated_at))
-
-    _, d9_sidecar = build_d9(
-        target_context,
-        run_id=layout.run_id,
-        output_dir=layout.run_dir,
-        as_of=generated_at,
-    )
-    add_digest(d9_sidecar)
-
-    d10_entries = _representative_d10_entries(target_context) if target_class == "a_share_equity" else None
-    d10_source_breakdown = None
-    d10_top_topics = None
-    d10_linked_d9_event_ids = None
-    d10_coverage_window = None
-    d10_uncertainty_flags = None
-    d10_attempted_providers = None
-    d10_execution_truth = None
-    if target_class == "a_share_equity" and d10_payload is not None:
-        d10_entries = d10_payload.entries
-        d10_source_breakdown = getattr(d10_payload, "source_breakdown", None)
-        d10_top_topics = getattr(d10_payload, "top_topics", None)
-        d10_linked_d9_event_ids = getattr(d10_payload, "linked_d9_event_ids", None)
-        d10_coverage_window = getattr(d10_payload, "coverage_window", None)
-        d10_uncertainty_flags = getattr(d10_payload, "uncertainty_flags", None)
-        d10_attempted_providers = attempted_provider_ids(d10_payload.provider_attempts)
-        d10_execution_truth = live_truth(
-            sources=d10_payload.source_providers,
-            attempts=d10_payload.provider_attempts,
         )
-    _, d10_sidecar = build_d10(
-        target_context,
-        run_id=layout.run_id,
-        output_dir=layout.run_dir,
-        as_of=generated_at,
-        entries=d10_entries,
-        source_breakdown=d10_source_breakdown,
-        top_topics=d10_top_topics,
-        linked_d9_event_ids=d10_linked_d9_event_ids,
-        coverage_window=d10_coverage_window,
-        attempted_providers=d10_attempted_providers,
-        uncertainty_flags=d10_uncertainty_flags,
-    )
-    add_digest(d10_sidecar, execution_truth=d10_execution_truth)
+        d9_coverage_status = d9_sidecar.coverage_status
+        add_digest(d9_sidecar)
 
-    d12_kwargs: dict[str, Any] = {}
-    d12_execution_truth = None
-    if target_class == "a_share_equity":
-        d12_payload = fetch_a_share_d12_runtime_payload(target_context)
-        d12_kwargs = {
-            "actions": d12_payload.actions,
-            "earnings_calendar": d12_payload.earnings_calendar,
-            "trading_rules": d12_payload.trading_rules,
-            "derived_metrics": d12_payload.derived_metrics,
-            "source_providers": d12_payload.source_providers,
-        }
-        d12_execution_truth = _real_fetch_execution_truth(
-            source_providers=d12_payload.source_providers,
-            provider_attempts=d12_payload.provider_attempts,
-        )
-    add_structured(
-        build_d12(target_context, run_id=layout.run_id, as_of=generated_at, **d12_kwargs),
-        execution_truth=d12_execution_truth,
-    )
-
-    add_structured(_build_d13_artifact(target_context, run_id=layout.run_id, as_of=generated_at))
-
-    add_structured(build_d14(target_context, run_id=layout.run_id, as_of=generated_at))
-
-    add_structured(
-        build_d15(
+    if should_build("D10"):
+        d10_entries = _representative_d10_entries(target_context) if target_class == "a_share_equity" else None
+        d10_source_breakdown = None
+        d10_top_topics = None
+        d10_linked_d9_event_ids = None
+        d10_coverage_window = None
+        d10_uncertainty_flags = None
+        d10_attempted_providers = None
+        d10_execution_truth = None
+        if target_class == "a_share_equity" and d10_payload is not None:
+            d10_entries = d10_payload.entries
+            d10_source_breakdown = getattr(d10_payload, "source_breakdown", None)
+            d10_top_topics = getattr(d10_payload, "top_topics", None)
+            d10_linked_d9_event_ids = getattr(d10_payload, "linked_d9_event_ids", None)
+            d10_coverage_window = getattr(d10_payload, "coverage_window", None)
+            d10_uncertainty_flags = getattr(d10_payload, "uncertainty_flags", None)
+            d10_attempted_providers = attempted_provider_ids(d10_payload.provider_attempts)
+            d10_execution_truth = live_truth(
+                sources=d10_payload.source_providers,
+                attempts=d10_payload.provider_attempts,
+            )
+        _, d10_sidecar = build_d10(
             target_context,
             run_id=layout.run_id,
+            output_dir=layout.run_dir,
             as_of=generated_at,
-            convertible_mapping=resolve_convertible_mapping(target_context, _RUNTIME_PROVIDER_REGISTRY),
+            entries=d10_entries,
+            source_breakdown=d10_source_breakdown,
+            top_topics=d10_top_topics,
+            linked_d9_event_ids=d10_linked_d9_event_ids,
+            coverage_window=d10_coverage_window,
+            attempted_providers=d10_attempted_providers,
+            uncertainty_flags=d10_uncertainty_flags,
         )
-    )
+        add_digest(d10_sidecar, execution_truth=d10_execution_truth)
 
-    macro_bundle = dict(external_bundle.macro_bundle)
-    if not macro_bundle.get("linked_d9_event_ids") and not macro_bundle.get("linked_d9_event_ids_status"):
-        macro_bundle["linked_d9_event_ids_status"] = (
-            "d9_digest_unavailable"
-            if d9_sidecar.coverage_status is not CoverageStatus.AVAILABLE
-            else "linker_not_implemented"
+    if should_build("D12"):
+        d12_kwargs: dict[str, Any] = {}
+        d12_execution_truth = None
+        if d12_payload is not None:
+            d12_kwargs = {
+                "actions": d12_payload.actions,
+                "earnings_calendar": d12_payload.earnings_calendar,
+                "trading_rules": d12_payload.trading_rules,
+                "derived_metrics": d12_payload.derived_metrics,
+                "source_providers": d12_payload.source_providers,
+            }
+            d12_execution_truth = _real_fetch_execution_truth(
+                source_providers=d12_payload.source_providers,
+                provider_attempts=d12_payload.provider_attempts,
+            )
+        add_structured(
+            build_d12(target_context, run_id=layout.run_id, as_of=generated_at, **d12_kwargs),
+            execution_truth=d12_execution_truth,
         )
 
-    _, d16_sidecar = build_d16(
-        macro_bundle,
-        run_id=layout.run_id,
-        output_dir=layout.run_dir,
-        as_of=generated_at,
-    )
-    add_digest(
-        d16_sidecar,
-        execution_truth=live_truth(
-            sources=external_bundle.dimension_sources.get("D16", []),
-            attempts=external_bundle.dimension_attempts.get("D16", []),
-        ),
-    )
+    if should_build("D13"):
+        add_structured(_build_d13_artifact(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D14"):
+        add_structured(build_d14(target_context, run_id=layout.run_id, as_of=generated_at))
+    if should_build("D15"):
+        add_structured(
+            build_d15(
+                target_context,
+                run_id=layout.run_id,
+                as_of=generated_at,
+                convertible_mapping=resolve_convertible_mapping(target_context, _RUNTIME_PROVIDER_REGISTRY),
+            )
+        )
 
-    add_structured(
-        build_d17(
-            external_bundle.global_inputs,
+    if should_build("D16"):
+        macro_bundle = dict((external_bundle.macro_bundle if external_bundle is not None else _representative_macro_bundle(target_context)))
+        if not macro_bundle.get("linked_d9_event_ids") and not macro_bundle.get("linked_d9_event_ids_status"):
+            macro_bundle["linked_d9_event_ids_status"] = (
+                "d9_digest_unavailable"
+                if d9_coverage_status is not CoverageStatus.AVAILABLE
+                else "linker_not_implemented"
+            )
+        _, d16_sidecar = build_d16(
+            macro_bundle,
             run_id=layout.run_id,
+            output_dir=layout.run_dir,
             as_of=generated_at,
-        ),
-        execution_truth=live_truth(
-            sources=external_bundle.dimension_sources.get("D17", []),
-            attempts=external_bundle.dimension_attempts.get("D17", []),
-        ),
-    )
+        )
+        add_digest(
+            d16_sidecar,
+            execution_truth=live_truth(
+                sources=(external_bundle.dimension_sources.get("D16", []) if external_bundle is not None else []),
+                attempts=(external_bundle.dimension_attempts.get("D16", []) if external_bundle is not None else []),
+            ),
+        )
+
+    if should_build("D17"):
+        add_structured(
+            build_d17(
+                external_bundle.global_inputs if external_bundle is not None else _representative_global_inputs(target_context),
+                run_id=layout.run_id,
+                as_of=generated_at,
+            ),
+            execution_truth=live_truth(
+                sources=(external_bundle.dimension_sources.get("D17", []) if external_bundle is not None else []),
+                attempts=(external_bundle.dimension_attempts.get("D17", []) if external_bundle is not None else []),
+            ),
+        )
 
     return records, payloads
 
@@ -1613,7 +1692,14 @@ def run_collection(
     root: Path | str = ARTIFACTS_ROOT,
     include_packet: bool = False,
     packet_master_id: str = "default.packet",
+    selected_dimensions: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
+    normalized_selected_dimensions = _normalize_selected_dimensions(selected_dimensions)
+    if normalized_selected_dimensions is not None and (
+        include_packet or packet_master_id != "default.packet"
+    ):
+        raise ValueError("selected_dimensions runs do not support packet generation")
+
     normalized = normalize_target(target)
     target_scope_id = derive_target_scope_id_from_normalized(normalized)
     generated_at = _utcnow()
