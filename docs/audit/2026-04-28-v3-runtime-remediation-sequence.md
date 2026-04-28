@@ -10,9 +10,9 @@
 按**最小返工、不中断字段合同、不砍功能**的原则，把当前 runtime 从“慢、炸、测不准、执行边界混乱”的状态，收敛到：
 
 1. **先拆对执行边界**
-2. **再统一执行入口并测得准**
+2. **再统一执行入口，并补预算/测量让结果测得准**
 3. **再把同步主链止血**
-4. **最后补预算、缓存、富化、上限治理**
+4. **最后补缓存、富化、上限治理**
 
 ---
 
@@ -34,10 +34,10 @@
 - 把“同步主链移出”偷换成“功能下线”
 
 凡需迁出同步主链的能力，必须改成以下之一而不是删除：
-- cached block
-- enrich_pending block
+- 带 `cache_age` / provenance 的缓存交付
+- 带 `enrich_pending` 标记的富化待补交付
 - async enrich pass
-- honest degraded/source_gap state
+- honest `coverage_status` + 附加治理字段表达
 
 ### Constraint B — 优化前先查 central canonical reference
 
@@ -73,9 +73,8 @@
 
 如果某条 route 无法在同步路径稳定满足字段合同，应通过：
 - provider provenance
-- cached state
-- enrich_pending
-- source_gap / degraded
+- `cache_age` / `fallback_used` / `enrich_pending` 等附加治理字段
+- contract 允许的 `coverage_status`
 
 来诚实表达，而不是删字段或改变字段定义。
 
@@ -166,7 +165,7 @@
 - 从同步主链移除全市场 fallback
 - 保留 D1 原有字段合同：
   - 单标的快照优先
-  - 失败时允许 cached / degraded / source_gap
+  - 失败时通过 contract-compatible `coverage_status` + 附加治理字段诚实表达
   - 必要富化转为异步或缓存补齐
 - quote 做短缓存（30~60s）
 
@@ -183,9 +182,9 @@ Jin10 宏观链路现在是多日 + 多接口 + detail enrich 串行 fan-out。
 - 同步层保留轻量索引：calendar / event / 少量 flash / holiday
 - `jiedu`、`xnews detail`、长摘要拼装移到 enrich path
 - enrich 缺失不等于字段删除，只能表现为：
-  - `partial`
+  - contract-compatible `coverage_status`
   - `enrich_pending`
-  - `source_gap`
+  - 相关 provenance / cache 字段
 - **执行边界可以拆，但 D16 对外交付合同不变：标准运行仍默认产出 Markdown 主 artifact + sidecar，只是其内容允许来自 cache / enrich / staged assembly**
 
 **验收**
@@ -212,7 +211,7 @@ D17 当前同步要求多 provider 聚合。
   - `derived_metrics`
 - 按 provider governance 显式标注：
   - 哪些 provider 是 `primary/default_enabled`
-  - 哪些是 `gated` / `degraded` / `partial`
+  - 哪些 provider 当前处于 `gated` / fallback / cached-enrich 等治理状态
 - `optional enrich` 仅指执行层，不代表 mandatory block 可以消失
 - `yfinance / akshare / jin10_etf` 可按 cache/enrich 分层实现，但 D17 block 和治理可见性必须保留
 
@@ -271,7 +270,7 @@ Task 1.6 已完成最小 provider 治理。
   - `runtime_failed`
   - `requirement_gap`
 - `cached / enrich_pending / cache_age / fallback_used / provider provenance` 作为附加治理字段，不与 `coverage_status` 混成同一层
-- 如确需内部使用 `partial / degraded`，必须先定义其到 contract core states 的映射，再落实现
+- 如确需内部使用额外标签，必须先定义其到 contract core states 的映射，再落实现
 
 **验收**
 - 性能优化不会造成“结果更快但更不诚实”
@@ -341,7 +340,7 @@ adapter isolation 值得做，但应放在第一波 runtime 止血之后。
 8. `refactor(d16): move detail enrich off sync path while preserving markdown+sidecar contract`
 9. `refactor(d17): reduce sync provider set while preserving mandatory blocks and governance visibility`
 10. `refactor(d7): parallelize blocks and move heavy structure paths off sync path`
-11. `feat(runtime): surface cached / enrich_pending / degraded provenance states`
+11. `feat(runtime): surface cached / enrich_pending / provenance governance fields`
 12. `refactor(d10): cache research digest snapshot`
 13. `refactor(d12): cache earnings calendar and lighten disclosure scan`
 14. `feat(runtime): evaluate richer async enrich artifact model`
@@ -363,7 +362,7 @@ adapter isolation 值得做，但应放在第一波 runtime 止血之后。
 - cache layer
 - enrich path
 - optional provider path
-- honest degraded state
+- honest contract-compatible status + governance fields
 
 而不是删除字段或收缩功能边界。
 
