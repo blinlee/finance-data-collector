@@ -6,6 +6,10 @@ from typing import Any
 
 import typer
 
+from finance_data_collector.dev_guard import ensure_cli_import_guard
+
+ensure_cli_import_guard("finance_data_collector")
+
 from finance_data_collector.runtime.orchestrator import (
     explain_artifact,
     locate_artifact,
