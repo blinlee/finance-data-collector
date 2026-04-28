@@ -14,6 +14,46 @@
 3. **再把同步主链止血**
 4. **最后补缓存、富化、上限治理**
 
+## Final acceptance red lines
+
+本轮最终验收，至少同时满足两条总红线：
+
+1. **不该字段，不动功能**
+   - 不删除任何已冻结字段
+   - 不删除任何已承诺功能
+   - 不把“移出同步主链”偷换成“功能下线”
+   - 所有能力收缩都必须被证明只是执行路径重排，而不是合同缩减
+
+2. **稳定性、速度大幅提升**
+   - 关键慢链路必须相对当前基线出现明确、可复验的耗时下降
+   - 高频 `JSONDecodeError` / `RemoteDisconnected` / rate limit 链路必须通过边界拆分、治理或缓存分层得到显著缓解
+   - 单维度真值测试不得再被 full-run 级联拖垮
+
+## Current measured baseline (must be preserved as comparison anchor)
+
+以下秒数是当前待优化脚本/链路的**验收对照基线**；后续任何“优化完成”表述，都必须至少回链这组数字：
+
+| Target path | Current measured runtime | Notes |
+|---|---:|---|
+| `fetch_d1_runtime_payload` | `38.91s` | D1 总链路基线 |
+| `fetch_a_share_d7_runtime_payload` | `24.20s` | D7 总链路基线 |
+| `fetch_a_share_d10_runtime_payload` | `34.61s` | D10 总链路基线 |
+| `fetch_a_share_d12_runtime_payload` | `10.39s` | D12 总链路基线 |
+| `_fetch_jin10_macro_bundle` | `62.22s` | D16 宏观链路基线 |
+| `_fetch_jin10_etf_bundle` | `6.45s` | D17 ETF enrich 链路基线 |
+| `_fetch_fred_bundle` | `2.65s` | D17 稳定核心链路参考 |
+| `_fetch_yfinance_bundle` | `0.16s` | 低延迟但 rate-limited，不可直接视作稳定 |
+| `_fetch_akshare_bundle` | `1.38s ~ 54.63s` | D17 AKShare 全局链路波动基线 |
+
+## Acceptance measurement rule
+
+后续验收时，必须至少报告：
+
+- 当前实现 vs 上述基线的耗时对比
+- 哪些链路进入了同步 / 缓存 / enrich 分层
+- 哪些稳定性故障被消除、缓解，或被诚实降级表达
+- 证明“字段/功能没丢”的测试或 artifact 证据
+
 ---
 
 ## Non-negotiable constraints

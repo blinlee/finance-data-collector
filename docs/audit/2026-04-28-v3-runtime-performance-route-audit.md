@@ -286,6 +286,37 @@ Without explicit guardrails, runtime optimization can accidentally mutate or shr
 
 ---
 
+## Final acceptance hook
+
+Any final closure / acceptance write-up for this optimization track must explicitly report:
+
+1. **Field / feature preservation proof**
+   - no frozen field deleted
+   - no promised feature silently removed
+   - any sync-path removal is shown as execution-path re-tiering rather than capability deletion
+
+2. **Measured runtime improvement vs current baseline**
+
+| Target path | Current baseline |
+|---|---:|
+| `fetch_d1_runtime_payload` | `38.91s` |
+| `fetch_a_share_d7_runtime_payload` | `24.20s` |
+| `fetch_a_share_d10_runtime_payload` | `34.61s` |
+| `fetch_a_share_d12_runtime_payload` | `10.39s` |
+| `_fetch_jin10_macro_bundle` | `62.22s` |
+| `_fetch_jin10_etf_bundle` | `6.45s` |
+| `_fetch_fred_bundle` | `2.65s` |
+| `_fetch_yfinance_bundle` | `0.16s` *(rate-limited; not a stable-success target)* |
+| `_fetch_akshare_bundle` | `1.38s ~ 54.63s` |
+
+3. **Stability improvement proof**
+   - which `JSONDecodeError` / `RemoteDisconnected` / rate-limit paths were eliminated, reduced, cached, gated, or honestly degraded
+   - which routes were moved to sync / cache / enrich layers
+
+4. **Contract honesty proof**
+   - `coverage_status` remains contract-compatible
+   - cache / enrich / provenance fields do not impersonate coverage state
+
 ## Final assessment
 
 **Is this fixable without replacing AKShare?** Yes.
