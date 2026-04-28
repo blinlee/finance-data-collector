@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from pydantic import Field, field_validator, model_validator
 
 from finance_data_collector.enums import ArtifactFormat, ExecutionRole, RuntimeMode, SurfacedCoverageStatus
@@ -81,6 +82,7 @@ class ArtifactDimensionEntry(ContractModel):
     missing_reasons: list[str] = Field(default_factory=list)
     uncertainty_flags: list[str] = Field(default_factory=list)
     message: str
+    governance: dict[str, Any] = Field(default_factory=dict)
     included_in_shared_snapshot: bool = True
 
     @model_validator(mode="before")

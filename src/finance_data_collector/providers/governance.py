@@ -213,8 +213,11 @@ def attempted_providers(attempts: Iterable[ProviderAttempt]) -> list[str]:
 def derive_runtime_state(
     coverage_status: CoverageStatus | None,
     attempts: Iterable[ProviderAttempt],
+    *,
+    missing_reasons: Iterable[str] | None = None,
 ) -> str:
     attempts = list(attempts)
+    missing_reasons = [str(reason) for reason in (missing_reasons or []) if reason]
     attempted = attempted_providers(attempts)
     outcomes = {
         attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)
@@ -236,6 +239,12 @@ def derive_runtime_state(
         coverage_status is CoverageStatus.AVAILABLE
         and ProviderAttemptOutcome.AVAILABLE.value in attempted_outcomes
         and ProviderAttemptOutcome.INSUFFICIENT.value in attempted_outcomes
+    ):
+        return CoverageStatus.PARTIAL.value
+    if (
+        coverage_status is CoverageStatus.SOURCE_GAP
+        and ProviderAttemptOutcome.AVAILABLE.value in attempted_outcomes
+        and any(reason.startswith("missing_block:") for reason in missing_reasons)
     ):
         return CoverageStatus.PARTIAL.value
     if ProviderAttemptOutcome.INSUFFICIENT.value in attempted_outcomes:

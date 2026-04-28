@@ -465,10 +465,12 @@ def test_fetch_a_share_d7_runtime_payload_restores_provider_backed_v2_blocks(
     assert payload.margin["financing_balance"] == 2800000000
     assert payload.margin["financing_change_1d"] == 120000000
     assert payload.dragon_tiger
-    assert payload.shareholder_changes[0]["holder_name"] == "Test Holder"
+    assert payload.shareholder_changes == []
     assert payload.pledge["pledged_share_pct_of_total"] == 0.0
-    assert payload.seat_or_structure_meta
-    assert payload.derived_metrics["populated_block_count"] == 7
+    assert payload.seat_or_structure_meta == {}
+    assert payload.derived_metrics["populated_block_count"] == 5
+    assert payload.derived_metrics["provider_backed_block_count"] == 4
+    assert payload.derived_metrics["delivery_governance"]["block_delivery"]["shareholder_changes"]["enrich_pending"] is True
     assert len(payload.provider_attempts) == 6
 
 
@@ -833,10 +835,10 @@ def test_fetch_a_share_d7_runtime_payload_uses_mx_fallbacks_and_zero_pledge_bloc
     assert payload.margin["financing_change_1d"] == -70000000.0
     assert payload.margin["securities_lending_change_1d"] == 3200000.0
     assert payload.dragon_tiger[0]["status"] == "no_recent_billboard_record"
-    assert payload.shareholder_changes[0]["holder_name"] == "中国贵州茅台酒厂(集团)有限责任公司"
+    assert payload.shareholder_changes == []
     assert payload.pledge == {}
     assert payload.seat_or_structure_meta == {}
-    assert payload.derived_metrics["populated_block_count"] == 5
+    assert payload.derived_metrics["populated_block_count"] == 4
 
 
 def test_fetch_a_share_pledge_prefers_fast_symbol_and_cninfo_routes_over_slow_full_scan(

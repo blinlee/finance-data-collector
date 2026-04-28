@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, perf_counter
 from contextlib import contextmanager
 from contextlib import redirect_stderr, redirect_stdout
@@ -25,6 +26,7 @@ from finance_data_collector.providers.ah_public import (
     AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY,
 )
 from finance_data_collector.providers.base import ProviderRouteRole
+from finance_data_collector.providers.governance import provider_governance_details
 from finance_data_collector.providers.jin10 import (
     build_jin10_gated_attempt,
     fetch_jin10_calendar,
@@ -159,7 +161,7 @@ _PROVIDER_RUNTIME_GUARDS: dict[str, dict[str, int]] = {
     "jin10_public_macro": {"concurrency_cap": 1, "failure_memory_seconds": 45},
     "yfinance": {"concurrency_cap": 1, "failure_memory_seconds": 45},
     "fred": {"concurrency_cap": 1, "failure_memory_seconds": 30},
-    "akshare": {"concurrency_cap": 1, "failure_memory_seconds": 0},
+    "akshare": {"concurrency_cap": 4, "failure_memory_seconds": 0},
     "jin10_etf_flows": {"concurrency_cap": 1, "failure_memory_seconds": 90},
 }
 _PROVIDER_ACTIVE_COUNTS: dict[str, int] = {}
@@ -1880,6 +1882,42 @@ def _fetch_a_share_structure_meta(target_context: TargetContext) -> dict[str, An
         payload["provider_observed_at"] = _now_iso()
     return payload
 
+def _d7_deferred_attempt(*, route: str, detail: str) -> ProviderAttempt:
+    return ProviderAttempt(
+        provider="akshare",
+        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
+        attempted=False,
+        outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
+        detail=detail,
+    )
+
+
+def _d7_block_governance(
+    *,
+    delivery_class: str,
+    attempted: ProviderAttempt,
+    cached: bool = False,
+    enrich_pending: bool = False,
+    cache_age: int | None = None,
+    fallback_used: bool = False,
+) -> dict[str, Any]:
+    provider_governance = provider_governance_details("akshare", allow_unknown=True)
+    return {
+        "delivery_class": delivery_class,
+        "cached": cached,
+        "enrich_pending": enrich_pending,
+        "cache_age": cache_age,
+        "fallback_used": fallback_used,
+        "provider_provenance": {
+            "provider_id": provider_governance.get("provider_id"),
+            "family_name": provider_governance.get("family_name"),
+            "provenance": provider_governance.get("provenance"),
+            "activation_policy": provider_governance.get("activation_policy"),
+        },
+        "attempt": attempted.model_dump(mode="json"),
+    }
+
+
 def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D7RuntimePayload(
@@ -1895,35 +1933,66 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
             source_providers=[],
         )
 
-    northbound, northbound_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_northbound(target_context),
-        detail="AKShare A-share northbound route executed",
+    sync_fetch_specs = {
+        "northbound": (
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_northbound(target_context),
+                detail="AKShare A-share northbound route executed",
+                route="d7_sync_northbound",
+            )
+        ),
+        "margin": (
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_margin(target_context),
+                detail="AKShare A-share margin route executed",
+                route="d7_sync_margin",
+            )
+        ),
+        "dragon_tiger": (
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_dragon_tiger(target_context),
+                detail="AKShare A-share dragon-tiger route executed",
+                route="d7_sync_dragon_tiger",
+            )
+        ),
+        "pledge": (
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_pledge(target_context),
+                detail="AKShare A-share pledge route executed",
+                route="d7_sync_pledge",
+            )
+        ),
+    }
+    sync_results: dict[str, tuple[Any, ProviderAttempt]] = {}
+    with ThreadPoolExecutor(max_workers=len(sync_fetch_specs)) as executor:
+        future_map = {executor.submit(fetcher): block_name for block_name, fetcher in sync_fetch_specs.items()}
+        for future, block_name in future_map.items():
+            sync_results[block_name] = future.result()
+
+    northbound, northbound_attempt = sync_results["northbound"]
+    margin, margin_attempt = sync_results["margin"]
+    dragon_tiger_bundle, dragon_tiger_attempt = sync_results["dragon_tiger"]
+    pledge, pledge_attempt = sync_results["pledge"]
+
+    shareholder_changes: list[dict[str, Any]] = []
+    seat_or_structure_meta: dict[str, Any] = {}
+    shareholder_attempt = _d7_deferred_attempt(
+        route="d7_enrich_shareholder_changes",
+        detail=(
+            "AKShare A-share shareholder-change route retained behind enrich path in phase-2 D7 delivery; "
+            "sync artifact stays contract-honest via enrich_pending governance"
+        ),
     )
-    margin, margin_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_margin(target_context),
-        detail="AKShare A-share margin route executed",
-    )
-    dragon_tiger_bundle, dragon_tiger_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_dragon_tiger(target_context),
-        detail="AKShare A-share dragon-tiger route executed",
-    )
-    shareholder_changes, shareholder_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_shareholder_changes(target_context),
-        detail="AKShare A-share shareholder-change route executed",
-    )
-    pledge, pledge_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_pledge(target_context),
-        detail="AKShare A-share pledge route executed",
-    )
-    seat_or_structure_meta, structure_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_structure_meta(target_context),
-        detail="AKShare A-share structure metadata route executed",
+    structure_attempt = _d7_deferred_attempt(
+        route="d7_enrich_structure_meta",
+        detail=(
+            "AKShare A-share structure metadata route retained behind enrich path in phase-2 D7 delivery; "
+            "sync artifact stays contract-honest via enrich_pending governance"
+        ),
     )
 
     dragon_tiger: list[dict[str, Any]] = []
@@ -1952,6 +2021,38 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
         "populated_block_count": block_count,
         "expected_block_count": 7,
         "provider_backed_block_count": provider_backed_block_count,
+        "path_governance": {
+            "sync_path": (
+                ProviderAttemptOutcome.AVAILABLE.value
+                if provider_backed_block_count > 0
+                else ProviderAttemptOutcome.INSUFFICIENT.value
+            ),
+            "enrich_path": ProviderAttemptOutcome.NOT_ATTEMPTED.value,
+        },
+        "delivery_governance": {
+            "coverage_status_mapping": {
+                "internal_partial": "source_gap",
+            },
+            "block_delivery": {
+                "northbound": _d7_block_governance(delivery_class="sync", attempted=northbound_attempt),
+                "margin": _d7_block_governance(delivery_class="sync", attempted=margin_attempt),
+                "dragon_tiger": _d7_block_governance(delivery_class="sync", attempted=dragon_tiger_attempt),
+                "pledge": _d7_block_governance(delivery_class="sync", attempted=pledge_attempt),
+                "shareholder_changes": _d7_block_governance(
+                    delivery_class="enrich",
+                    attempted=shareholder_attempt,
+                    enrich_pending=True,
+                ),
+                "seat_or_structure_meta": _d7_block_governance(
+                    delivery_class="enrich",
+                    attempted=structure_attempt,
+                    enrich_pending=True,
+                ),
+            },
+            "provider_governance": {
+                "akshare": provider_governance_details("akshare", allow_unknown=True),
+            },
+        },
     }
 
     has_provider_payload = provider_backed_block_count > 0
@@ -1960,9 +2061,9 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
         southbound=southbound,
         margin=margin or {},
         dragon_tiger=dragon_tiger or [],
-        shareholder_changes=shareholder_changes or [],
+        shareholder_changes=shareholder_changes,
         pledge=pledge or {},
-        seat_or_structure_meta=seat_or_structure_meta or {},
+        seat_or_structure_meta=seat_or_structure_meta,
         derived_metrics=derived_metrics,
         provider_attempts=[
             northbound_attempt,

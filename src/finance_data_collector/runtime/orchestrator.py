@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
@@ -251,6 +251,7 @@ class DimensionRecord:
     missing_reasons: list[str]
     uncertainty_flags: list[str]
     message: str
+    governance: dict[str, Any] = field(default_factory=dict)
     included_in_shared_snapshot: bool = True
     locator_run_relative_path: str | None = None
     locator_format: ArtifactFormat | None = None
@@ -651,6 +652,23 @@ def _surfaced_dimension_state_lists(
     return list(missing_reasons), list(uncertainty_flags)
 
 
+def _artifact_governance(payload: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {}
+    derived_metrics = payload.get("derived_metrics")
+    if not isinstance(derived_metrics, dict):
+        return {}
+
+    governance: dict[str, Any] = {}
+    path_governance = derived_metrics.get("path_governance")
+    if isinstance(path_governance, dict) and path_governance:
+        governance["path_governance"] = path_governance
+    delivery_governance = derived_metrics.get("delivery_governance")
+    if isinstance(delivery_governance, dict) and delivery_governance:
+        governance["delivery_governance"] = delivery_governance
+    return governance
+
+
 def _surfaced_dimension_payload(payload: dict[str, Any], record: DimensionRecord) -> dict[str, Any]:
     surfaced = _surfaced_coverage_status(record.coverage_status, runtime_state=record.runtime_state)
     normalized = deepcopy(payload)
@@ -791,7 +809,11 @@ def _structured_dimension_record(
         coverage_status=artifact.coverage_status,
         raw_source_providers=_source_provider_ids(artifact.sources),
     )
-    runtime_state = derive_runtime_state(artifact.coverage_status, truth.provider_attempts)
+    runtime_state = derive_runtime_state(
+        artifact.coverage_status,
+        truth.provider_attempts,
+        missing_reasons=list(artifact.state.missing_reasons),
+    )
     attempted_providers = attempted_provider_ids(truth.provider_attempts)
     missing_reasons, uncertainty_flags = _surfaced_dimension_state_lists(
         runtime_state=runtime_state,
@@ -827,6 +849,7 @@ def _structured_dimension_record(
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
             missing_reasons=missing_reasons,
         ),
+        governance=_artifact_governance({"derived_metrics": artifact.derived_metrics}),
     )
 
 
@@ -846,7 +869,11 @@ def _digest_dimension_record(
         coverage_status=sidecar.coverage_status,
         raw_source_providers=_source_provider_ids(sidecar.sources),
     )
-    runtime_state = derive_runtime_state(sidecar.coverage_status, truth.provider_attempts)
+    runtime_state = derive_runtime_state(
+        sidecar.coverage_status,
+        truth.provider_attempts,
+        missing_reasons=list(sidecar.missing_reasons),
+    )
     attempted_providers = attempted_provider_ids(truth.provider_attempts)
     missing_reasons, uncertainty_flags = _surfaced_dimension_state_lists(
         runtime_state=runtime_state,
@@ -882,6 +909,7 @@ def _digest_dimension_record(
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
             missing_reasons=missing_reasons,
         ),
+        governance=_artifact_governance({"derived_metrics": sidecar.derived_metrics}),
         locator_run_relative_path=sidecar.metadata.digest_ref,
         locator_format=ArtifactFormat.MARKDOWN,
     )
@@ -953,6 +981,7 @@ def _artifact_index_dimension_entry(record: DimensionRecord) -> ArtifactDimensio
         missing_reasons=record.missing_reasons,
         uncertainty_flags=record.uncertainty_flags,
         message=record.message,
+        governance=record.governance,
         included_in_shared_snapshot=record.included_in_shared_snapshot,
     )
 
@@ -982,6 +1011,7 @@ def _surface_index_dimension_entry(layout: RuntimeLayout, entry: dict[str, Any])
         "missing_reasons": list(dimension.missing_reasons),
         "uncertainty_flags": list(dimension.uncertainty_flags),
         "message": dimension.message,
+        "governance": dict(dimension.governance),
         "included_in_shared_snapshot": dimension.included_in_shared_snapshot,
     }
 
@@ -1059,6 +1089,7 @@ def _dimension_matrix_entry(record: DimensionRecord) -> dict[str, Any]:
         "missing_reasons": record.missing_reasons,
         "uncertainty_flags": record.uncertainty_flags,
         "message": record.message,
+        "governance": dict(record.governance),
         "included_in_shared_snapshot": record.included_in_shared_snapshot,
     }
     if record.runtime_state == "deferred_runtime":
@@ -1206,6 +1237,7 @@ def _shared_snapshot_sections(
             "D7",
             d7,
             missing_reasons=d7["state"]["missing_reasons"],
+            governance=(d7.get("derived_metrics", {}) or {}).get("delivery_governance", {}),
         ),
         "event_rule_metadata": section_surface(
             "D12",
@@ -2040,6 +2072,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
             "fixture_source_providers": entry.get("fixture_source_providers", []),
             "attempted_providers": entry.get("attempted_providers", []),
             "provider_attempts": entry.get("provider_attempts", []),
+            "governance": entry.get("governance", {}),
             "data_keys": sorted(payload.get("data", {}).keys()),
         }
     return {
@@ -2053,6 +2086,7 @@ def _dimension_preview(payload: dict[str, Any], entry: dict[str, Any]) -> dict[s
         "fixture_source_providers": entry.get("fixture_source_providers", []),
         "attempted_providers": entry.get("attempted_providers", []),
         "provider_attempts": entry.get("provider_attempts", []),
+        "governance": entry.get("governance", {}),
         "digest_ref": payload["metadata"].get("digest_ref"),
         "entry_count": len(payload.get("entries", [])),
         "top_topic_count": len(payload.get("top_topics", [])),
@@ -2082,6 +2116,7 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
                 "message": entry["message"],
                 "attempted_providers": entry.get("attempted_providers", []),
                 "provider_attempts": entry.get("provider_attempts", []),
+                "governance": entry.get("governance", {}),
             },
         }
 
@@ -2100,6 +2135,7 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
             "fixture_source_providers": resolved.matrix_entry.get("fixture_source_providers", []),
             "attempted_providers": resolved.matrix_entry.get("attempted_providers", []),
             "provider_attempts": resolved.matrix_entry.get("provider_attempts", []),
+            "governance": resolved.matrix_entry.get("governance", {}),
             "digest_ref": location.ref,
         }
         return {
@@ -2168,6 +2204,7 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "delivery_class": entry["delivery_class"],
             "attempted_providers": entry.get("attempted_providers", []),
             "provider_attempts": entry.get("provider_attempts", []),
+            "governance": entry.get("governance", {}),
         }
 
     location = resolved.location

@@ -51,7 +51,19 @@ def build_d7_from_public(
 
 
 def _d7_is_applicable(target_context: TargetContext) -> bool:
-    return target_context.market is Market.CN_A and target_context.asset_type in {AssetType.EQUITY, AssetType.FUND}
+    return target_context.asset_type in {AssetType.EQUITY, AssetType.FUND}
+
+
+def _d7_northbound_boundary(
+    target_context: TargetContext,
+    northbound: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    cleaned = clean_public_mapping(northbound)
+    if target_context.market is Market.CN_A and _d7_is_applicable(target_context):
+        return {"applicable": True, **cleaned}
+    if cleaned:
+        return cleaned
+    return {}
 
 
 def _d7_southbound_boundary(
@@ -61,10 +73,17 @@ def _d7_southbound_boundary(
     cleaned = clean_public_mapping(southbound)
     if cleaned:
         return cleaned
-    if _d7_is_applicable(target_context):
+    if target_context.market is Market.CN_A and _d7_is_applicable(target_context):
         return {
             "applicable": False,
             "reason": "southbound holdings apply to Hong Kong targets only",
+            "current_target_market": target_context.market.value,
+        }
+    if target_context.market is Market.HK and _d7_is_applicable(target_context):
+        return {
+            "applicable": True,
+            "status": "deferred_runtime",
+            "reason": "southbound holdings remain in scope for Hong Kong targets, but the live route is not rebuilt in the current phase",
             "current_target_market": target_context.market.value,
         }
     return {}
@@ -72,14 +91,16 @@ def _d7_southbound_boundary(
 
 def _normalize_seat_or_structure_meta(value: Mapping[str, Any] | None) -> dict[str, Any]:
     cleaned = clean_public_mapping(value)
-    if not cleaned:
-        return {}
-    if "trading_seats" in cleaned and "source_family" not in cleaned:
-        cleaned = {
-            **cleaned,
-            "source_family": "dragon_tiger_public_seat_stats",
-        }
-    return cleaned
+    return cleaned if cleaned else {}
+
+
+def _has_provider_backed_d7_block(block: Any) -> bool:
+    if isinstance(block, list):
+        return bool(block)
+    if not isinstance(block, Mapping) or not block:
+        return False
+    local_only_keys = {"applicable", "reason", "current_target_market", "status"}
+    return bool(set(block) - local_only_keys)
 
 
 def build_d7(
@@ -115,11 +136,11 @@ def build_d7(
             as_of=as_of,
             coverage_status=CoverageStatus.NOT_APPLICABLE,
             data=empty_shape,
-            missing_reasons=["market-structure baseline is not a P1 artifact for this target class"],
+            missing_reasons=["market-structure baseline is not applicable for this target asset type"],
         )
 
     projected = {
-        "northbound": clean_public_mapping(northbound),
+        "northbound": _d7_northbound_boundary(target_context, northbound),
         "southbound": _d7_southbound_boundary(target_context, southbound),
         "margin": clean_public_mapping(margin),
         "dragon_tiger": clean_public_mapping_list(dragon_tiger),
@@ -130,14 +151,14 @@ def build_d7(
     provider_backed_blocks = [
         block_name
         for block_name in ("northbound", "margin", "dragon_tiger", "shareholder_changes", "pledge", "seat_or_structure_meta")
-        if projected[block_name]
+        if _has_provider_backed_d7_block(projected[block_name])
     ]
     coverage_status = CoverageStatus.SOURCE_GAP
     missing_reasons: list[str] = []
+    uncertainty_flags: list[str] = []
     if len(provider_backed_blocks) == 6:
         coverage_status = CoverageStatus.AVAILABLE
     elif provider_backed_blocks:
-        coverage_status = CoverageStatus.PARTIAL
         missing_blocks = [
             block_name
             for block_name in ("northbound", "margin", "dragon_tiger", "shareholder_changes", "pledge", "seat_or_structure_meta")
@@ -145,6 +166,12 @@ def build_d7(
         ]
         missing_reasons = ["public market-structure retained path is only partially rebuilt"]
         missing_reasons.extend([f"missing_block:{block_name}" for block_name in missing_blocks])
+        delivery_governance = clean_public_mapping((derived_metrics or {}).get("delivery_governance"))
+        block_delivery = clean_public_mapping(delivery_governance.get("block_delivery"))
+        for block_name in missing_blocks:
+            block_meta = clean_public_mapping(block_delivery.get(block_name))
+            if block_meta.get("enrich_pending"):
+                uncertainty_flags.append(f"enrich_pending:{block_name}")
     else:
         missing_reasons = ["public market-structure route did not return usable data"]
 
@@ -160,4 +187,5 @@ def build_d7(
         data=projected,
         derived_metrics=clean_public_mapping(derived_metrics),
         missing_reasons=missing_reasons,
+        uncertainty_flags=uncertainty_flags,
     )
