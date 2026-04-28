@@ -68,16 +68,28 @@ def stub_runtime_fetches(monkeypatch):
             },
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
-            shareholder_changes=[{"holder_name": "Test Holder"}],
-            pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
-            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
+            shareholder_changes=[],
+            pledge={"pledged_share_pct_of_total": 0.0},
+            seat_or_structure_meta={},
+            derived_metrics={
+                "populated_block_count": 5,
+                "expected_block_count": 7,
+                "provider_backed_block_count": 4,
+                "path_governance": {"sync_path": "available", "enrich_path": "not_attempted"},
+                "delivery_governance": {
+                    "coverage_status_mapping": {"internal_partial": "source_gap"},
+                    "block_delivery": {
+                        "shareholder_changes": {"delivery_class": "enrich", "enrich_pending": True},
+                        "seat_or_structure_meta": {"delivery_class": "enrich", "enrich_pending": True},
+                    },
+                },
+            },
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
         )
 
     def fake_d1_payload(target_context):
-        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
             return runtime_live_fetch.D1RuntimePayload(
                 quote={},
                 orderbook_lite={},
@@ -108,8 +120,6 @@ def stub_runtime_fetches(monkeypatch):
                 "best_ask": 1688.1,
             },
             trading_status={
-                "market_status": "trading",
-                "session_phase": "continuous_auction",
                 "is_halted": False,
                 "tradable": True,
                 "limit_state": "normal",
@@ -620,6 +630,7 @@ def test_runtime_helpers_surface_gated_and_not_applicable_states_without_masking
     assert location["runtime_mode"] == "deferred_runtime"
     assert preview["preview"]["coverage_status"] == "gated_before_enablement"
     assert preview["preview"]["attempted_providers"] == []
+    assert explanation["coverage_status"] == "gated_before_enablement"
     assert explanation["runtime_state"] == "gated_before_enablement"
     assert explanation["runtime_mode"] == "deferred_runtime"
 
@@ -731,10 +742,22 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
             },
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
-            shareholder_changes=[{"holder_name": "Test Holder"}],
-            pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
-            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
+            shareholder_changes=[],
+            pledge={"pledged_share_pct_of_total": 0.0},
+            seat_or_structure_meta={},
+            derived_metrics={
+                "populated_block_count": 5,
+                "expected_block_count": 7,
+                "provider_backed_block_count": 4,
+                "path_governance": {"sync_path": "available", "enrich_path": "not_attempted"},
+                "delivery_governance": {
+                    "coverage_status_mapping": {"internal_partial": "source_gap"},
+                    "block_delivery": {
+                        "shareholder_changes": {"delivery_class": "enrich", "enrich_pending": True},
+                        "seat_or_structure_meta": {"delivery_class": "enrich", "enrich_pending": True},
+                    },
+                },
+            },
             provider_attempts=[attempted],
             source_providers=["akshare"],
         )
@@ -761,11 +784,12 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D7"]
 
-    assert status["coverage_status"] == "available"
-    assert status["runtime_state"] == "available"
+    assert status["coverage_status"] == "source_gap"
+    assert status["runtime_state"] == "partial"
     assert status["runtime_mode"] == "real_fetch"
     assert status["source_providers"] == ["akshare"]
     assert status["attempted_providers"] == ["akshare"]
+    assert status["governance"]["delivery_governance"]["block_delivery"]["shareholder_changes"]["enrich_pending"] is True
 
     payload = json.loads(
         (tmp_path / "runs" / result["run_id"] / "dimensions" / "D7_market_structure.json").read_text(encoding="utf-8")
@@ -778,10 +802,15 @@ def test_run_collection_restores_d7_real_fetch_payload_for_a_share_equity(tmp_pa
     }
     assert payload["data"]["margin"]["financing_balance"] == 2800000000
     assert payload["data"]["dragon_tiger"][0]["net_buy"] == 95000000
-    assert payload["data"]["shareholder_changes"][0]["holder_name"] == "Test Holder"
-    assert payload["data"]["pledge"]["pledged_ratio"] == 0.0
-    assert payload["data"]["seat_or_structure_meta"]["trading_seats"][0]["seat_name"] == "机构专用"
-    assert payload["data"]["seat_or_structure_meta"]["source_family"] == "dragon_tiger_public_seat_stats"
+    assert payload["data"]["shareholder_changes"] == []
+    assert payload["data"]["pledge"]["pledged_share_pct_of_total"] == 0.0
+    assert payload["data"]["seat_or_structure_meta"] == {}
+    assert payload["coverage_status"] == "source_gap"
+    assert payload["runtime_state"] == "partial"
+    assert payload["derived_metrics"]["delivery_governance"]["block_delivery"]["shareholder_changes"]["enrich_pending"] is True
+    assert payload["derived_metrics"]["delivery_governance"]["block_delivery"]["seat_or_structure_meta"]["enrich_pending"] is True
+    assert "missing_block:shareholder_changes" in payload["state"]["missing_reasons"]
+    assert "missing_block:seat_or_structure_meta" in payload["state"]["missing_reasons"]
 
 
 def test_runtime_restores_d2_price_window_with_real_fetch_payloads(tmp_path):
@@ -851,6 +880,25 @@ def test_run_collection_keeps_cn_a_fund_d7_southbound_boundary_explicit(tmp_path
     }
 
 
+def test_run_collection_preserves_hk_d7_deferred_shell_surface_reason(tmp_path):
+    result = run_collection("00700.HK", root=tmp_path)
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D7"]
+    preview = read_artifact(tmp_path, result["run_id"], "D7")
+    explanation = explain_artifact(tmp_path, result["run_id"], "D7")
+
+    assert status["coverage_status"] == "source_gap"
+    assert status["runtime_state"] == "source_gap"
+    assert status["attempted_providers"] == []
+    assert "southbound holdings remain in scope for Hong Kong targets" in status["message"]
+    assert any(
+        "southbound holdings remain in scope for Hong Kong targets" in reason
+        for reason in status["missing_reasons"]
+    )
+    assert preview["preview"]["coverage_status"] == "source_gap"
+    assert explanation["runtime_state"] == "source_gap"
+    assert "southbound holdings remain in scope for Hong Kong targets" in explanation["message"]
+
+
 def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_execution():
     truth = runtime_orchestrator._dimension_execution_truth(
         dimension_id="D1",
@@ -862,7 +910,7 @@ def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_executi
     assert truth.runtime_mode == runtime_orchestrator.RuntimeMode.DEFERRED_RUNTIME
     assert truth.source_providers == []
     assert truth.fixture_source_providers == []
-    assert [attempt.provider for attempt in truth.provider_attempts] == ["eastmoney_public", "tencent_quote", "akshare"]
+    assert [attempt.provider for attempt in truth.provider_attempts] == ["akshare"]
     assert all(attempt.attempted is False for attempt in truth.provider_attempts)
     assert all(attempt.outcome == "not_attempted" for attempt in truth.provider_attempts)
     assert runtime_orchestrator.derive_runtime_state(
@@ -976,10 +1024,82 @@ def test_run_collection_passes_d10_cache_governance_into_sidecar(tmp_path, monke
     sidecar_payload = json.loads(
         (tmp_path / "runs" / result["run_id"] / "dimensions" / "D10_research_index.json").read_text(encoding="utf-8")
     )
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D10"]
+    preview = read_artifact(tmp_path, result["run_id"], "D10")
+    explanation = explain_artifact(tmp_path, result["run_id"], "D10")
 
     assert sidecar_payload["derived_metrics"]["delivery_governance"]["state"] == "fresh_hit"
     assert sidecar_payload["derived_metrics"]["delivery_governance"]["cached"] is True
     assert sidecar_payload["attempted_providers"] == []
+    assert status["coverage_status"] == "available"
+    assert status["runtime_state"] == "available"
+    assert status["attempted_providers"] == []
+    assert status["source_providers"] == ["akshare"]
+    assert status["governance"]["delivery_governance"]["state"] == "fresh_hit"
+    assert preview["preview"]["coverage_status"] == "available"
+    assert preview["preview"]["governance"]["delivery_governance"]["state"] == "fresh_hit"
+    assert explanation["runtime_state"] == "available"
+
+
+def test_run_collection_surfaces_cached_d12_blocks_as_partial_runtime_truth(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D1 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D10 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+
+    cached_actions = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=False,
+        outcome="not_attempted",
+        detail="served fresh cached D12 actions snapshot",
+    )
+    cached_earnings = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=False,
+        outcome="not_attempted",
+        detail="served fresh cached D12 earnings calendar snapshot",
+    )
+
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_a_share_d12_runtime_payload",
+        lambda _target_context: runtime_live_fetch.D12RuntimePayload(
+            actions=[{"action_type": "dividend", "effective_date": "2026-04-20"}],
+            earnings_calendar={"schedule": [{"date": "2026-04-30", "period": "2026Q1"}]},
+            contract_specs={},
+            rolling_schedule={},
+            delivery_rules={},
+            trading_rules={"lot_size": 100},
+            derived_metrics={
+                "delivery_governance": {
+                    "blocks": {
+                        "actions": {"state": "fresh_hit", "cached": True},
+                        "earnings_calendar": {"state": "fresh_hit", "cached": True},
+                    }
+                }
+            },
+            provider_attempts=[cached_actions, cached_earnings],
+            source_providers=["akshare"],
+        ),
+        raising=False,
+    )
+
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D12"])
+    status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D12"]
+    preview = read_artifact(tmp_path, result["run_id"], "D12")
+    explanation = explain_artifact(tmp_path, result["run_id"], "D12")
+
+    assert status["coverage_status"] == "partial"
+    assert status["runtime_state"] == "partial"
+    assert status["attempted_providers"] == []
+    assert status["source_providers"] == ["akshare"]
+    assert status["governance"]["delivery_governance"]["blocks"]["actions"]["state"] == "fresh_hit"
+    assert preview["preview"]["coverage_status"] == "partial"
+    assert preview["preview"]["governance"]["delivery_governance"]["blocks"]["earnings_calendar"]["state"] == "fresh_hit"
+    assert explanation["runtime_state"] == "partial"
 
 
 def test_run_collection_excludes_removed_sentiment_runtime_surfaces(tmp_path):
@@ -1275,8 +1395,8 @@ def test_rule_packet_truth_reads_d1_from_current_schema_without_legacy_quote_sna
         payloads={
             "D1": {
                 "data": {
-                    "quote_snapshot": {"last_price": 999.0, "pct_change": 9.9},
-                    "quote": {"last_price": 123.0, "change_pct": 1.23},
+                    "quote_snapshot": {"last_price": 999.0, "pct_change": 9.9, "turnover_ratio": 88.8},
+                    "quote": {"last_price": 123.0, "change_pct": 1.23, "turnover_ratio": 66.6},
                 },
             }
         },
@@ -1288,6 +1408,7 @@ def test_rule_packet_truth_reads_d1_from_current_schema_without_legacy_quote_sna
         "last_price": 123.0,
         "change_pct": 1.23,
     }
+    assert "turnover_ratio" not in packet["sub_analyses"]["market"]["quote"]
 
 
 def test_shared_snapshot_builder_sees_persisted_registry_for_current_run(tmp_path, monkeypatch):
@@ -1470,6 +1591,57 @@ def test_run_collection_can_limit_execution_to_selected_dimensions(tmp_path, mon
     assert (tmp_path / result["runtime_profile_ref"]).exists()
 
 
+def test_dimension_scoped_run_status_and_read_stay_artifact_index_first(tmp_path, monkeypatch):
+    attempted = runtime_orchestrator.ProviderAttempt(
+        provider="akshare",
+        route_role="mainline_public",
+        attempted=True,
+        outcome="available",
+        detail="AKShare stock_bid_ask_em D1 quote snapshot route executed",
+    )
+
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_d1_runtime_payload",
+        lambda _target_context: runtime_live_fetch.D1RuntimePayload(
+            quote={
+                "last_price": 1688.0,
+                "change_pct": 0.939,
+                "quote_timestamp": "2026-04-27T09:35:00+08:00",
+                "trade_date": "2026-04-27",
+                "currency": "CNY",
+            },
+            orderbook_lite={},
+            trading_status={},
+            meta={"quote_source_family": "akshare.stock_bid_ask_em"},
+            provider_attempts=[attempted],
+            source_providers=["akshare"],
+        ),
+    )
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D10 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D12 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D1"])
+    status = status_for_run(result["run_id"], root=tmp_path)
+    preview = read_artifact(tmp_path, result["run_id"], "D1")
+    profile_location = locate_artifact(tmp_path, result["run_id"], "runtime_profile")
+    profile_preview = read_artifact(tmp_path, result["run_id"], "runtime_profile")
+    profile_explain = explain_artifact(tmp_path, result["run_id"], "runtime_profile")
+
+    assert result["shared_snapshot_ref"] is None
+    assert status["shared_snapshot_ref"] is None
+    assert set(status["dimension_matrix"]) == {"D1"}
+    assert preview["preview"]["coverage_status"] in {"available", "partial"}
+    assert preview["preview"]["runtime_state"] in {"available", "partial"}
+    assert profile_location["ref"] == result["runtime_profile_ref"]
+    assert profile_preview["preview"]["selected_dimensions"] == ["D1"]
+    assert profile_preview["preview"]["event_count"] >= 0
+    assert "dimension-scoped execution" in profile_explain["message"]
+
+
 def test_run_collection_persists_structured_runtime_profile_events(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", runtime_live_fetch.fetch_d1_runtime_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
@@ -1503,3 +1675,43 @@ def test_run_collection_persists_structured_runtime_profile_events(tmp_path, mon
     assert all(event["outcome"] == "available" for event in profile["events"])
     assert all("dimension_id" in event for event in profile["events"])
     assert all("error_type" in event for event in profile["events"])
+
+
+def test_runtime_cache_scopes_to_run_root(tmp_path, monkeypatch):
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    call_log: list[str] = []
+
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D1 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D2 fetch should not run"), raising=False)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D7 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", lambda *_args, **_kwargs: pytest.fail("D12 fetch should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", lambda *_args, **_kwargs: pytest.fail("external bundle should not run"))
+    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", runtime_live_fetch.fetch_a_share_d10_runtime_payload)
+    monkeypatch.setattr(
+        runtime_live_fetch,
+        "_fetch_a_share_research_digest_entries",
+        lambda _target_context: call_log.append(str(len(call_log) + 1)) or [
+            {
+                "report_id": f"root-{len(call_log)}",
+                "date": "2026-04-21",
+                "institution": "开源证券",
+                "rating": "买入",
+                "title": f"root-{len(call_log)}",
+                "source": "Eastmoney Data Center / 个股研报",
+                "provider_id": "akshare",
+            }
+        ],
+    )
+
+    first = run_collection("600519", root=root_a, selected_dimensions=["D10"])
+    second = run_collection("600519", root=root_b, selected_dimensions=["D10"])
+
+    first_payload = json.loads((root_a / f"runs/{first['run_id']}/dimensions/D10_research_index.json").read_text(encoding="utf-8"))
+    second_payload = json.loads((root_b / f"runs/{second['run_id']}/dimensions/D10_research_index.json").read_text(encoding="utf-8"))
+
+    assert call_log == ["1", "2"]
+    assert first_payload["entries"][0]["entry_id"] == "root-1"
+    assert second_payload["entries"][0]["entry_id"] == "root-2"
+    assert (root_a / "shared/runtime_cache/d10_research_digest").exists()
+    assert (root_b / "shared/runtime_cache/d10_research_digest").exists()

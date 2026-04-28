@@ -225,6 +225,11 @@ def explain_runtime_state(
             f"{detail_suffix}"
         )
 
+    if runtime_state == CoverageStatus.SOURCE_GAP.value:
+        reasons = _clean_reasons(missing_reasons)
+        if reasons:
+            return f"source_gap: {reasons[0].rstrip('.')}"
+
     if runtime_state == CoverageStatus.PARTIAL.value and attempted_providers:
         details = [
             f"{attempt.provider}={_enum_value(attempt.outcome)}"

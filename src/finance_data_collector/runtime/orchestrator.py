@@ -66,6 +66,7 @@ from finance_data_collector.runtime.live_fetch import (
     fetch_d1_runtime_payload,
     fetch_d2_runtime_payload,
     fetch_external_runtime_bundle,
+    runtime_artifact_root,
     runtime_profile_sink,
 )
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
@@ -133,7 +134,7 @@ _APPLICABILITY_MATRIX = {
         "D4": "A",
         "D5": "A",
         "D6": "G",
-        "D7": "N",
+        "D7": "A",
         "D8": "A",
         "D9": "A",
         "D10": "G",
@@ -618,6 +619,59 @@ def _safe_status_message(
             return runtime_state
 
 
+def _delivery_governance_cache_hit(governance: dict[str, Any]) -> bool:
+    delivery_governance = governance.get("delivery_governance")
+    if not isinstance(delivery_governance, dict):
+        return False
+
+    direct_state = delivery_governance.get("state")
+    if isinstance(direct_state, str) and direct_state.endswith("_hit"):
+        return True
+
+    blocks = delivery_governance.get("blocks")
+    if not isinstance(blocks, dict):
+        return False
+    return any(
+        isinstance(block, dict) and isinstance(block.get("state"), str) and block["state"].endswith("_hit")
+        for block in blocks.values()
+    )
+
+
+def _d7_deferred_shell_reason(payload: dict[str, Any] | None) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    southbound = data.get("southbound")
+    if not isinstance(southbound, dict) or southbound.get("status") != "deferred_runtime":
+        return None
+    reason = southbound.get("reason")
+    return reason.strip() if isinstance(reason, str) and reason.strip() else None
+
+
+def _surfaced_runtime_state(
+    *,
+    dimension_id: str,
+    coverage_status: CoverageStatus | None,
+    derived_runtime_state: str,
+    governance: dict[str, Any],
+    payload: dict[str, Any] | None,
+) -> str:
+    if coverage_status is None:
+        return derived_runtime_state
+    if derived_runtime_state == "not_attempted_yet" and _delivery_governance_cache_hit(governance):
+        return coverage_status.value
+    if (
+        dimension_id == "D7"
+        and coverage_status is CoverageStatus.SOURCE_GAP
+        and derived_runtime_state == "not_attempted_yet"
+        and _d7_deferred_shell_reason(payload) is not None
+    ):
+        return CoverageStatus.SOURCE_GAP.value
+    return derived_runtime_state
+
+
 def _root_ref(layout: RuntimeLayout, run_relative_path: str) -> str:
     return f"runs/{layout.run_id}/{run_relative_path}"
 
@@ -803,22 +857,34 @@ def _structured_dimension_record(
     root_ref = _root_ref(layout, artifact.metadata.ref)
     absolute_path = layout.run_dir / artifact.metadata.path
     fallback = artifact.fallback
+    artifact_payload = artifact.model_dump(mode="json")
+    governance = _artifact_governance({"derived_metrics": artifact.derived_metrics})
     truth = execution_truth or _dimension_execution_truth(
         dimension_id=artifact.metadata.dimension_id,
         target_class=target_class,
         coverage_status=artifact.coverage_status,
         raw_source_providers=_source_provider_ids(artifact.sources),
     )
-    runtime_state = derive_runtime_state(
-        artifact.coverage_status,
-        truth.provider_attempts,
-        missing_reasons=list(artifact.state.missing_reasons),
+    raw_missing_reasons = list(artifact.state.missing_reasons)
+    d7_shell_reason = _d7_deferred_shell_reason(artifact_payload)
+    if d7_shell_reason is not None and d7_shell_reason not in raw_missing_reasons:
+        raw_missing_reasons.insert(0, d7_shell_reason)
+    runtime_state = _surfaced_runtime_state(
+        dimension_id=artifact.metadata.dimension_id,
+        coverage_status=artifact.coverage_status,
+        derived_runtime_state=derive_runtime_state(
+            artifact.coverage_status,
+            truth.provider_attempts,
+            missing_reasons=raw_missing_reasons,
+        ),
+        governance=governance,
+        payload=artifact_payload,
     )
     attempted_providers = attempted_provider_ids(truth.provider_attempts)
     missing_reasons, uncertainty_flags = _surfaced_dimension_state_lists(
         runtime_state=runtime_state,
         provider_attempts=truth.provider_attempts,
-        missing_reasons=list(artifact.state.missing_reasons),
+        missing_reasons=raw_missing_reasons,
         uncertainty_flags=list(artifact.state.uncertainty_flags),
     )
     return DimensionRecord(
@@ -849,7 +915,7 @@ def _structured_dimension_record(
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
             missing_reasons=missing_reasons,
         ),
-        governance=_artifact_governance({"derived_metrics": artifact.derived_metrics}),
+        governance=governance,
     )
 
 
@@ -863,16 +929,24 @@ def _digest_dimension_record(
 ) -> DimensionRecord:
     root_ref = _root_ref(layout, sidecar.metadata.ref)
     fallback = sidecar.fallback
+    sidecar_payload = sidecar.model_dump(mode="json")
+    governance = _artifact_governance({"derived_metrics": sidecar.derived_metrics})
     truth = execution_truth or _dimension_execution_truth(
         dimension_id=sidecar.metadata.dimension_id,
         target_class=target_class,
         coverage_status=sidecar.coverage_status,
         raw_source_providers=_source_provider_ids(sidecar.sources),
     )
-    runtime_state = derive_runtime_state(
-        sidecar.coverage_status,
-        truth.provider_attempts,
-        missing_reasons=list(sidecar.missing_reasons),
+    runtime_state = _surfaced_runtime_state(
+        dimension_id=sidecar.metadata.dimension_id,
+        coverage_status=sidecar.coverage_status,
+        derived_runtime_state=derive_runtime_state(
+            sidecar.coverage_status,
+            truth.provider_attempts,
+            missing_reasons=list(sidecar.missing_reasons),
+        ),
+        governance=governance,
+        payload=sidecar_payload,
     )
     attempted_providers = attempted_provider_ids(truth.provider_attempts)
     missing_reasons, uncertainty_flags = _surfaced_dimension_state_lists(
@@ -909,7 +983,7 @@ def _digest_dimension_record(
             fallback_provider=fallback.fallback_provider if fallback is not None else None,
             missing_reasons=missing_reasons,
         ),
-        governance=_artifact_governance({"derived_metrics": sidecar.derived_metrics}),
+        governance=governance,
         locator_run_relative_path=sidecar.metadata.digest_ref,
         locator_format=ArtifactFormat.MARKDOWN,
     )
@@ -1746,6 +1820,7 @@ def run_collection(
     )
     layout = build_runtime_layout(root, run_id=run_id)
     stage_order: list[str] = []
+    runtime_profile_events: list[dict[str, Any]] = []
 
     request = _build_request(target, normalized, generated_at=generated_at)
     persist_json(layout.request, request)
@@ -1754,15 +1829,40 @@ def run_collection(
     target_context = _build_target_context(normalized)
     stage_order.append("resolve")
 
-    records, payloads = _build_dimension_records(
-        layout,
-        normalized=normalized,
-        target_context=target_context,
-        generated_at=generated_at,
-        include_packet=include_packet,
-        packet_master_id=packet_master_id,
-    )
+    with runtime_artifact_root(root):
+        with runtime_profile_sink(lambda event: runtime_profile_events.append({**event, "dimension_id": None})):
+            records, payloads = _build_dimension_records(
+                layout,
+                normalized=normalized,
+                target_context=target_context,
+                generated_at=generated_at,
+                include_packet=include_packet,
+                packet_master_id=packet_master_id,
+                selected_dimensions=normalized_selected_dimensions,
+            )
     built_records = list(records)
+    built_dimensions = {record.dimension_id for record in built_records}
+    for event in runtime_profile_events:
+        if event["dimension_id"] is None:
+            detail = event["route"]
+            if "jin10_macro" in detail:
+                event["dimension_id"] = "D16"
+            elif any(token in detail for token in ("yfinance", "fred", "etf", "global", "_fetch_akshare_bundle")):
+                event["dimension_id"] = "D17"
+            elif any(token in detail for token in ("bid_ask", "halt_rows", "spot_snapshot")):
+                event["dimension_id"] = "D1"
+            elif "price_window" in detail:
+                event["dimension_id"] = "D2"
+            elif detail.startswith("_fetch_a_share_") and "research" in detail:
+                event["dimension_id"] = "D10"
+            else:
+                event["dimension_id"] = next(iter(built_dimensions), None)
+    _persist_runtime_profile(
+        layout,
+        generated_at=generated_at,
+        selected_dimensions=normalized_selected_dimensions,
+        events=runtime_profile_events,
+    )
     stage_order.append("build")
 
     artifact_index = _build_artifact_index(
@@ -1782,16 +1882,19 @@ def run_collection(
     )
     stage_order.append("shared_registry")
 
-    shared_snapshot = _build_shared_snapshot(
-        layout,
-        target_context=target_context,
-        records=records,
-        payloads=payloads,
-        generated_at=generated_at,
-        request_as_of=request.as_of,
-    )
-    persist_json(layout.shared_snapshot, shared_snapshot)
-    stage_order.append("snapshot")
+    shared_snapshot_ref: str | None = None
+    if normalized_selected_dimensions is None:
+        shared_snapshot = _build_shared_snapshot(
+            layout,
+            target_context=target_context,
+            records=records,
+            payloads=payloads,
+            generated_at=generated_at,
+            request_as_of=request.as_of,
+        )
+        persist_json(layout.shared_snapshot, shared_snapshot)
+        shared_snapshot_ref = layout.shared_snapshot.ref
+        stage_order.append("snapshot")
 
     packet_ref: str | None = None
     if include_packet:
@@ -1821,10 +1924,12 @@ def run_collection(
         "run_id": layout.run_id,
         "target_scope_id": target_scope_id,
         "target_context": target_context.model_dump(mode="json"),
+        "selected_dimensions": normalized_selected_dimensions,
         "request_ref": layout.request.ref,
         "artifact_index_ref": layout.artifact_index.ref,
         "shared_registry_ref": layout.shared_registry.ref,
-        "shared_snapshot_ref": layout.shared_snapshot.ref,
+        "shared_snapshot_ref": shared_snapshot_ref,
+        "runtime_profile_ref": layout.runtime_profile.ref,
         "packet_ref": packet_ref,
         "artifact_count": len(built_records),
         "artifact_refs": [_record_locator_ref(record) for record in built_records],
@@ -1921,6 +2026,8 @@ def _resolve_artifact(identifier: str, artifact_id: str, *, root: Path | str = A
         return ResolvedArtifact(location=layout.artifact_index, dimension_id=None, matrix_entry=None)
     if artifact_id == "shared_snapshot":
         return ResolvedArtifact(location=layout.shared_snapshot, dimension_id=None, matrix_entry=None)
+    if artifact_id == "runtime_profile":
+        return ResolvedArtifact(location=layout.runtime_profile, dimension_id=None, matrix_entry=None)
     if artifact_id in _SHARED_REGISTRY_ARTIFACT_ALIASES:
         return ResolvedArtifact(location=layout.shared_registry, dimension_id=None, matrix_entry=None)
     if artifact_id.startswith("rule_packet"):
@@ -2052,6 +2159,32 @@ def _shared_registry_preview(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _runtime_profile_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    events = payload.get("events", [])
+    return {
+        "selected_dimensions": payload.get("selected_dimensions"),
+        "event_count": len(events) if isinstance(events, list) else 0,
+        "providers": sorted(
+            {
+                event.get("provider")
+                for event in events
+                if isinstance(event, dict) and isinstance(event.get("provider"), str)
+            }
+        )
+        if isinstance(events, list)
+        else [],
+        "dimensions": sorted(
+            {
+                event.get("dimension_id")
+                for event in events
+                if isinstance(event, dict) and isinstance(event.get("dimension_id"), str)
+            }
+        )
+        if isinstance(events, list)
+        else [],
+    }
+
+
 def _rule_packet_preview(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "master_id": payload["master_id"],
@@ -2174,6 +2307,7 @@ def read_artifact(root: Path | str, identifier: str, artifact_id: str) -> dict[s
         "request": _request_preview,
         "artifact_index": _artifact_index_preview,
         "shared_snapshot": _shared_snapshot_preview,
+        "runtime_profile": _runtime_profile_preview,
         _SHARED_REGISTRY_ARTIFACT_ID: _shared_registry_preview,
         "shared_registry": _shared_registry_preview,
     }
@@ -2232,6 +2366,10 @@ def explain_artifact(root: Path | str, identifier: str, artifact_id: str) -> dic
             "shared_snapshot is a compact cross-dimension view; use locate/read for deeper drill-down instead of turning CLI stdout into the data plane; "
             f"{resolution_note}"
         ),
+        "runtime_profile": (
+            "runtime_profile captures structured provider-route timing/governance events for this run, including dimension-scoped execution; "
+            f"{resolution_note}"
+        ),
         _SHARED_REGISTRY_ARTIFACT_ID: (
             "shared canonical identity registry is the shared cross-run identity map for registry-backed readers and downstream snapshots; "
             f"{resolution_note}"
@@ -2277,7 +2415,8 @@ def status_for_run(identifier: str, *, root: Path | str = ARTIFACTS_ROOT) -> dic
         "run_id": layout.run_id,
         "request_ref": artifact_index.get("request_ref", layout.request.ref),
         "shared_registry_ref": layout.shared_registry.ref,
-        "shared_snapshot_ref": artifact_index.get("shared_snapshot_ref", layout.shared_snapshot.ref),
+        "shared_snapshot_ref": artifact_index.get("shared_snapshot_ref", layout.shared_snapshot.ref) if layout.shared_snapshot.path.exists() else None,
+        "runtime_profile_ref": layout.runtime_profile.ref if layout.runtime_profile.path.exists() else None,
         "artifact_count": len(artifact_index.get("artifacts", [])),
         "coverage_summary": {
             "datasets": coverage.get("datasets", {}),

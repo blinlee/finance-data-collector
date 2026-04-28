@@ -197,6 +197,7 @@ class LiveFetchError(RuntimeError):
 
 
 _PROFILE_SINK: ContextVar[Any | None] = ContextVar("finance_data_collector_runtime_profile_sink", default=None)
+_RUNTIME_ARTIFACT_ROOT: ContextVar[Path | None] = ContextVar("finance_data_collector_runtime_artifact_root", default=None)
 
 
 @contextmanager
@@ -221,6 +222,19 @@ def _emit_profile_event(*, provider: str, route: str, outcome: str, elapsed_ms: 
             "error_type": error_type,
         }
     )
+
+
+@contextmanager
+def runtime_artifact_root(root: Path | str):
+    token = _RUNTIME_ARTIFACT_ROOT.set(Path(root))
+    try:
+        yield
+    finally:
+        _RUNTIME_ARTIFACT_ROOT.reset(token)
+
+
+def _active_artifact_root() -> Path:
+    return _RUNTIME_ARTIFACT_ROOT.get() or ARTIFACTS_ROOT
 
 
 def _provider_guard(provider: str) -> dict[str, int]:
@@ -278,7 +292,7 @@ def _runtime_cache_key(namespace: str, target_context: TargetContext) -> str:
 
 def _runtime_cache_path(namespace: str, target_context: TargetContext) -> Path:
     safe_namespace = re.sub(r"[^a-z0-9_.-]+", "_", namespace.lower())
-    return ARTIFACTS_ROOT / "shared" / _RUNTIME_CACHE_SHARED_DIR / safe_namespace / f"{_runtime_cache_key(namespace, target_context)}.json"
+    return _active_artifact_root() / "shared" / _RUNTIME_CACHE_SHARED_DIR / safe_namespace / f"{_runtime_cache_key(namespace, target_context)}.json"
 
 
 def _cache_age_seconds(cached_at: str | None, *, now: datetime | None = None) -> int | None:
