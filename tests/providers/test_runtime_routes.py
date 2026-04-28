@@ -28,7 +28,7 @@ def stub_runtime_fetches(monkeypatch):
         )
 
     def fake_d1_payload(target_context):
-        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
             return runtime_live_fetch.D1RuntimePayload(
                 quote={},
                 orderbook_lite={},
@@ -59,8 +59,6 @@ def stub_runtime_fetches(monkeypatch):
                 "best_ask": 1688.1,
             },
             trading_status={
-                "market_status": "trading",
-                "session_phase": "continuous_auction",
                 "is_halted": False,
                 "tradable": True,
                 "limit_state": "normal",
@@ -102,9 +100,9 @@ def stub_runtime_fetches(monkeypatch):
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
             shareholder_changes=[{"holder_name": "Test Holder"}],
-            pledge={"pledged_ratio": 0.0},
-            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
-            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
+            pledge={"pledged_share_pct_of_total": 0.0},
+            seat_or_structure_meta={},
+            derived_metrics={"populated_block_count": 6, "expected_block_count": 7, "provider_backed_block_count": 5},
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
         )
@@ -283,11 +281,11 @@ def test_default_runtime_route_persists_d7_market_boundary_and_real_source_block
         "reason": "southbound holdings apply to Hong Kong targets only",
         "current_target_market": "cn_a",
     }
-    assert payload["data"]["seat_or_structure_meta"]["source_family"] == "dragon_tiger_public_seat_stats"
+    assert payload["data"]["seat_or_structure_meta"] == {}
     assert payload["derived_metrics"] == {
-        "populated_block_count": 7,
+        "populated_block_count": 6,
         "expected_block_count": 7,
-        "provider_backed_block_count": 6,
+        "provider_backed_block_count": 5,
     }
 
 
@@ -491,7 +489,7 @@ def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_reb
         ("D2", "a_share_equity", ["akshare"]),
         ("D9", "a_share_equity", ["akshare"]),
         ("D16", "hk_equity", ["jin10_public_macro"]),
-        ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"]),
+        ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "local_derived"]),
     ],
 )
 def test_default_ah_runtime_routes_do_not_fall_back_to_demo_fixtures(

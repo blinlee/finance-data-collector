@@ -550,6 +550,12 @@ def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[st
             "fallback_provider": "finance_data_reader",
             "note": "VIX backup remains weaker than the primary Yahoo-family path.",
         },
+        "jin10_etf_formal_enablement": {
+            "status": "gated",
+            "activation_policy": ActivationPolicy.GATED_BEFORE_ENABLEMENT.value,
+            "provider": "jin10_etf_flows",
+            "note": "Jin10 ETF flows remain governance-gated enrichment in phase 1 and must not be flattened into default-enabled coverage.",
+        },
     }
 
     wti = _find_entry(commodities, names=("wti", "cl=f"))

@@ -49,10 +49,10 @@ _META_FIELDS = (
     "quote_source_family",
     "orderbook_lite_source_family",
     "trading_status_source_family",
+    "quote_capture_policy",
+    "quote_capture_state",
 )
 _STATUS_FIELDS = (
-    "market_status",
-    "session_phase",
     "is_halted",
     "halt_reason",
     "tradable",

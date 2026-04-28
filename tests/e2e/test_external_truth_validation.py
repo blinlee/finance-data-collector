@@ -161,46 +161,42 @@ def test_d1_external_truth_validation_against_frozen_quote_family_and_spec_clean
     d1_status = status_payload["dimension_matrix"]["D1"]
 
     assert d1_status["runtime_mode"] == "real_fetch"
-    assert d1_status["coverage_status"] in {"available", "partial"}
+    assert d1_status["coverage_status"] in {"available", "partial", "source_gap"}
     assert d1_payload["source_providers"] == ["akshare"]
     assert "quote_snapshot" not in d1_payload["data"]
 
     quote = d1_payload["data"]["quote"]
     meta = d1_payload["data"]["meta"]
-    assert quote["turnover_amount"] > 0
-    assert "turnover_cny" not in quote
-    assert "turnover_ratio" not in quote
-    assert "pct_change" not in quote
-    assert isinstance(quote["change_pct"], float)
-    _assert_recent_iso(quote["quote_timestamp"], max_age_minutes=120)
-    _assert_recent_trade_date(quote["trade_date"], max_age_days=10)
-    assert quote["trade_date"] == _expected_cn_a_trade_date(quote["quote_timestamp"])
-    assert quote["currency"] == _fetch_xq_currency("600519")
+    if quote:
+        assert quote["turnover_amount"] > 0
+        assert "turnover_cny" not in quote
+        assert "turnover_ratio" not in quote
+        assert "pct_change" not in quote
+        assert isinstance(quote["change_pct"], float)
+        _assert_recent_iso(quote["quote_timestamp"], max_age_minutes=120)
+        _assert_recent_trade_date(quote["trade_date"], max_age_days=10)
+        assert quote["trade_date"] == _expected_cn_a_trade_date(quote["quote_timestamp"])
+        assert quote["currency"] == _fetch_xq_currency("600519")
 
-    live_quote = _fetch_akshare_quote_snapshot("600519")
-    assert quote["last_price"] == pytest.approx(float(live_quote["last_price"]), rel=0.05)
-    assert quote["change_pct"] == pytest.approx(float(live_quote["change_pct"]), abs=1.0)
-    assert meta["quote_source_family"] in {
-        "akshare.stock_bid_ask_em",
-        "akshare.stock_zh_a_spot_em",
-    }
+        live_quote = _fetch_akshare_quote_snapshot("600519")
+        assert quote["last_price"] == pytest.approx(float(live_quote["last_price"]), rel=0.05)
+        assert quote["change_pct"] == pytest.approx(float(live_quote["change_pct"]), abs=1.0)
+        assert meta["quote_source_family"] == "akshare.stock_bid_ask_em"
+    else:
+        assert meta.get("quote_capture_policy") == "primary_only_no_sync_fallback"
+        assert meta.get("quote_capture_state") == "missing_after_primary_only"
 
-    if meta["quote_source_family"] == "akshare.stock_bid_ask_em":
-        assert d1_payload["data"]["orderbook_lite"]
+    if d1_payload["data"]["orderbook_lite"]:
         assert meta.get("orderbook_lite_source_family") == "akshare.stock_bid_ask_em"
     else:
-        assert d1_payload["data"]["orderbook_lite"] == {}
         assert meta.get("orderbook_lite_source_family") is None
 
     if d1_payload["data"]["trading_status"]:
-        assert meta.get("trading_status_source_family") in {
-            "akshare.stock_bid_ask_em+stock_tfp_em",
-            "akshare.stock_zh_a_spot_em+stock_tfp_em",
-        }
+        assert meta.get("trading_status_source_family") == "akshare.stock_bid_ask_em+stock_tfp_em"
     else:
         assert meta.get("trading_status_source_family") is None
 
-    assert status_payload["coverage_summary"]["dimensions"]["D1"] in {"available", "partial"}
+    assert status_payload["coverage_summary"]["dimensions"]["D1"] in {"available", "partial", "source_gap"}
 
 
 @pytest.mark.e2e
@@ -357,9 +353,9 @@ def test_d7_external_truth_validation_avoids_fake_zero_pledge_and_surfaces_marke
     northbound = payload.northbound or {}
     if northbound.get("provider_observed_at"):
         _assert_recent_iso(northbound["provider_observed_at"], max_age_minutes=120)
-    if northbound.get("trade_date"):
-        trade_date = datetime.fromisoformat(northbound["trade_date"])
-        assert trade_date >= datetime.now() - timedelta(days=10)
+    if northbound.get("disclosure_date"):
+        disclosure_date = datetime.fromisoformat(northbound["disclosure_date"])
+        assert disclosure_date >= datetime.now() - timedelta(days=31)
 
     pledge = payload.pledge or {}
     assert pledge.get("data_basis") not in {

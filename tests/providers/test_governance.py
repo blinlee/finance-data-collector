@@ -15,16 +15,17 @@ from finance_data_collector.providers.governance import (
 from finance_data_collector.providers.registry import provider_meta, resolve_runtime_routes
 
 
-def test_jin10_etf_provider_is_default_enabled_for_formal_d17_use():
+def test_jin10_etf_provider_stays_governance_gated_for_d17_enrichment():
     meta = provider_meta("jin10_etf_flows")
     details = provider_governance_details("jin10_etf_flows")
 
-    assert meta.role is ProviderRole.PRIMARY
-    assert meta.activation_policy is ActivationPolicy.DEFAULT_ENABLED
-    assert can_auto_activate(meta) is True
-    assert details["role"] == ProviderRole.PRIMARY.value
-    assert details["activation_policy"] == ActivationPolicy.DEFAULT_ENABLED.value
-    assert details["auto_activate"] is True
+    assert meta.role is ProviderRole.GATED
+    assert meta.activation_policy is ActivationPolicy.GATED_BEFORE_ENABLEMENT
+    assert can_auto_activate(meta) is False
+    assert details["role"] == ProviderRole.GATED.value
+    assert details["activation_policy"] == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
+    assert details["auto_activate"] is False
+    assert details["runtime_guard"] == {"concurrency_cap": 1, "failure_memory_seconds": 90}
 
 
 def test_primary_provider_metadata_stays_visible():

@@ -378,9 +378,10 @@ def test_d17_keeps_multi_source_governance_visible(fake_global_inputs: dict[str,
     } <= set(sources_by_provider)
 
     governance = artifact.data["provider_governance"]
-    assert governance["jin10_etf_flows"]["role"] == ProviderRole.PRIMARY.value
-    assert governance["jin10_etf_flows"]["activation_policy"] == ActivationPolicy.DEFAULT_ENABLED.value
-    assert governance["jin10_etf_flows"]["auto_activate"] is True
+    assert governance["jin10_etf_flows"]["role"] == ProviderRole.GATED.value
+    assert governance["jin10_etf_flows"]["activation_policy"] == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
+    assert governance["jin10_etf_flows"]["auto_activate"] is False
+    assert governance["jin10_etf_flows"]["runtime_guard"] == {"concurrency_cap": 1, "failure_memory_seconds": 90}
     assert governance["finance_data_reader"]["activation_policy"] == ActivationPolicy.DEFAULT_PARTIAL.value
 
     local_derived_governance = governance["local_derived"]

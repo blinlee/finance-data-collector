@@ -106,7 +106,7 @@ def test_legacy_d1_runtime_bundle_surface_is_removed() -> None:
     assert not hasattr(live_fetch, "fetch_ah_runtime_bundle")
 
 
-def test_fetch_d1_runtime_payload_drops_mixed_family_orderbook_when_quote_uses_spot_fallback(
+def test_fetch_d1_runtime_payload_removes_sync_spot_fallback_but_keeps_orderbook_and_status_truth(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
 ) -> None:
@@ -126,40 +126,35 @@ def test_fetch_d1_runtime_payload_drops_mixed_family_orderbook_when_quote_uses_s
     monkeypatch.setattr(
         live_fetch,
         "_fetch_akshare_spot_snapshot",
-        lambda _: {
-            "最新价": 1688.0,
-            "昨收": 1672.3,
-            "今开": 1675.0,
-            "最高": 1692.5,
-            "最低": 1668.2,
-            "涨跌额": 15.7,
-            "涨跌幅": 0.939,
-            "成交量": 3520180,
-            "成交额": 5943000000,
-        },
+        lambda *_args, **_kwargs: pytest.fail("sync spot fallback should not run"),
     )
     monkeypatch.setattr(live_fetch, "_fetch_cn_a_halt_rows", lambda _: [{"代码": "000001", "停牌原因": "例行停牌"}])
 
     payload = live_fetch.fetch_d1_runtime_payload(fake_a_share_equity)
 
-    assert payload.quote["last_price"] == pytest.approx(1688.0)
-    assert payload.meta == {
-        "provider_observed_at": "2026-04-27T09:35:00+08:00",
-        "quote_source_family": "akshare.stock_zh_a_spot_em",
-        "trading_status_source_family": "akshare.stock_zh_a_spot_em+stock_tfp_em",
+    assert payload.quote == {}
+    assert payload.orderbook_lite == {
+        "bids": [{"level": 1, "price": 1687.9, "volume_shares": 3200}],
+        "asks": [{"level": 1, "price": 1688.1, "volume_shares": 2100}],
+        "best_bid": 1687.9,
+        "best_ask": 1688.1,
     }
-    assert payload.orderbook_lite == {}
     assert payload.trading_status == {
-        "market_status": "trading",
-        "session_phase": "continuous_auction",
         "is_halted": False,
         "tradable": True,
-        "limit_state": "normal",
     }
-    assert [attempt.outcome for attempt in payload.provider_attempts] == ["available", "available", "available"]
+    assert payload.meta == {
+        "provider_observed_at": "2026-04-27T09:35:00+08:00",
+        "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
+        "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",
+        "quote_capture_policy": "primary_only_no_sync_fallback",
+        "quote_capture_state": "missing_after_primary_only",
+    }
+    assert [attempt.outcome for attempt in payload.provider_attempts] == ["available", "available"]
+    assert payload.source_providers == ["akshare"]
 
 
-def test_fetch_d1_runtime_payload_marks_non_halt_when_spot_fallback_misses_halt_table(
+def test_fetch_d1_runtime_payload_preserves_honest_source_gap_when_primary_quote_route_returns_empty(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
 ) -> None:
@@ -170,31 +165,18 @@ def test_fetch_d1_runtime_payload_marks_non_halt_when_spot_fallback_misses_halt_
     monkeypatch.setattr(
         live_fetch,
         "_fetch_akshare_spot_snapshot",
-        lambda _: {
-            "最新价": 1688.0,
-            "昨收": 1672.3,
-            "今开": 1675.0,
-            "最高": 1692.5,
-            "最低": 1668.2,
-            "涨跌额": 15.7,
-            "涨跌幅": 0.939,
-            "成交量": 3520180,
-            "成交额": 5943000000,
-        },
+        lambda *_args, **_kwargs: pytest.fail("sync spot fallback should not run"),
     )
     monkeypatch.setattr(live_fetch, "_fetch_cn_a_halt_rows", lambda _: [])
 
     payload = live_fetch.fetch_d1_runtime_payload(fake_a_share_equity)
 
-    assert payload.trading_status == {
-        "market_status": "trading",
-        "session_phase": "continuous_auction",
-        "is_halted": False,
-        "tradable": True,
-        "limit_state": "normal",
-    }
-    assert payload.meta["trading_status_source_family"] == "akshare.stock_zh_a_spot_em+stock_tfp_em"
-    assert [attempt.outcome for attempt in payload.provider_attempts] == ["insufficient", "available", "available"]
+    assert payload.quote == {}
+    assert payload.orderbook_lite == {}
+    assert payload.trading_status == {}
+    assert payload.meta == {}
+    assert [attempt.outcome for attempt in payload.provider_attempts] == ["insufficient", "available"]
+    assert payload.source_providers == []
 
 
 def test_fetch_d1_runtime_payload_uses_calendar_trade_date_and_xq_currency(
@@ -240,8 +222,6 @@ def test_fetch_d1_runtime_payload_uses_calendar_trade_date_and_xq_currency(
     assert payload.quote["currency"] == "CNY"
     assert halt_dates == ["2026-04-24"]
     assert payload.trading_status == {
-        "market_status": "pre_open",
-        "session_phase": "pre_open",
         "is_halted": False,
         "tradable": False,
         "limit_state": "normal",
@@ -320,6 +300,8 @@ def test_fetch_d1_runtime_payload_drops_halt_provenance_when_halt_truth_fails(
         "provider_observed_at": "2026-04-27T09:35:00+08:00",
         "quote_source_family": "akshare.stock_bid_ask_em",
         "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
+        "quote_capture_policy": "primary_only_no_sync_fallback",
+        "quote_capture_state": "captured_from_bid_ask",
     }
     assert [attempt.outcome for attempt in payload.provider_attempts] == ["available", "runtime_failed"]
 
@@ -450,6 +432,21 @@ def test_fetch_a_share_d7_runtime_payload_restores_provider_backed_v2_blocks(
         def stock_cg_equity_mortgage_cninfo(date: str) -> pd.DataFrame:
             return pd.DataFrame()
 
+        @staticmethod
+        def stock_individual_info_em(symbol: str) -> pd.DataFrame:
+            assert symbol == "600519"
+            return pd.DataFrame([{"item": "流通股", "value": 987654321}])
+
+        @staticmethod
+        def stock_main_stock_holder(stock: str) -> pd.DataFrame:
+            assert stock == "600519"
+            return pd.DataFrame([{"股东名称": "机构专用", "持股比例": 1.23}])
+
+        @staticmethod
+        def stock_restricted_release_queue_em(symbol: str) -> pd.DataFrame:
+            assert symbol == "600519"
+            return pd.DataFrame([{"股票代码": "600519", "限售解禁日期": "2026-05-01", "解禁数量": 12345}])
+
     monkeypatch.setattr(live_fetch, "_akshare_module", lambda: StubAkshare)
     monkeypatch.setattr(live_fetch, "_candidate_trade_dates", lambda lookback_days=10: ["20260422", "20260421", "20260418"])
     monkeypatch.setattr(live_fetch, "_mx_rows_for_query", lambda query: [])
@@ -466,13 +463,13 @@ def test_fetch_a_share_d7_runtime_payload_restores_provider_backed_v2_blocks(
     assert payload.northbound["data_basis"] == "eastmoney_stock_statistics"
     assert payload.northbound["holding_value"] == 12000000000
     assert payload.margin["financing_balance"] == 2800000000
-    assert payload.margin["balance_change"] == 120000000
+    assert payload.margin["financing_change_1d"] == 120000000
     assert payload.dragon_tiger
     assert payload.shareholder_changes[0]["holder_name"] == "Test Holder"
-    assert payload.pledge["pledged_ratio"] == 0.0
+    assert payload.pledge["pledged_share_pct_of_total"] == 0.0
     assert payload.seat_or_structure_meta
-    assert payload.derived_metrics["populated_block_count"] == 6
-    assert len(payload.provider_attempts) == 5
+    assert payload.derived_metrics["populated_block_count"] == 7
+    assert len(payload.provider_attempts) == 6
 
 
 def test_fetch_a_share_d7_runtime_payload_filters_stale_northbound_rows(
@@ -553,7 +550,8 @@ def test_fetch_a_share_d7_runtime_payload_filters_stale_northbound_rows(
 
     payload = live_fetch.fetch_a_share_d7_runtime_payload(fake_a_share_equity)
 
-    assert payload.northbound["trade_date"] == "2026-04-21"
+    assert payload.northbound["applicable"] is True
+    assert payload.northbound["disclosure_date"] == "2026-04-21"
     assert payload.northbound["market_scope"] == "北向"
 
 
@@ -690,10 +688,9 @@ def test_fetch_a_share_d7_runtime_payload_handles_known_margin_and_pledge_provid
     assert payload.margin["trade_date"] == "2026-04-21"
     assert payload.margin["data_basis"] == "margin_underlying_ratio"
     assert payload.margin["financing_ratio"] == 0.8
-    assert payload.pledge["pledged_ratio"] == 0.0
-    assert payload.pledge["data_basis"] == "mx_data_empty_current_pledge_query"
+    assert payload.pledge == {}
     assert payload.dragon_tiger[0]["statistics_window"] == "近三月"
-    assert payload.seat_or_structure_meta["statistics_window"] == "近三月"
+    assert payload.seat_or_structure_meta == {}
 
 
 def test_fetch_a_share_d7_runtime_payload_uses_honest_zero_activity_blocks_when_recent_dragon_tiger_is_empty(
@@ -759,9 +756,7 @@ def test_fetch_a_share_d7_runtime_payload_uses_honest_zero_activity_blocks_when_
     assert payload.dragon_tiger[0]["statistics_window"] == "近三月"
     assert payload.dragon_tiger[0]["billboard_count"] == 0
     assert payload.dragon_tiger[0]["status"] == "no_recent_billboard_record"
-    assert payload.seat_or_structure_meta["provider_variant"] == "eastmoney_direct"
-    assert payload.seat_or_structure_meta["buy_seat_count"] == 0
-    assert payload.seat_or_structure_meta["sell_seat_count"] == 0
+    assert payload.seat_or_structure_meta == {}
 
 
 def test_fetch_a_share_d7_runtime_payload_uses_mx_fallbacks_and_zero_pledge_block(
@@ -831,17 +826,17 @@ def test_fetch_a_share_d7_runtime_payload_uses_mx_fallbacks_and_zero_pledge_bloc
 
     payload = live_fetch.fetch_a_share_d7_runtime_payload(fake_a_share_equity)
 
-    assert payload.northbound["trade_date"] == "2026-04-21"
+    assert payload.northbound["disclosure_date"] == "2026-04-21"
     assert payload.northbound["holding_ratio"] == pytest.approx(0.0938)
     assert payload.margin["trade_date"] == "2026-04-21"
     assert payload.margin["financing_balance"] == 17380000000.0
-    assert payload.margin["balance_change"] == -70000000.0
+    assert payload.margin["financing_change_1d"] == -70000000.0
+    assert payload.margin["securities_lending_change_1d"] == 3200000.0
     assert payload.dragon_tiger[0]["status"] == "no_recent_billboard_record"
     assert payload.shareholder_changes[0]["holder_name"] == "中国贵州茅台酒厂(集团)有限责任公司"
-    assert payload.pledge["pledged_ratio"] == 0.0
-    assert payload.pledge["data_basis"] == "mx_data_empty_current_pledge_query"
-    assert payload.seat_or_structure_meta["institution_buy_seat_count"] == 0
-    assert payload.derived_metrics["populated_block_count"] == 6
+    assert payload.pledge == {}
+    assert payload.seat_or_structure_meta == {}
+    assert payload.derived_metrics["populated_block_count"] == 5
 
 
 def test_fetch_a_share_pledge_prefers_fast_symbol_and_cninfo_routes_over_slow_full_scan(
@@ -883,8 +878,8 @@ def test_fetch_a_share_pledge_prefers_fast_symbol_and_cninfo_routes_over_slow_fu
 
     payload = live_fetch._fetch_a_share_pledge(fake_a_share_equity)
 
-    assert payload["trade_date"] == "2026-04-21"
-    assert payload["pledged_ratio"] == pytest.approx(0.0432)
+    assert payload["latest_disclosure_date"] == "2026-04-21"
+    assert payload["pledged_share_pct_of_total"] == pytest.approx(0.0432)
     assert payload["pledged_shares"] == 123456789
     assert payload["data_basis"] == "cninfo_equity_mortgage"
 
@@ -924,8 +919,8 @@ def test_fetch_a_share_pledge_continues_after_symbol_route_connection_error(
 
     payload = live_fetch._fetch_a_share_pledge(fake_a_share_equity)
 
-    assert payload["trade_date"] == "2026-04-21"
-    assert payload["pledged_ratio"] == pytest.approx(0.0125)
+    assert payload["latest_disclosure_date"] == "2026-04-21"
+    assert payload["pledged_share_pct_of_total"] == pytest.approx(0.0125)
     assert payload["pledged_shares"] == 987654321
     assert payload["data_basis"] == "cninfo_equity_mortgage"
 
@@ -974,8 +969,8 @@ def test_fetch_a_share_pledge_falls_through_when_mx_query_errors(
 
     payload = live_fetch._fetch_a_share_pledge(fake_a_share_equity)
 
-    assert payload["trade_date"] == "2026-04-21"
-    assert payload["pledged_ratio"] == pytest.approx(0.025)
+    assert payload["latest_disclosure_date"] == "2026-04-21"
+    assert payload["pledged_share_pct_of_total"] == pytest.approx(0.025)
     assert payload["pledged_shares"] == 123456
     assert payload["data_basis"] == "cninfo_equity_mortgage"
 

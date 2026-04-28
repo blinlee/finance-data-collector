@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import pandas as pd
 
+from finance_data_collector.enums import AssetType, Market
+from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.runtime import live_fetch
 from finance_data_collector.runtime.live_fetch import (
     _frame_pick,
     _global_input_providers,
@@ -232,3 +235,116 @@ def test_global_input_providers_include_provenance_only_fallback_contributors() 
     )
 
     assert providers == ["yfinance", "fred", "finance_data_reader", "local_derived"]
+
+
+def test_fetch_d16_runtime_bundle_keeps_fast_path_when_enrichment_fails(monkeypatch) -> None:
+    target_context = TargetContext(
+        canonical_id="equity.hk.00700",
+        symbol="00700.HK",
+        display_name="Tencent Holdings",
+        asset_type=AssetType.EQUITY,
+        market=Market.HK,
+        exchange="HKEX",
+        currency="HKD",
+        timezone="Asia/Hong_Kong",
+    )
+
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_jin10_macro_fast_bundle",
+        lambda _target: {
+            "target_context": _target,
+            "events": [{"event_id": "macro-001", "title": "Fed guidance", "source": "jin10_calendar"}],
+            "macro_releases": [{"text": "Fed guidance", "event_time": "2026-04-19T02:00:00+00:00"}],
+            "policy_risk_events": [],
+            "holiday_context": [],
+            "background_explainers": [],
+            "source_breakdown": [],
+            "top_topics": [],
+            "linked_d9_event_ids": [],
+            "coverage_window": {"start": "2026-04-16T09:30:00+00:00", "end": "2026-04-19T09:30:00+00:00"},
+            "derived_metrics": {
+                "global_risk_bias": "mixed",
+                "urgency_score": 0.4,
+                "path_governance": {"fast_path": "available", "enrich_path": "not_attempted"},
+            },
+            "uncertainty_flags": [],
+            "source_providers": ["jin10_public_macro"],
+            "attempted_providers": ["jin10_public_macro"],
+        },
+    )
+    monkeypatch.setattr(
+        live_fetch,
+        "_enrich_d16_macro_bundle_with_xnews",
+        lambda _bundle: (_ for _ in ()).throw(RuntimeError("xnews down")),
+    )
+
+    bundle = live_fetch.fetch_d16_runtime_bundle(target_context)
+
+    assert bundle.source_providers == ["jin10_public_macro"]
+    assert bundle.macro_bundle["macro_releases"]
+    assert "jin10_xnews_partial" in bundle.macro_bundle["uncertainty_flags"]
+    assert bundle.macro_bundle["derived_metrics"]["path_governance"] == {
+        "fast_path": "available",
+        "enrich_path": "runtime_failed",
+    }
+    assert [attempt.outcome for attempt in bundle.provider_attempts] == ["available", "runtime_failed"]
+
+
+def test_fetch_d17_runtime_bundle_keeps_core_routes_and_surfaces_gated_etf_enrichment(monkeypatch) -> None:
+    target_context = TargetContext(
+        canonical_id="equity.cn_a.600519",
+        symbol="SH600519",
+        display_name="Kweichow Moutai",
+        asset_type=AssetType.EQUITY,
+        market=Market.CN_A,
+        exchange="SH",
+        currency="CNY",
+        timezone="Asia/Shanghai",
+    )
+
+    monkeypatch.setattr(live_fetch, "_fetch_yfinance_bundle", lambda: {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}})
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_fred_bundle",
+        lambda: {
+            "equity_indices": [],
+            "rates": {
+                "us2y": {"last": 4.71, "provider": "fred"},
+                "us10y": {"last": 4.32, "provider": "fred"},
+            },
+            "fx": {"broad_usd_proxy": {"last": 123.4, "provider": "fred"}},
+            "volatility": {"vix": {}, "vix_backup": {}},
+        },
+    )
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_akshare_bundle",
+        lambda: {
+            "equity_indices": [
+                {
+                    "canonical_id": "index.us.gspc",
+                    "symbol": "^GSPC",
+                    "display_name": "S&P 500",
+                    "target_market": "us",
+                    "region": "US",
+                    "provider": "akshare",
+                    "price_like": {"latest_value": 7108.0},
+                }
+            ],
+            "fx": {"dxy": {"last": 104.6, "provider": "akshare"}},
+            "index_futures": [],
+            "commodities": [],
+        },
+    )
+
+    bundle = live_fetch.fetch_d17_runtime_bundle(target_context)
+
+    assert bundle.source_providers == ["akshare", "fred", "yfinance", "local_derived"]
+    assert bundle.global_inputs["etf_flows"] == []
+    assert bundle.global_inputs["derived_metrics"]["path_governance"] == {
+        "core_path": "available",
+        "etf_enrich_path": "gated_before_enablement",
+    }
+    assert any(attempt.provider == "jin10_etf_flows" and attempt.outcome == "gated_before_enablement" for attempt in bundle.provider_attempts)
+    assert any(attempt.provider == "local_derived" and attempt.outcome == "available" for attempt in bundle.provider_attempts)

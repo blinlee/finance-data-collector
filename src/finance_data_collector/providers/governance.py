@@ -279,6 +279,7 @@ def provider_governance_details(
             "notes": "provider is intentionally retained without formal registry metadata",
             "auto_activate": False,
             "limitation": "provider remains outside the formal governance registry",
+            "runtime_guard": {"concurrency_cap": 1, "failure_memory_seconds": 0},
         }
 
     return {
@@ -292,4 +293,8 @@ def provider_governance_details(
         "notes": meta.notes,
         "auto_activate": can_auto_activate(meta),
         "limitation": activation_limitation(meta),
+        "runtime_guard": {
+            "concurrency_cap": meta.concurrency_cap,
+            "failure_memory_seconds": meta.failure_memory_seconds,
+        },
     }

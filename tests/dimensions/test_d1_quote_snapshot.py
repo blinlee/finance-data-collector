@@ -26,8 +26,6 @@ FULL_ORDERBOOK_LITE = {
     "best_ask": 123.46,
 }
 FULL_TRADING_STATUS = {
-    "market_status": "trading",
-    "session_phase": "continuous_auction",
     "is_halted": False,
     "tradable": True,
     "limit_state": "normal",
@@ -37,6 +35,8 @@ FULL_META = {
     "quote_source_family": "akshare.stock_bid_ask_em",
     "orderbook_lite_source_family": "akshare.stock_bid_ask_em",
     "trading_status_source_family": "akshare.stock_bid_ask_em+stock_tfp_em",
+    "quote_capture_policy": "primary_only_no_sync_fallback",
+    "quote_capture_state": "captured_from_bid_ask",
 }
 
 
@@ -83,7 +83,7 @@ def test_d1_builder_marks_partial_when_quote_truth_exists_but_orderbook_lite_is_
         as_of=as_of,
         quote={"last_price": 123.45, "quote_timestamp": "2026-04-27T09:35:00+08:00"},
         orderbook_lite={},
-        trading_status={"market_status": "closed", "tradable": False},
+        trading_status={"tradable": False},
         meta={"provider_observed_at": "2026-04-27T09:35:00+08:00", "quote_source_family": "akshare.stock_bid_ask_em"},
         source_providers=["akshare"],
     )
