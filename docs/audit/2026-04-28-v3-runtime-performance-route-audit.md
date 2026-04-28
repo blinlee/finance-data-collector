@@ -20,7 +20,7 @@ This is not a "just raise timeout" problem. The required fix is architectural: s
 
 **Important scope constraint:** this audit recommends **execution-model optimization only**. It does **not** recommend deleting any already-frozen field, block, or user-visible capability. Where a route is too slow or unstable for the sync path, the correct remedy is to preserve the field / capability via cached or async-enrich delivery with honest status semantics.
 
-**Evidence discipline constraint:** any future optimization of provider selection, route substitution, or fallback ranking must be validated against the relevant official/canonical provider documentation before implementation. No route changes should be made from memory or inference alone.
+**Evidence discipline constraint:** any future optimization of provider selection, route substitution, or fallback ranking must first回链 `docs/2026-04-21-ah-v2-frozen-techstack-reference-links.md` 这一 central canonical reference doc；若该表未覆盖目标 provider / route，则必须先补 canonical reference 并登记，再开始实现。No route changes should be made from memory or inference alone.
 
 ---
 
@@ -192,47 +192,47 @@ Without explicit guardrails, runtime optimization can accidentally mutate or shr
 
 ## Immediate (P0)
 
-1. **Keep worktree execution correctness enforced**
+1. **D16 / D17 boundary split first**
+   - separate fast runtime surfaces before trimming internals;
+   - break the shared external failure domain before further optimization.
+
+2. **Keep worktree execution correctness enforced**
    - guarded entrypoints only;
    - print module path at test/audit start;
    - fail fast when import path escapes the active worktree.
 
-2. **Split test layers and add dimension-scoped execution**
+3. **Split test layers and add dimension-scoped execution**
    - route-level truth tests;
    - dimension assembly tests;
    - dedicated full-collection smoke tests;
    - formal selected-dimension execution surface.
 
-3. **Add per-route timing instrumentation**
-   - emit route latency and provider outcome in a structured way.
-
-4. **Define latency / stale / provider budgets before broad refactors**
-   - make completion measurable.
+4. **Define latency / stale / provider budgets and add per-route timing instrumentation**
+   - emit route latency and provider outcome in a structured way;
+   - make completion measurable after the execution boundary is corrected.
 
 ## Short-term (P1)
 
-1. **D16 / D17 boundary split first**
-   - separate fast runtime surfaces before trimming internals.
-
-2. **D1**
+1. **D1**
    - remove full-market fallback from synchronous path;
    - preserve fields via honest degrade/cache/enrich;
    - cache quote snapshots for `30~60s`.
 
-3. **Minimal provider governance before parallelization**
+2. **Minimal provider governance before parallelization**
    - request coalescing;
    - per-provider concurrency cap;
    - short failure memory / breaker.
 
-4. **D16**
+3. **D16**
    - split into `fast index` vs `enriched context`;
    - remove `jiedu` and `xnews detail` from sync path;
-   - introduce provider request budget and capped enrich count.
+   - introduce provider request budget and capped enrich count;
+   - keep standard-run markdown artifact + sidecar contract visible.
 
-5. **D17**
+4. **D17**
    - keep stable sync backbone;
-   - make yfinance/akshare/Jin10 ETF enrich optional or cached;
-   - preserve complete D17 block contract through staged delivery.
+   - make yfinance/akshare/Jin10 ETF enrich cached/staged at the execution layer;
+   - preserve complete D17 mandatory block contract and provider governance visibility through staged delivery.
 
 ## Medium-term (P2)
 
@@ -266,20 +266,20 @@ Without explicit guardrails, runtime optimization can accidentally mutate or shr
 | D7 | six serial blocks including unstable public routes | parallel blocks, heavy structure data cached or async, block contract preserved |
 | D10 | expensive research digest path | short-cached digest snapshot, full research capability preserved via deeper path |
 | D12 | multi-period disclosure scan | cached earnings calendar + lighter sync rules/actions |
-| D16 | serial Jin10 macro fan-out | fast macro index sync + async enrich, no feature deletion |
-| D17 | all-provider sync aggregation | sync stable core + optional/cached enrich, full block coverage preserved |
+| D16 | serial Jin10 macro fan-out | fast macro index sync + async enrich, no feature deletion, markdown+sidecar contract preserved |
+| D17 | all-provider sync aggregation | sync stable core + staged enrich, mandatory block structure and provider governance visibility preserved |
 
 ---
 
 ## Suggested delivery sequence
 
-1. keep guarded execution correctness;
-2. add dimension-scoped execution and split e2e / route-level tests;
-3. define budgets and add timing profiler;
-4. split D16 / D17 external execution boundaries;
+1. split D16 / D17 external execution boundaries;
+2. keep guarded execution correctness;
+3. add dimension-scoped execution and split e2e / route-level tests;
+4. define budgets and add timing profiler;
 5. remove D1 heavy sync fallback without shrinking D1 contract;
 6. add minimal provider budget + request coalescing;
-7. move D16/D17 enrich work off sync path;
+7. move D16/D17 enrich work off sync path while preserving D16 markdown+sidecar and D17 mandatory block structure;
 8. move D7 heavy structure/shareholder blocks to cache/async;
 9. short-cache D10 and D12;
 10. front-load artifact honesty / provenance states.

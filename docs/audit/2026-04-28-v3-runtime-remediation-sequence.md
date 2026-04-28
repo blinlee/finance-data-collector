@@ -39,20 +39,30 @@
 - async enrich pass
 - honest degraded/source_gap state
 
-### Constraint B — 优化前先查官方文档 / 官方参考
+### Constraint B — 优化前先查 central canonical reference
 
-后续每一条 provider / route 优化，必须先核对对应官方文档或官方 canonical reference，不准凭印象脑补：
+后续**所有** provider / route 优化，默认先回链：
 
+- `docs/2026-04-21-ah-v2-frozen-techstack-reference-links.md`
+
+若该总表已覆盖目标 provider / route，则以该表登记的 canonical reference 为准；若该表尚未覆盖，则必须：
+1. 先补充对应 canonical reference
+2. 将新增锚点随 PR / 文档一起登记
+3. 再开始实现优化
+
+这条规则适用于全部 in-scope provider / route，不只限于少数几个名字。
+
+当前常见 canonical reference 仍包括但不限于：
 - `akshare` → `https://akshare.akfamily.xyz/introduction.html`
 - `yfinance` → `https://ranaroussi.github.io/yfinance/reference/index.html`
 - `FRED API` → `https://fred.stlouisfed.org/docs/api/fred/`
-- `mx-data / mx-search / mx-xuangu` → 本地 canonical skill
-- `Jin10` → 当前冻结 route 文档，而不是自行臆造总入口
+- `mx-data / mx-search / mx-xuangu` → 本地 canonical skill（已登记在 central reference doc）
+- `Jin10` → 已冻结 route family（已登记在 central reference doc）
 
 要求：
 - 先确认接口语义、返回粒度、适用场景、是否列表接口 / 单标的接口
 - 再决定是否放同步、缓存还是异步层
-- 文档 / PR / commit message 中应能回链到查过的 canonical reference
+- 文档 / PR / commit message 中应能回链到 central reference doc 或其补充登记项
 
 ### Constraint C — 以冻结合同为准，不得借优化改口径
 
@@ -71,21 +81,22 @@
 
 ---
 
-## Phase 0 — 目标、执行面、测量先校正
+## Phase 0 — 先修执行边界与执行入口
 
-### Task 0.1 — 明确 latency / stale / provider budget 目标
+### Task 0.1 — 拆 D16 / D17 的共享故障域
 
 **目标**
-先把“优化完成”的判定标准定清楚。
+先把最核心的执行模型错位拆开，避免继续在共享故障域上做局部修补。
 
 **动作**
-- 为 full `run_collection()` 定目标 latency budget
-- 为 `D1 / D7 / D10 / D12 / D16 / D17` 分别定 budget
-- 定义各类数据最大可接受 stale age
-- 定义 provider 单轮预算与并发上限
+- 将 `fetch_external_runtime_bundle()` 拆成至少两个正式边界：
+  - `fetch_d16_fast_context(...)`
+  - `fetch_d17_global_core(...)`
+- 后续 enrich 单独挂载
+- 禁止继续让 D16 / D17 共用一个同步故障域
 
 **验收**
-- 后续每次改造都能回答：快了没有、稳了没有、是否仍符合合同
+- D16 与 D17 可独立测量、独立退化、独立优化
 
 ### Task 0.2 — 统一执行入口与 worktree / import guard 用法
 
@@ -116,7 +127,25 @@
 - route truth / dimension truth 不再默认跑整轮 full collection
 - e2e 可区分“单维度真值校验”与“full-run smoke”
 
-### Task 0.4 — 补 route timing / outcome profiler
+---
+
+## Phase 1 — 再定预算与测量，然后止血同步主链
+
+### Task 1.1 — 明确 latency / stale / provider budget 目标
+
+**目标**
+在执行边界和入口理顺后，再把“优化完成”的判定标准定清楚。
+
+**动作**
+- 为 full `run_collection()` 定目标 latency budget
+- 为 `D1 / D7 / D10 / D12 / D16 / D17` 分别定 budget
+- 定义各类数据最大可接受 stale age
+- 定义 provider 单轮预算与并发上限
+
+**验收**
+- 后续每次改造都能回答：快了没有、稳了没有、是否仍符合合同
+
+### Task 1.2 — 补 route timing / outcome profiler
 
 **目标**
 把“感觉卡”变成结构化证据。
@@ -128,11 +157,7 @@
 **验收**
 - 单次执行可直接看到每条 route 的耗时与失败形态
 
----
-
-## Phase 1 — 先拆执行边界，再止血同步主链
-
-### Task 1.1 — 拆 D16 / D17 的共享故障域
+### Task 1.3 — D1 去掉同步重 fallback，但保留字段合同
 
 **现状问题**
 `fetch_external_runtime_bundle()` 把 D16 + D17 provider families 绑成一个同步外部总包。
@@ -164,7 +189,7 @@
 - D1 不再被全市场 fallback 拖到几十秒
 - 字段不丢，只是来源状态更诚实
 
-### Task 1.3 — D16 拆 fast path / enrich path，保留完整能力
+### Task 1.4 — D16 拆 fast path / enrich path，保留完整能力与交付形态
 
 **现状问题**
 Jin10 宏观链路现在是多日 + 多接口 + detail enrich 串行 fan-out。
@@ -176,26 +201,42 @@ Jin10 宏观链路现在是多日 + 多接口 + detail enrich 串行 fan-out。
   - `partial`
   - `enrich_pending`
   - `source_gap`
+- **执行边界可以拆，但 D16 对外交付合同不变：标准运行仍默认产出 Markdown 主 artifact + sidecar，只是其内容允许来自 cache / enrich / staged assembly**
 
 **验收**
 - D16 同步链显著降时
 - 原有能力保留在缓存 / 异步富化层
+- D16 标准运行仍保留 Markdown 主文 + sidecar 默认产出
 
-### Task 1.4 — D17 改成稳定核心 + 补充富化
+### Task 1.5 — D17 改成稳定核心 + 分层富化，但保留 mandatory block structure
 
 **现状问题**
 D17 当前同步要求多 provider 聚合。
 
 **动作**
-- 同步主腿以稳定核心为先（例如 FRED-led core）
-- `yfinance / akshare / jin10_etf` 变 cached enrich / optional enrich
-- 保留原有 D17 字段与 block 目标，不准借优化下线 block
+- 同步主腿以稳定核心为先，但不得把 D17 长期退化成“只剩 rates 的简化壳”
+- 按冻结 contract 保留 mandatory block structure，包括：
+  - `equity_indices`
+  - `index_futures`
+  - `volatility`
+  - `fx`
+  - `rates`
+  - `commodities`
+  - `etf_flows`
+  - `relative_value_factors`
+  - `derived_metrics`
+- 按 provider governance 显式标注：
+  - 哪些 provider 是 `primary/default_enabled`
+  - 哪些是 `gated` / `degraded` / `partial`
+- `optional enrich` 仅指执行层，不代表 mandatory block 可以消失
+- `yfinance / akshare / jin10_etf` 可按 cache/enrich 分层实现，但 D17 block 和治理可见性必须保留
 
 **验收**
 - D17 主链稳定可跑
 - 原有 block 通过 cache / enrich 继续存在
+- D17 不因优化而丢失 mandatory block structure 或 provider governance 可见性
 
-### Task 1.5 — provider 最小治理前置
+### Task 1.6 — provider 最小治理前置
 
 **目标**
 在做并行化之前，先补最小 provider governance 骨架。
@@ -238,7 +279,7 @@ Task 1.5 已完成最小 provider 治理。
 不要等到最后才补状态语义。
 
 **动作**
-- 为 block / artifact 明确状态：
+- 为 block / artifact 明确状态（回链 `docs/superpowers/contracts/2026-04-19-dimension-artifact-contract.md`）：
   - `available`
   - `partial`
   - `degraded`
@@ -304,20 +345,21 @@ adapter isolation 值得做，但应放在第一波 runtime 止血之后。
 
 ## Suggested commit / task order
 
-1. `chore(runtime): define runtime latency / stale / provider budgets`
-2. `chore(runtime): unify guarded execution entrypoints and timing profiler`
+1. `refactor(runtime): split D16 and D17 external execution boundaries`
+2. `chore(runtime): unify guarded execution entrypoints`
 3. `feat(orchestrator): add dimension-scoped execution entry`
-4. `refactor(runtime): split D16 and D17 external execution boundaries`
-5. `refactor(d1): remove heavy sync fallback while preserving D1 contract via degrade/cache`
-6. `feat(runtime): add minimal provider governance (cap/coalescing/failure memory)`
-7. `refactor(d16): move detail enrich off sync path without dropping capability`
-8. `refactor(d17): reduce sync provider set while preserving D17 blocks via cache/enrich`
-9. `refactor(d7): parallelize blocks and move heavy structure paths off sync path`
-10. `feat(runtime): surface cached / enrich_pending / degraded provenance states`
-11. `refactor(d10): cache research digest snapshot`
-12. `refactor(d12): cache earnings calendar and lighten disclosure scan`
-13. `feat(runtime): evaluate richer async enrich artifact model`
-14. `refactor(provider): deepen adapter isolation after runtime stabilizes`
+4. `chore(runtime): define runtime latency / stale / provider budgets`
+5. `chore(runtime): add route timing profiler`
+6. `refactor(d1): remove heavy sync fallback while preserving D1 contract via degrade/cache`
+7. `feat(runtime): add minimal provider governance (cap/coalescing/failure memory)`
+8. `refactor(d16): move detail enrich off sync path while preserving markdown+sidecar contract`
+9. `refactor(d17): reduce sync provider set while preserving mandatory blocks and governance visibility`
+10. `refactor(d7): parallelize blocks and move heavy structure paths off sync path`
+11. `feat(runtime): surface cached / enrich_pending / degraded provenance states`
+12. `refactor(d10): cache research digest snapshot`
+13. `refactor(d12): cache earnings calendar and lighten disclosure scan`
+14. `feat(runtime): evaluate richer async enrich artifact model`
+15. `refactor(provider): deepen adapter isolation after runtime stabilizes`
 
 ---
 
