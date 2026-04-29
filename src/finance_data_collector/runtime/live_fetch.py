@@ -127,6 +127,9 @@ class D2RuntimePayload:
 @dataclass(frozen=True)
 class D12RuntimePayload:
     actions: list[dict[str, Any]]
+    buybacks: list[dict[str, Any]]
+    share_unlocks: list[dict[str, Any]]
+    other_corporate_actions: list[dict[str, Any]]
     earnings_calendar: dict[str, Any]
     contract_specs: dict[str, Any]
     rolling_schedule: dict[str, Any]
@@ -268,6 +271,24 @@ _ROUTE_GOVERNANCE = {
         max_attempts=1,
         failure_memory_seconds=30.0,
         max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_notice_corporate_actions_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_share_unlocks_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_trading_rules_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
         provider_scope="akshare_public",
     ),
     "_fetch_jin10_macro_bundle": RouteGovernancePolicy(
@@ -1352,6 +1373,15 @@ _D12_ACTION_COLUMNS = (
     "送转股份-转股比例",
 )
 
+_D12_NOTICE_COLUMNS = (
+    "代码",
+    "名称",
+    "公告标题",
+    "公告类型",
+    "公告日期",
+    "网址",
+)
+
 _D1_HALT_COLUMNS = (
     "代码",
     "停牌原因",
@@ -1394,6 +1424,12 @@ def _target_local_today(target_context: TargetContext) -> date:
         except Exception:
             pass
     return datetime.now(timezone.utc).date()
+
+
+def _target_recent_window(target_context: TargetContext, *, lookback_days: int) -> tuple[str, str]:
+    market_today = _target_local_today(target_context)
+    start_date = market_today - timedelta(days=lookback_days)
+    return start_date.strftime("%Y%m%d"), market_today.strftime("%Y%m%d")
 
 
 def _date_is_today_or_future(value: str | None, *, today: date | None = None) -> bool:
@@ -1464,12 +1500,13 @@ def _fetch_a_share_actions(target_context: TargetContext) -> list[dict[str, Any]
         entry = {
             "action_type": "+".join(action_types) if action_types else "corporate_action",
             "announcement_date": announcement_date,
+            "record_date": _format_date_text(row.get("股权登记日")),
             "effective_date": effective_date,
             "description": description,
             "status": progress,
             "report_period": report_period,
             "latest_notice_date": latest_notice_date,
-            "cash_dividend_per_10_shares": cash_dividend,
+            "cash_dividend_per_share": (round(cash_dividend / 10.0, 6) if cash_dividend is not None else None),
             "stock_bonus_ratio": stock_bonus,
             "capitalization_ratio": capitalization,
         }
@@ -1552,6 +1589,217 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
         "schedule": schedule,
     }
     return {key: value for key, value in payload.items() if value not in (None, [])}
+
+
+def _fetch_a_share_notice_rows(target_context: TargetContext, *, lookback_days: int = 130) -> list[dict[str, Any]]:
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return []
+
+    ak = _akshare_module()
+    fetcher = getattr(ak, "stock_individual_notice_report", None)
+    if fetcher is None:
+        return []
+
+    symbol = _numeric_code(target_context.symbol)
+    candidate_windows = []
+    for days in (lookback_days, min(lookback_days, 160), 120):
+        if days > 0 and days not in candidate_windows:
+            candidate_windows.append(days)
+
+    for candidate_days in candidate_windows:
+        begin_date, end_date = _target_recent_window(target_context, lookback_days=candidate_days)
+        try:
+            notice_df = _run_silently(
+                lambda: fetcher(
+                    security=symbol,
+                    symbol="全部",
+                    begin_date=begin_date,
+                    end_date=end_date,
+                )
+            )
+        except Exception:
+            continue
+        if notice_df is None or getattr(notice_df, "empty", True):
+            continue
+
+        trimmed_df = notice_df
+        columns = list(getattr(trimmed_df, "columns", ()))
+        retained_columns = [column for column in _D12_NOTICE_COLUMNS if column in columns]
+        if retained_columns and hasattr(trimmed_df, "loc"):
+            trimmed_df = trimmed_df.loc[:, retained_columns]
+
+        rows = _dataframe_symbol_rows(trimmed_df, symbol)
+        if not rows:
+            rows = _dataframe_records(trimmed_df)
+
+        return sorted(
+            rows,
+            key=lambda row: _sort_key_desc(row.get("公告日期"), row.get("公告标题")),
+            reverse=True,
+        )
+
+    return []
+
+
+def _d12_buyback_action_type(*, title: str | None, notice_type: str | None) -> str | None:
+    text = " ".join(part for part in (_clean_text(notice_type), _clean_text(title)) if part)
+    if "回购" not in text:
+        return None
+    if "回购报告书" in text:
+        return "repurchase_report"
+    if "回购预案" in text or "回购方案" in text:
+        return "repurchase_plan"
+    if "首次回购" in text:
+        return "initial_repurchase_progress"
+    if "实施结果" in text or "注销完成" in text:
+        return "repurchase_completion"
+    if "价格上限" in text or "方案修订" in text or "调整" in text:
+        return "repurchase_plan_adjustment"
+    if "通知债权人" in text:
+        return "creditor_notification"
+    if "前十大股东" in text:
+        return "shareholder_snapshot_for_repurchase"
+    return "repurchase_progress"
+
+
+def _d12_other_corporate_action_type(*, title: str | None, notice_type: str | None) -> str | None:
+    title_text = _clean_text(title) or ""
+    notice_text = _clean_text(notice_type) or ""
+    text = f"{notice_text} {title_text}"
+
+    if "回购" in text or "分红" in text or "权益分派" in text or "利润分配" in text:
+        return None
+    if "停牌" in text or "复牌" in text:
+        return "halt_resume"
+    if "风险提示" in text:
+        return "risk_warning"
+    if "股东/实际控制人股份增持" in notice_text or ("增持" in text and "股东" in text):
+        return "shareholder_increase"
+    if "股东/实际控制人股份减持" in notice_text or ("减持" in text and "股东" in text):
+        return "shareholder_decrease"
+    if "召开股东大会通知" in notice_text:
+        return "shareholder_meeting_notice"
+    if "股东大会决议公告" in notice_text:
+        return "shareholder_meeting_resolution"
+    if "资产重组" in notice_text or "重组" in title_text:
+        return "asset_restructuring"
+    if "信息变更" in notice_text or "简称变更" in text or "更名" in text:
+        return "information_change"
+    if "议事规则" in text or "实施细则" in notice_text:
+        return "governance_rule_change"
+    if "股权激励" in text:
+        return "equity_incentive"
+    return None
+
+
+def _fetch_a_share_notice_corporate_actions_bundle(target_context: TargetContext) -> dict[str, Any]:
+    lookback_days = 130
+    rows = _fetch_a_share_notice_rows(target_context, lookback_days=lookback_days)
+    buybacks: list[dict[str, Any]] = []
+    other_corporate_actions: list[dict[str, Any]] = []
+    begin_date, end_date = _target_recent_window(target_context, lookback_days=lookback_days)
+
+    for row in rows:
+        title = _row_text(row, "公告标题")
+        notice_type = _row_text(row, "公告类型")
+        announcement_date = _format_date_text(_row_text(row, "公告日期"))
+        source_url = _row_text(row, "网址")
+
+        buyback_type = _d12_buyback_action_type(title=title, notice_type=notice_type)
+        if buyback_type is not None:
+            buyback_entry = {
+                "announcement_date": announcement_date,
+                "action_type": buyback_type,
+                "title": title,
+                "notice_type": notice_type,
+                "source_url": source_url,
+            }
+            buybacks.append({key: value for key, value in buyback_entry.items() if value not in (None, "", [])})
+            continue
+
+        other_action_type = _d12_other_corporate_action_type(title=title, notice_type=notice_type)
+        if other_action_type is None:
+            continue
+
+        other_entry = {
+            "announcement_date": announcement_date,
+            "action_type": other_action_type,
+            "title": title,
+            "notice_type": notice_type,
+            "source_url": source_url,
+        }
+        other_corporate_actions.append({key: value for key, value in other_entry.items() if value not in (None, "", [])})
+        if len(other_corporate_actions) >= 8:
+            break
+
+    return {
+        "buybacks": buybacks[:8],
+        "other_corporate_actions": other_corporate_actions,
+        "notice_window": {"begin_date": begin_date, "end_date": end_date},
+        "provider_variant": "stock_individual_notice_report",
+    }
+
+
+def _fetch_a_share_share_unlocks_bundle(target_context: TargetContext) -> dict[str, Any]:
+    return {
+        "events": _fetch_a_share_restricted_unlock_calendar(target_context),
+        "provider_variant": "stock_restricted_release_queue_em",
+        "checked_at": _now_iso(),
+    }
+
+
+def _fetch_a_share_trading_rules_bundle(target_context: TargetContext) -> dict[str, Any]:
+    rules = _a_share_trading_rules(target_context)
+    if not rules:
+        return {}
+
+    ak = _akshare_module()
+    symbol = _numeric_code(target_context.symbol)
+    margin_ratio_row: dict[str, Any] | None = None
+    margin_trade_date: str | None = None
+
+    ratio_fetcher = getattr(ak, "stock_margin_ratio_pa", None)
+    if ratio_fetcher is not None:
+        for trade_date in _candidate_trade_dates():
+            ratio_df = _run_silently(
+                lambda current_date=trade_date: ratio_fetcher(
+                    symbol=_market_label_for_margin_ratio(target_context),
+                    date=current_date,
+                )
+            )
+            if ratio_df is None or getattr(ratio_df, "empty", True):
+                continue
+            rows = _dataframe_symbol_rows(ratio_df, symbol)
+            if not rows:
+                continue
+            margin_ratio_row = rows[0]
+            margin_trade_date = f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}"
+            break
+
+    display_name = (_clean_text(target_context.display_name) or "").upper()
+    risk_warning_board = display_name.startswith(("ST", "*ST", "SST"))
+    rules["risk_warning_basis"] = "display_name_heuristic_fallback"
+
+    financing_ratio = _row_number(margin_ratio_row or {}, "融资比例", "融资保证金比例")
+    securities_lending_ratio = _row_number(margin_ratio_row or {}, "融券比例", "融券保证金比例")
+    provider_backed_fields: list[str] = []
+    if financing_ratio is not None:
+        rules["marginable"] = True
+        rules["financing_ratio"] = financing_ratio
+        provider_backed_fields.append("marginable")
+    if securities_lending_ratio is not None:
+        rules["short_selling_allowed"] = True
+        rules["securities_lending_ratio"] = securities_lending_ratio
+        provider_backed_fields.append("short_selling_allowed")
+
+    rules["risk_warning_board"] = bool(risk_warning_board)
+    rules["applicable_to_current_market"] = True
+    rules["provider_observed_at"] = _now_iso()
+    rules["provider_variant"] = "stock_margin_ratio_pa"
+    rules["provider_backed_fields"] = provider_backed_fields
+    if margin_trade_date is not None:
+        rules["margin_rule_trade_date"] = margin_trade_date
+    return rules
 
 
 def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
@@ -2803,6 +3051,9 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12Runti
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D12RuntimePayload(
             actions=[],
+            buybacks=[],
+            share_unlocks=[],
+            other_corporate_actions=[],
             earnings_calendar={},
             contract_specs={},
             rolling_schedule={},
@@ -2813,51 +3064,126 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12Runti
             source_providers=[],
         )
 
-    actions, actions_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_actions(target_context),
-        detail="AKShare A-share corporate actions route executed",
-        route="_fetch_a_share_actions",
-        memory_scope=target_context.canonical_id,
-    )
-    earnings_calendar, earnings_attempt = _attempt(
-        "akshare",
-        lambda: _fetch_a_share_earnings_calendar(target_context),
-        detail="AKShare A-share earnings calendar route executed",
-        route="_fetch_a_share_earnings_calendar",
-        memory_scope=target_context.canonical_id,
-    )
+    def submit_with_context(executor: ThreadPoolExecutor, fetcher):
+        context = copy_context()
+        return executor.submit(context.run, fetcher)
 
-    trading_rules = _a_share_trading_rules(target_context)
+    with ThreadPoolExecutor(max_workers=5, thread_name_prefix="fdc-d12") as executor:
+        actions_future = submit_with_context(
+            executor,
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_actions(target_context),
+                detail="AKShare A-share corporate actions route executed",
+                route="_fetch_a_share_actions",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        earnings_future = submit_with_context(
+            executor,
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_earnings_calendar(target_context),
+                detail="AKShare A-share earnings calendar route executed",
+                route="_fetch_a_share_earnings_calendar",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        notice_future = submit_with_context(
+            executor,
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_notice_corporate_actions_bundle(target_context),
+                detail="AKShare A-share corporate notice route executed",
+                route="_fetch_a_share_notice_corporate_actions_bundle",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        share_unlocks_future = submit_with_context(
+            executor,
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_share_unlocks_bundle(target_context),
+                detail="AKShare A-share share-unlock route executed",
+                route="_fetch_a_share_share_unlocks_bundle",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        trading_rules_future = submit_with_context(
+            executor,
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_trading_rules_bundle(target_context),
+                detail="AKShare A-share trading-rules route executed",
+                route="_fetch_a_share_trading_rules_bundle",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+
+        actions, actions_attempt = actions_future.result()
+        earnings_calendar, earnings_attempt = earnings_future.result()
+        notice_bundle, notice_attempt = notice_future.result()
+        share_unlocks_bundle, share_unlocks_attempt = share_unlocks_future.result()
+        trading_rules, trading_rules_attempt = trading_rules_future.result()
+
+    notice_bundle = notice_bundle or {}
+    share_unlocks_bundle = share_unlocks_bundle or {}
+    trading_rules = trading_rules or {}
+    buybacks = notice_bundle.get("buybacks") or []
+    other_corporate_actions = notice_bundle.get("other_corporate_actions") or []
+    share_unlocks = share_unlocks_bundle.get("events") or []
+    trading_rule_sources = ["local_market_rules"] if trading_rules else []
+    provider_backed_fields = trading_rules.get("provider_backed_fields") or []
+    if provider_backed_fields:
+        trading_rule_sources = ["akshare", "local_market_rules"]
+
+    block_coverage = {
+        "actions": "available" if actions else "source_gap",
+        "buybacks": "available" if notice_attempt.outcome in {ProviderAttemptOutcome.AVAILABLE, ProviderAttemptOutcome.INSUFFICIENT} else "source_gap",
+        "share_unlocks": "available" if share_unlocks_attempt.outcome in {ProviderAttemptOutcome.AVAILABLE, ProviderAttemptOutcome.INSUFFICIENT} else "source_gap",
+        "other_corporate_actions": "available" if notice_attempt.outcome in {ProviderAttemptOutcome.AVAILABLE, ProviderAttemptOutcome.INSUFFICIENT} else "source_gap",
+        "earnings_calendar": "available" if earnings_calendar else "source_gap",
+        "trading_rules": "available" if trading_rules else "source_gap",
+    }
     derived_metrics = {
         "next_report_date": (earnings_calendar or {}).get("next_disclosure_date"),
-        "block_coverage": {
-            "actions": "available" if actions else "source_gap",
-            "earnings_calendar": "available" if earnings_calendar else "source_gap",
-            "trading_rules": "available" if trading_rules else "source_gap",
-        },
+        "block_coverage": block_coverage,
         "block_sources": {
             "actions": ["akshare"] if actions else [],
+            "buybacks": ["akshare"] if block_coverage["buybacks"] == "available" else [],
+            "share_unlocks": ["akshare"] if block_coverage["share_unlocks"] == "available" else [],
+            "other_corporate_actions": ["akshare"] if block_coverage["other_corporate_actions"] == "available" else [],
             "earnings_calendar": ["akshare"] if earnings_calendar else [],
-            "trading_rules": ["local_market_rules"] if trading_rules else [],
+            "trading_rules": trading_rule_sources,
         },
         "fallback_used": False,
-        "provider_governance": {
-            "akshare": provider_governance_details("akshare")
-        },
+        "provider_governance": {"akshare": provider_governance_details("akshare")},
+        "notice_window": notice_bundle.get("notice_window"),
     }
     derived_metrics = {key: value for key, value in derived_metrics.items() if value is not None}
 
-    has_provider_payload = bool(actions or earnings_calendar)
+    has_provider_payload = any(
+        block_coverage[block] == "available"
+        for block in ("actions", "buybacks", "share_unlocks", "other_corporate_actions", "earnings_calendar", "trading_rules")
+    )
     return D12RuntimePayload(
         actions=actions or [],
+        buybacks=buybacks,
+        share_unlocks=share_unlocks,
+        other_corporate_actions=other_corporate_actions,
         earnings_calendar=earnings_calendar or {},
         contract_specs={},
         rolling_schedule={},
         delivery_rules={},
         trading_rules=trading_rules,
         derived_metrics=derived_metrics,
-        provider_attempts=[actions_attempt, earnings_attempt],
+        provider_attempts=[
+            actions_attempt,
+            earnings_attempt,
+            notice_attempt,
+            share_unlocks_attempt,
+            trading_rules_attempt,
+        ],
         source_providers=["akshare"] if has_provider_payload else [],
     )
 

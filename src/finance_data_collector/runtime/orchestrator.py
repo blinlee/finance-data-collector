@@ -1748,6 +1748,9 @@ def _build_dimension_records(
         if d12_payload is not None:
             d12_kwargs = {
                 "actions": d12_payload.actions,
+                "buybacks": d12_payload.buybacks,
+                "share_unlocks": d12_payload.share_unlocks,
+                "other_corporate_actions": d12_payload.other_corporate_actions,
                 "earnings_calendar": d12_payload.earnings_calendar,
                 "trading_rules": d12_payload.trading_rules,
                 "derived_metrics": d12_payload.derived_metrics,
