@@ -4347,6 +4347,126 @@ def _dedupe_jin10_rows(
     return deduped
 
 
+def _submit_with_runtime_context(executor: ThreadPoolExecutor, fetcher):
+    context = copy_context()
+    return executor.submit(context.run, fetcher)
+
+
+def _resolve_parallel_results(task_map: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Exception]]:
+    results: dict[str, Any] = {}
+    errors: dict[str, Exception] = {}
+    for task_name, future in task_map.items():
+        try:
+            results[task_name] = future.result()
+        except Exception as exc:  # pragma: no cover - network/runtime dependent
+            errors[task_name] = exc
+    return results, errors
+
+
+def _within_d16_coverage_window(
+    event_time: Any,
+    *,
+    coverage_window_start: datetime,
+    coverage_window_end: datetime,
+) -> bool:
+    parsed = _parse_iso_like_date(event_time)
+    if parsed is None:
+        return False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone(timedelta(hours=8)))
+    return coverage_window_start <= parsed.astimezone(timezone.utc) <= coverage_window_end
+
+
+def _unique_text_values(*values: Any) -> str | None:
+    parts: list[str] = []
+    for value in values:
+        cleaned = _text_blob(value)
+        if cleaned and cleaned not in parts:
+            parts.append(cleaned)
+    return " ".join(parts) if parts else None
+
+
+def _load_d16_xnews_sync_explainers(
+    listing: list[dict[str, Any]],
+    *,
+    coverage_window_start: datetime,
+    coverage_window_end: datetime,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+    if not listing:
+        return [], [], False
+
+    candidate_listing = list(listing[:8])
+    detail_required = [
+        item for item in candidate_listing if not _text_blob(item.get("title")) or not item.get("published_at")
+    ]
+    detail_results: dict[str, dict[str, Any]] = {}
+    if detail_required:
+        with ThreadPoolExecutor(
+            max_workers=min(4, len(detail_required)),
+            thread_name_prefix="fdc-d16-xnews-sync",
+        ) as executor:
+            task_map = {
+                str(item.get("article_id")): _submit_with_runtime_context(
+                    executor,
+                    lambda article_id=str(item.get("article_id")): fetch_jin10_xnews_detail(article_id),
+                )
+                for item in detail_required
+                if item.get("article_id") is not None
+            }
+            detail_results, _ = _resolve_parallel_results(task_map)
+
+    background_explainers: list[dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
+    sync_hydrated = False
+    for item in candidate_listing:
+        article_id = str(item.get("article_id") or "").strip()
+        if not article_id:
+            continue
+        detail = detail_results.get(article_id) or {}
+        title = _text_blob(item.get("title"), detail.get("title"))
+        summary = _unique_text_values(
+            item.get("summary") or item.get("content") or item.get("brief"),
+            detail.get("summary") or detail.get("content"),
+        )
+        published_at = item.get("published_at") or item.get("time") or item.get("created_at") or detail.get("published_at")
+        if not title or not published_at:
+            continue
+        if not _within_d16_coverage_window(
+            published_at,
+            coverage_window_start=coverage_window_start,
+            coverage_window_end=coverage_window_end,
+        ):
+            continue
+
+        sync_hydrated = sync_hydrated or bool(detail)
+        background_explainers.append(
+            {
+                "text": title if not summary else f"{title} | {summary[:120]}",
+                "event_time": published_at,
+            }
+        )
+        events.append(
+            _d16_event(
+                event_id=f"jin10-xnews-{article_id}",
+                title=title,
+                source="jin10_xnews",
+                event_time=published_at,
+                region=_region_from_text(title, summary),
+                category="background_explainer",
+                summary=summary[:280] if isinstance(summary, str) else None,
+                evidence_refs=list(dict.fromkeys([
+                    ref
+                    for ref in [item.get("url"), detail.get("url")]
+                    if isinstance(ref, str) and ref
+                ])),
+            )
+        )
+        if len(background_explainers) >= 3:
+            break
+
+    return background_explainers, events, sync_hydrated
+
+
 def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     observed_at = datetime.now(timezone.utc)
     coverage_window_start = observed_at - timedelta(hours=72)
@@ -4358,8 +4478,37 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     background_explainers: list[dict[str, Any]] = []
     uncertainty_flags: list[str] = []
 
+    with ThreadPoolExecutor(max_workers=min(10, max(2, len(window_dates) * 2 + 3)), thread_name_prefix="fdc-d16-sync") as executor:
+        task_map = {
+            **{
+                f"calendar:{date_str}": _submit_with_runtime_context(
+                    executor,
+                    lambda date_str=date_str: fetch_jin10_calendar(date_str)[:8],
+                )
+                for date_str in window_dates
+            },
+            **{
+                f"events:{date_str}": _submit_with_runtime_context(
+                    executor,
+                    lambda date_str=date_str: fetch_jin10_events(date_str)[:8],
+                )
+                for date_str in window_dates
+            },
+            "flash": _submit_with_runtime_context(executor, lambda: fetch_jin10_flash(page=1)[:40]),
+            "holidays": _submit_with_runtime_context(executor, fetch_jin10_holidays),
+            "xnews_listing": _submit_with_runtime_context(executor, lambda: fetch_jin10_xnews_listing(section_id=53, page=1)),
+        }
+        task_results, task_errors = _resolve_parallel_results(task_map)
+
+    if any(name.startswith("calendar:") for name in task_errors):
+        uncertainty_flags.append("jin10_calendar_partial")
+    if any(name.startswith("events:") for name in task_errors):
+        uncertainty_flags.append("jin10_event_partial")
+    if "flash" in task_errors:
+        uncertainty_flags.append("jin10_flash_partial")
+
     calendar_rows = _dedupe_jin10_rows(
-        [row for date_str in window_dates for row in fetch_jin10_calendar(date_str)[:8]],
+        [row for date_str in window_dates for row in (task_results.get(f"calendar:{date_str}") or [])],
         primary_keys=("data_id", "id"),
         fallback_keys=("country", "indicator_name", "name", "event_name", "pub_time", "time", "public_time"),
     )
@@ -4392,7 +4541,7 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         )
 
     event_rows = _dedupe_jin10_rows(
-        [row for date_str in window_dates for row in fetch_jin10_events(date_str)[:8]],
+        [row for date_str in window_dates for row in (task_results.get(f"events:{date_str}") or [])],
         primary_keys=("id",),
         fallback_keys=("country", "event_content", "title", "content", "event", "name", "event_time", "pub_time", "time"),
     )
@@ -4423,7 +4572,7 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
             )
         )
 
-    for row in fetch_jin10_flash(page=1)[:40]:
+    for row in task_results.get("flash") or []:
         content = row.get("content") or row.get("data") or row.get("title") or ""
         if isinstance(content, dict):
             text = " ".join(str(content.get(key) or "") for key in ("title", "content", "source") if content.get(key))
@@ -4455,7 +4604,9 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         uncertainty_flags.append("jin10_jiedu_enrich_pending")
 
     try:
-        holiday_payload = fetch_jin10_holidays()
+        if "holidays" in task_errors:
+            raise task_errors["holidays"]
+        holiday_payload = task_results.get("holidays") or {}
         holiday_rows = holiday_payload.get("data") or holiday_payload.get("holiday") or holiday_payload.get("list") or []
         for row in holiday_rows[:10]:
             if target_context.market.value in {"cn_a", "hk"} and row.get("country") in {"中国", "香港"}:
@@ -4485,31 +4636,17 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         uncertainty_flags.append("jin10_holiday_partial")
 
     try:
-        listing = fetch_jin10_xnews_listing(section_id=53, page=1)
-        for item in listing[:3]:
-            title = item.get("title")
-            if not title:
-                continue
-            summary = item.get("summary") or item.get("content") or item.get("brief")
-            background_explainers.append(
-                {
-                    "text": title if not summary else f"{title} | {summary[:120]}",
-                    "event_time": item.get("published_at") or item.get("time") or item.get("created_at"),
-                }
-            )
-            events.append(
-                _d16_event(
-                    event_id=f"jin10-xnews-{item['article_id']}",
-                    title=title,
-                    source="jin10_xnews",
-                    event_time=item.get("published_at") or item.get("time") or item.get("created_at"),
-                    region=_region_from_text(title, summary),
-                    category="background_explainer",
-                    summary=summary[:280] if isinstance(summary, str) else None,
-                    evidence_refs=[item.get("url")] if item.get("url") else [],
-                )
-            )
-        if listing:
+        if "xnews_listing" in task_errors:
+            raise task_errors["xnews_listing"]
+        listing = task_results.get("xnews_listing") or []
+        explainers, explainer_events, sync_hydrated = _load_d16_xnews_sync_explainers(
+            list(listing),
+            coverage_window_start=coverage_window_start,
+            coverage_window_end=observed_at,
+        )
+        background_explainers.extend(explainers)
+        events.extend(explainer_events)
+        if listing and explainers and not sync_hydrated:
             uncertainty_flags.append("jin10_xnews_detail_enrich_pending")
     except Exception:
         uncertainty_flags.append("jin10_xnews_partial")
@@ -4517,7 +4654,7 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     enrich_pending = []
     if calendar_rows:
         enrich_pending.append("jin10_jiedu")
-    if background_explainers:
+    if background_explainers and "jin10_xnews_detail_enrich_pending" in uncertainty_flags:
         enrich_pending.append("jin10_xnews_detail")
 
     return {
@@ -5282,7 +5419,7 @@ def _remove_string_flag(values: list[str], flag: str) -> list[str]:
     return [value for value in values if value != flag]
 
 
-def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> int:
+def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> dict[str, int]:
     events = list(macro_bundle.get("events") or [])
     macro_releases = list(macro_bundle.get("macro_releases") or [])
     release_event_indexes = [
@@ -5293,13 +5430,29 @@ def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> int:
         and event.get("source") == "jin10_calendar"
     ]
     enriched_count = 0
+    detail_results: dict[str, dict[str, Any]] = {}
+    candidate_ids = [
+        str(data_id)
+        for event_idx in release_event_indexes
+        if (data_id := _jin10_calendar_data_id(dict(events[event_idx]))) is not None
+    ]
+    if candidate_ids:
+        with ThreadPoolExecutor(max_workers=min(4, len(candidate_ids)), thread_name_prefix="fdc-d16-jiedu-enrich") as executor:
+            task_map = {
+                data_id: _submit_with_runtime_context(
+                    executor,
+                    lambda data_id=data_id: fetch_jin10_jiedu(data_id),
+                )
+                for data_id in candidate_ids
+            }
+            detail_results, _ = _resolve_parallel_results(task_map)
 
     for release_idx, event_idx in enumerate(release_event_indexes):
         event = dict(events[event_idx])
         data_id = _jin10_calendar_data_id(event)
         if data_id is None:
             continue
-        detail = fetch_jin10_jiedu(data_id)
+        detail = detail_results.get(str(data_id)) or {}
         detail_text = _text_blob(
             detail.get("paraphrase"),
             detail.get("summary"),
@@ -5332,10 +5485,10 @@ def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> int:
 
     macro_bundle["events"] = events
     macro_bundle["macro_releases"] = macro_releases
-    return enriched_count
+    return {"enriched": enriched_count > 0}
 
 
-def _apply_d16_xnews_detail_enrich(macro_bundle: dict[str, Any]) -> int:
+def _apply_d16_xnews_detail_enrich(macro_bundle: dict[str, Any]) -> dict[str, int]:
     events = list(macro_bundle.get("events") or [])
     explainers = list(macro_bundle.get("background_explainers") or [])
     explainer_event_indexes = [
@@ -5346,16 +5499,36 @@ def _apply_d16_xnews_detail_enrich(macro_bundle: dict[str, Any]) -> int:
         and event.get("source") == "jin10_xnews"
     ]
     enriched_count = 0
+    detail_results: dict[str, dict[str, Any]] = {}
+    candidate_ids = [
+        article_id
+        for event_idx in explainer_event_indexes
+        if (article_id := _jin10_xnews_article_id(dict(events[event_idx]))) is not None
+    ]
+    if candidate_ids:
+        with ThreadPoolExecutor(max_workers=min(4, len(candidate_ids)), thread_name_prefix="fdc-d16-xnews-enrich") as executor:
+            task_map = {
+                article_id: _submit_with_runtime_context(
+                    executor,
+                    lambda article_id=article_id: fetch_jin10_xnews_detail(article_id),
+                )
+                for article_id in candidate_ids
+            }
+            detail_results, _ = _resolve_parallel_results(task_map)
 
     for explainer_idx, event_idx in enumerate(explainer_event_indexes):
         event = dict(events[event_idx])
         article_id = _jin10_xnews_article_id(event)
         if article_id is None:
             continue
-        detail = fetch_jin10_xnews_detail(article_id)
-        detail_title = _text_blob(detail.get("title")) or _text_blob(event.get("title"))
-        detail_summary = _text_blob(detail.get("summary"), detail.get("content"))
-        detail_published_at = detail.get("published_at") or event.get("event_time")
+        detail = detail_results.get(article_id) or {}
+        raw_detail_title = _text_blob(detail.get("title"))
+        detail_summary = _unique_text_values(detail.get("summary") or detail.get("content"))
+        raw_detail_published_at = detail.get("published_at")
+        if not any((raw_detail_title, detail_summary, raw_detail_published_at, detail.get("url"))):
+            continue
+        detail_title = raw_detail_title or _text_blob(event.get("title"))
+        detail_published_at = raw_detail_published_at or event.get("event_time")
         if detail_title:
             event["title"] = detail_title
         if detail_summary:
@@ -5383,7 +5556,7 @@ def _apply_d16_xnews_detail_enrich(macro_bundle: dict[str, Any]) -> int:
 
     macro_bundle["events"] = events
     macro_bundle["background_explainers"] = explainers
-    return enriched_count
+    return {"enriched": enriched_count > 0}
 
 
 def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[str, Any]) -> D16RuntimePayload:
