@@ -6,16 +6,18 @@ import math
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from time import monotonic, perf_counter
+from threading import BoundedSemaphore, Event, Lock
+from time import perf_counter
 from contextlib import contextmanager
 from contextlib import redirect_stderr, redirect_stdout
-from contextvars import ContextVar
-from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta, timezone
+from contextvars import ContextVar, copy_context
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 from hashlib import sha1
-from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -25,12 +27,14 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import (
     AKSHARE_D1_QUOTE_SOURCE_FAMILY,
     AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY,
+    EASTMONEY_D1_QUOTE_SOURCE_FAMILY,
+    EASTMONEY_D1_TRADING_STATUS_SOURCE_FAMILY,
+    TENCENT_D1_QUOTE_SOURCE_FAMILY,
+    TENCENT_D1_TRADING_STATUS_SOURCE_FAMILY,
 )
 from finance_data_collector.providers.base import ProviderRouteRole
-from finance_data_collector.providers.global_regime import collect_global_regime_provider_ids
 from finance_data_collector.providers.governance import provider_governance_details
 from finance_data_collector.providers.jin10 import (
-    build_jin10_gated_attempt,
     fetch_jin10_calendar,
     fetch_jin10_etf_dates,
     fetch_jin10_etf_report,
@@ -41,7 +45,6 @@ from finance_data_collector.providers.jin10 import (
     fetch_jin10_xnews_detail,
     fetch_jin10_xnews_listing,
 )
-from finance_data_collector.settings import ARTIFACTS_ROOT
 
 _EASTMONEY_HEADERS = {
     "User-Agent": "Mozilla/5.0",
@@ -89,6 +92,20 @@ class ExternalRuntimeBundle:
 
 
 @dataclass(frozen=True)
+class D16RuntimePayload:
+    macro_bundle: dict[str, Any]
+    provider_attempts: list[ProviderAttempt]
+    source_providers: list[str]
+
+
+@dataclass(frozen=True)
+class D17RuntimePayload:
+    global_inputs: dict[str, Any]
+    provider_attempts: list[ProviderAttempt]
+    source_providers: list[str]
+
+
+@dataclass(frozen=True)
 class D1RuntimePayload:
     quote: dict[str, Any]
     orderbook_lite: dict[str, Any]
@@ -130,7 +147,6 @@ class D10RuntimePayload:
     uncertainty_flags: list[str]
     provider_attempts: list[ProviderAttempt]
     source_providers: list[str]
-    derived_metrics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -147,57 +163,20 @@ class D7RuntimePayload:
     source_providers: list[str]
 
 
-@dataclass(frozen=True)
-class D16RuntimeBundle:
-    macro_bundle: dict[str, Any]
-    provider_attempts: list[ProviderAttempt]
-    source_providers: list[str]
-
-
-@dataclass(frozen=True)
-class D17RuntimeBundle:
-    global_inputs: dict[str, Any]
-    provider_attempts: list[ProviderAttempt]
-    source_providers: list[str]
-
-
-@dataclass(frozen=True)
-class RuntimeCachePolicy:
-    fresh_ttl_seconds: int
-    stale_ttl_seconds: int
-
-
-_RUNTIME_CACHE_VERSION = 1
-_RUNTIME_CACHE_SHARED_DIR = "runtime_cache"
-_D10_CACHE_POLICY = RuntimeCachePolicy(fresh_ttl_seconds=24 * 60 * 60, stale_ttl_seconds=3 * 24 * 60 * 60)
-_D12_ACTIONS_CACHE_POLICY = RuntimeCachePolicy(fresh_ttl_seconds=6 * 60 * 60, stale_ttl_seconds=24 * 60 * 60)
-_D12_EARNINGS_CACHE_POLICY = RuntimeCachePolicy(fresh_ttl_seconds=24 * 60 * 60, stale_ttl_seconds=3 * 24 * 60 * 60)
-
-
-_PROVIDER_RUNTIME_GUARDS: dict[str, dict[str, int]] = {
-    "jin10_public_macro": {"concurrency_cap": 1, "failure_memory_seconds": 45},
-    "yfinance": {"concurrency_cap": 1, "failure_memory_seconds": 45},
-    "fred": {"concurrency_cap": 1, "failure_memory_seconds": 30},
-    "akshare": {"concurrency_cap": 4, "failure_memory_seconds": 0},
-    "jin10_etf_flows": {"concurrency_cap": 1, "failure_memory_seconds": 90},
-}
-_PROVIDER_ACTIVE_COUNTS: dict[str, int] = {}
-_PROVIDER_LAST_FAILURE: dict[str, float] = {}
-_PROVIDER_LAST_FAILURE_REASON: dict[str, str] = {}
-
-
-def reset_runtime_provider_state() -> None:
-    _PROVIDER_ACTIVE_COUNTS.clear()
-    _PROVIDER_LAST_FAILURE.clear()
-    _PROVIDER_LAST_FAILURE_REASON.clear()
-
-
 class LiveFetchError(RuntimeError):
     pass
 
 
 _PROFILE_SINK: ContextVar[Any | None] = ContextVar("finance_data_collector_runtime_profile_sink", default=None)
-_RUNTIME_ARTIFACT_ROOT: ContextVar[Path | None] = ContextVar("finance_data_collector_runtime_artifact_root", default=None)
+
+
+@dataclass(frozen=True)
+class RouteGovernancePolicy:
+    max_attempts: int = 3
+    failure_memory_seconds: float = 0.0
+    max_concurrent: int = 0
+    coalesce_inflight: bool = False
+    provider_scope: str | None = None
 
 
 @contextmanager
@@ -209,283 +188,303 @@ def runtime_profile_sink(callback):
         _PROFILE_SINK.reset(token)
 
 
-def _emit_profile_event(
-    *,
-    provider: str,
-    route: str,
-    outcome: str,
-    elapsed_ms: int,
-    error_type: str | None,
-    dimension_id: str | None = None,
-) -> None:
+def _emit_profile_event(*, provider: str, route: str, outcome: str, elapsed_ms: int, error_type: str | None) -> None:
     sink = _PROFILE_SINK.get()
     if sink is None:
         return
-    event = {
-        "provider": provider,
-        "route": route,
-        "outcome": outcome,
-        "elapsed_ms": elapsed_ms,
-        "error_type": error_type,
-    }
-    if dimension_id is not None:
-        event["dimension_id"] = dimension_id
-    sink(event)
-
-
-
-def _emit_cache_profile_event(*, provider: str, route: str, state: str, dimension_id: str) -> None:
-    _emit_profile_event(
-        provider=provider,
-        route=route,
-        outcome=state,
-        elapsed_ms=0,
-        error_type=None,
-        dimension_id=dimension_id,
+    sink(
+        {
+            "provider": provider,
+            "route": route,
+            "outcome": outcome,
+            "elapsed_ms": elapsed_ms,
+            "error_type": error_type,
+        }
     )
 
 
-@contextmanager
-def runtime_artifact_root(root: Path | str):
-    token = _RUNTIME_ARTIFACT_ROOT.set(Path(root))
-    try:
-        yield
-    finally:
-        _RUNTIME_ARTIFACT_ROOT.reset(token)
+_ROUTE_GOVERNANCE = {
+    "_fetch_akshare_bid_ask_snapshot": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_cn_a_halt_rows": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_eastmoney_quote": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="eastmoney_public",
+    ),
+    "_fetch_tencent_quote": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="tencent_quote",
+    ),
+    "_fetch_a_share_northbound": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_margin": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_dragon_tiger": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_pledge": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_research_digest_entries": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_actions": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_a_share_earnings_calendar": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_jin10_macro_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=1,
+        coalesce_inflight=True,
+        provider_scope="jin10_public_macro",
+    ),
+    "_fetch_yfinance_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=1,
+        coalesce_inflight=True,
+        provider_scope="yfinance",
+    ),
+    "_fetch_fred_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=1,
+        coalesce_inflight=True,
+        provider_scope="fred",
+    ),
+    "_fetch_akshare_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=4,
+        coalesce_inflight=True,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_jin10_etf_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=1,
+        coalesce_inflight=True,
+        provider_scope="jin10_etf_flows",
+    ),
+}
+_ROUTE_FAILURE_MEMORY: dict[tuple[str, str, str], float] = {}
+_ROUTE_SEMAPHORES: dict[str, tuple[int, BoundedSemaphore]] = {}
+_ROUTE_SEMAPHORE_LOCK = Lock()
+_ROUTE_INFLIGHT_LOCK = Lock()
+_ROUTE_INFLIGHT: dict[tuple[str, str], "_InFlightCall"] = {}
 
 
-def _active_artifact_root() -> Path:
-    return _RUNTIME_ARTIFACT_ROOT.get() or ARTIFACTS_ROOT
+@dataclass
+class _InFlightCall:
+    ready: Event
+    result: Any = None
+    error: BaseException | None = None
 
 
-def _provider_guard(provider: str) -> dict[str, int]:
-    return dict(_PROVIDER_RUNTIME_GUARDS.get(provider) or {"concurrency_cap": 1, "failure_memory_seconds": 0})
+@dataclass(frozen=True)
+class _GovernedFetchResult:
+    payload: Any
+    execution_state: str
 
 
-def _provider_failure_memory_open(provider: str) -> tuple[bool, int, str | None]:
-    guard = _provider_guard(provider)
-    ttl = int(guard.get("failure_memory_seconds") or 0)
-    last_failure = _PROVIDER_LAST_FAILURE.get(provider)
-    if ttl <= 0 or last_failure is None:
-        return False, 0, None
-    remaining = ttl - int(monotonic() - last_failure)
-    if remaining <= 0:
-        _PROVIDER_LAST_FAILURE.pop(provider, None)
-        _PROVIDER_LAST_FAILURE_REASON.pop(provider, None)
-        return False, 0, None
-    return True, remaining, _PROVIDER_LAST_FAILURE_REASON.get(provider)
+class _CoalescedFetchError(RuntimeError):
+    def __init__(self, original: BaseException) -> None:
+        super().__init__(str(original))
+        self.original = original
 
 
-@contextmanager
-def _provider_runtime_slot(provider: str):
-    guard = _provider_guard(provider)
-    active = _PROVIDER_ACTIVE_COUNTS.get(provider, 0)
-    cap = int(guard.get("concurrency_cap") or 1)
-    if active >= cap:
-        raise LiveFetchError(f"provider concurrency cap reached for {provider}: cap={cap}")
-    _PROVIDER_ACTIVE_COUNTS[provider] = active + 1
-    try:
-        yield
-    finally:
-        remaining = _PROVIDER_ACTIVE_COUNTS.get(provider, 1) - 1
-        if remaining <= 0:
-            _PROVIDER_ACTIVE_COUNTS.pop(provider, None)
-        else:
-            _PROVIDER_ACTIVE_COUNTS[provider] = remaining
+def runtime_governance_budget_targets() -> dict[str, dict[str, Any]]:
+    return {
+        route_name: {
+            "max_attempts": policy.max_attempts,
+            "failure_memory_seconds": policy.failure_memory_seconds,
+            "max_concurrent": policy.max_concurrent,
+            "coalesce_inflight": policy.coalesce_inflight,
+            "provider_scope": policy.provider_scope,
+        }
+        for route_name, policy in _ROUTE_GOVERNANCE.items()
+    }
+
+
+def runtime_provider_budget_targets() -> dict[str, dict[str, Any]]:
+    budgets: dict[str, dict[str, Any]] = {}
+    for route_name, policy in _ROUTE_GOVERNANCE.items():
+        provider_scope = policy.provider_scope
+        if provider_scope is None:
+            continue
+        budget = budgets.setdefault(
+            provider_scope,
+            {
+                "max_concurrent": policy.max_concurrent,
+                "routes": [],
+                "coalesced_routes": [],
+            },
+        )
+        budget["routes"].append(route_name)
+        if policy.coalesce_inflight:
+            budget["coalesced_routes"].append(route_name)
+    for budget in budgets.values():
+        budget["routes"].sort()
+        budget["coalesced_routes"].sort()
+    return budgets
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _runtime_cache_key(namespace: str, target_context: TargetContext) -> str:
-    raw = "|".join(
-        [
-            namespace,
-            target_context.canonical_id,
-            target_context.symbol,
-            target_context.market.value,
-            target_context.asset_type.value,
-        ]
-    )
-    return sha1(raw.encode("utf-8")).hexdigest()
+def _route_clock_seconds() -> float:
+    return perf_counter()
 
 
-def _runtime_cache_path(namespace: str, target_context: TargetContext) -> Path:
-    safe_namespace = re.sub(r"[^a-z0-9_.-]+", "_", namespace.lower())
-    return _active_artifact_root() / "shared" / _RUNTIME_CACHE_SHARED_DIR / safe_namespace / f"{_runtime_cache_key(namespace, target_context)}.json"
+def _route_governance_policy(route_name: str) -> RouteGovernancePolicy:
+    return _ROUTE_GOVERNANCE.get(route_name, RouteGovernancePolicy())
 
 
-def _cache_age_seconds(cached_at: str | None, *, now: datetime | None = None) -> int | None:
-    if not cached_at:
+def _route_semaphore(governance_scope: str, *, max_concurrent: int) -> BoundedSemaphore | None:
+    if max_concurrent <= 0:
         return None
-    try:
-        cached_dt = datetime.fromisoformat(cached_at)
-    except ValueError:
-        return None
-    reference_now = now or datetime.now(timezone.utc)
-    if cached_dt.tzinfo is None:
-        cached_dt = cached_dt.replace(tzinfo=timezone.utc)
-    age = reference_now - cached_dt.astimezone(timezone.utc)
-    return max(0, int(age.total_seconds()))
+    with _ROUTE_SEMAPHORE_LOCK:
+        existing = _ROUTE_SEMAPHORES.get(governance_scope)
+        if existing is None or existing[0] != max_concurrent:
+            existing = (max_concurrent, BoundedSemaphore(max_concurrent))
+            _ROUTE_SEMAPHORES[governance_scope] = existing
+        return existing[1]
 
 
-def _load_runtime_cache_entry(namespace: str, target_context: TargetContext) -> dict[str, Any] | None:
-    path = _runtime_cache_path(namespace, target_context)
-    if not path.is_file():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return payload if isinstance(payload, dict) else None
+def _clear_inflight_call(route_name: str, memory_scope: str | None) -> None:
+    with _ROUTE_INFLIGHT_LOCK:
+        _ROUTE_INFLIGHT.pop((route_name, memory_scope or "__global__"), None)
 
 
-def _write_runtime_cache_entry(
-    namespace: str,
-    target_context: TargetContext,
+def _execute_under_route_governance(
     *,
-    payload: Any,
-    source_providers: list[str],
-    provider_attempts: list[ProviderAttempt],
-    cached_at: str | None = None,
-) -> None:
-    path = _runtime_cache_path(namespace, target_context)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cache_payload = {
-        "version": _RUNTIME_CACHE_VERSION,
-        "namespace": namespace,
-        "cache_key": _runtime_cache_key(namespace, target_context),
-        "cached_at": cached_at or _now_iso(),
-        "target_context": {
-            "canonical_id": target_context.canonical_id,
-            "symbol": target_context.symbol,
-            "market": target_context.market.value,
-            "asset_type": target_context.asset_type.value,
-        },
-        "payload": payload,
-        "source_providers": list(source_providers),
-        "provider_attempts": [attempt.model_dump(mode="json") for attempt in provider_attempts],
-    }
-    temp_path = path.with_name(f".{path.name}.tmp")
-    temp_path.write_text(json.dumps(cache_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temp_path.replace(path)
+    route_name: str,
+    memory_scope: str | None,
+    policy: RouteGovernancePolicy,
+    fetcher,
+):
+    governance_scope = policy.provider_scope or route_name
+    semaphore = _route_semaphore(governance_scope, max_concurrent=policy.max_concurrent)
+    scope_key = memory_scope or "__global__"
+    inflight_key = (route_name, scope_key)
+    if policy.coalesce_inflight:
+        with _ROUTE_INFLIGHT_LOCK:
+            inflight = _ROUTE_INFLIGHT.get(inflight_key)
+            owner = inflight is None
+            if owner:
+                inflight = _InFlightCall(ready=Event())
+                _ROUTE_INFLIGHT[inflight_key] = inflight
+        if not owner:
+            inflight.ready.wait()
+            if inflight.error is not None:
+                raise _CoalescedFetchError(inflight.error)
+            return _GovernedFetchResult(payload=inflight.result, execution_state="coalesced")
+        try:
+            if semaphore is not None:
+                with semaphore:
+                    inflight.result = fetcher()
+            else:
+                inflight.result = fetcher()
+            return _GovernedFetchResult(payload=inflight.result, execution_state="executed")
+        except BaseException as exc:
+            inflight.error = exc
+            raise
+        finally:
+            inflight.ready.set()
+            if inflight.error is None:
+                _clear_inflight_call(route_name, memory_scope)
+    if semaphore is not None:
+        with semaphore:
+            return _GovernedFetchResult(payload=fetcher(), execution_state="executed")
+    return _GovernedFetchResult(payload=fetcher(), execution_state="executed")
 
 
-def _runtime_cache_state(
-    namespace: str,
-    target_context: TargetContext,
-    *,
-    policy: RuntimeCachePolicy,
-) -> tuple[str, dict[str, Any] | None, int | None]:
-    entry = _load_runtime_cache_entry(namespace, target_context)
-    if entry is None:
-        return "miss", None, None
-    age_seconds = _cache_age_seconds(entry.get("cached_at"))
-    if age_seconds is None:
-        return "expired", entry, None
-    if age_seconds <= policy.fresh_ttl_seconds:
-        return "fresh", entry, age_seconds
-    if age_seconds <= max(policy.stale_ttl_seconds, policy.fresh_ttl_seconds):
-        return "stale", entry, age_seconds
-    return "expired", entry, age_seconds
-
-
-def _provider_provenance(provider: str) -> dict[str, Any]:
-    provider_governance = provider_governance_details(provider, allow_unknown=True)
-    return {
-        "provider_id": provider_governance.get("provider_id"),
-        "family_name": provider_governance.get("family_name"),
-        "provenance": provider_governance.get("provenance"),
-        "activation_policy": provider_governance.get("activation_policy"),
-    }
-
-
-def _cache_snapshot_attempt(provider: str, *, detail: str) -> ProviderAttempt:
-    return ProviderAttempt(
-        provider=provider,
-        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempted=False,
-        outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
-        detail=detail,
-    )
-
-
-def _artifact_contract_governance(
-    *,
-    dimension_id: str,
-    mode: str,
-    standard_run_artifacts: dict[str, str],
-    reason: str,
-) -> dict[str, Any]:
-    return {
-        "dimension_id": dimension_id,
-        "mode": mode,
-        "separate_fast_path_artifact": False,
-        "separate_enrich_artifact": False,
-        "standard_run_artifacts": dict(standard_run_artifacts),
-        "reason": reason,
-    }
-
-
-def _cache_delivery_governance(
-    *,
+def _attempt(
     provider: str,
-    policy: RuntimeCachePolicy,
-    state: str,
-    cache_age_seconds: int | None,
-    cached_at: str | None,
-    cached: bool,
-    stale_served: bool,
-    enrich_pending: bool,
-    refresh_on_demand_available: bool,
-    last_refresh_attempt: ProviderAttempt | None,
-) -> dict[str, Any]:
-    governance: dict[str, Any] = {
-        "policy": {
-            "fresh_ttl_seconds": policy.fresh_ttl_seconds,
-            "stale_ttl_seconds": max(policy.stale_ttl_seconds, policy.fresh_ttl_seconds),
-            "mode": "stale_while_revalidate",
-            "async_refresh_implemented": False,
-            "refresh_on_demand_available": refresh_on_demand_available,
-        },
-        "state": state,
-        "cached": cached,
-        "stale_served": stale_served,
-        "enrich_pending": enrich_pending,
-        "cache_age_seconds": cache_age_seconds,
-        "cached_at": cached_at,
-        "provider_provenance": _provider_provenance(provider),
-    }
-    if last_refresh_attempt is not None:
-        governance["last_refresh_attempt"] = last_refresh_attempt.model_dump(mode="json")
-    return governance
-
-
-def _attempt(provider: str, fetcher, *, detail: str, route: str | None = None) -> tuple[Any, ProviderAttempt]:
+    fetcher,
+    *,
+    detail: str,
+    route: str | None = None,
+    memory_scope: str | None = None,
+) -> tuple[Any, ProviderAttempt]:
     route_name = route or getattr(fetcher, "__name__", provider)
-    blocked, retry_after_seconds, last_reason = _provider_failure_memory_open(provider)
-    if blocked:
-        detail_suffix = f"short failure memory active for {retry_after_seconds}s"
-        if last_reason:
-            detail_suffix = f"{detail_suffix} after {last_reason}"
-        return None, ProviderAttempt(
-            provider=provider,
-            route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-            attempted=False,
-            outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
-            detail=f"{detail}: {detail_suffix}",
-        )
-
+    policy = _route_governance_policy(route_name)
+    failure_memory_key = (provider, route_name, memory_scope or "__global__")
+    if policy.failure_memory_seconds > 0:
+        last_failed_at = _ROUTE_FAILURE_MEMORY.get(failure_memory_key)
+        now_seconds = _route_clock_seconds()
+        if last_failed_at is not None and (now_seconds - last_failed_at) <= policy.failure_memory_seconds:
+            _emit_profile_event(
+                provider=provider,
+                route=route_name,
+                outcome=ProviderAttemptOutcome.NOT_ATTEMPTED.value,
+                elapsed_ms=0,
+                error_type=None,
+            )
+            return None, _not_attempted_public_attempt(
+                provider=provider,
+                detail=(
+                    f"{detail}: skipped by short failure memory after a recent runtime failure "
+                    f"({int(policy.failure_memory_seconds)}s window)"
+                ),
+            )
     last_exc: Exception | None = None
-    for _ in range(3):
+    for _ in range(policy.max_attempts):
         started_at = perf_counter()
         try:
-            with _provider_runtime_slot(provider):
-                payload = fetcher()
+            governed_result = _execute_under_route_governance(
+                route_name=route_name,
+                memory_scope=memory_scope,
+                policy=policy,
+                fetcher=fetcher,
+            )
+            payload = governed_result.payload
+            if governed_result.execution_state == "coalesced":
+                return payload, _not_attempted_public_attempt(
+                    provider=provider,
+                    detail=f"{detail}: reused result from an in-flight governed request",
+                )
             has_payload = _payload_has_data(payload)
-            _PROVIDER_LAST_FAILURE.pop(provider, None)
-            _PROVIDER_LAST_FAILURE_REASON.pop(provider, None)
             elapsed_ms = max(0, round((perf_counter() - started_at) * 1000))
             _emit_profile_event(
                 provider=provider,
@@ -494,6 +493,7 @@ def _attempt(provider: str, fetcher, *, detail: str, route: str | None = None) -
                 elapsed_ms=elapsed_ms,
                 error_type=None,
             )
+            _ROUTE_FAILURE_MEMORY.pop(failure_memory_key, None)
             return payload, ProviderAttempt(
                 provider=provider,
                 route_role=ProviderRouteRole.MAINLINE_PUBLIC,
@@ -501,10 +501,16 @@ def _attempt(provider: str, fetcher, *, detail: str, route: str | None = None) -
                 outcome=ProviderAttemptOutcome.AVAILABLE if has_payload else ProviderAttemptOutcome.INSUFFICIENT,
                 detail=detail if has_payload else f"{detail}: provider returned no usable payload",
             )
+        except _CoalescedFetchError as exc:
+            return None, _not_attempted_public_attempt(
+                provider=provider,
+                detail=(
+                    f"{detail}: waited on an in-flight governed request that failed "
+                    f"({type(exc.original).__name__}: {exc.original})"
+                ),
+            )
         except Exception as exc:  # pragma: no cover - network/runtime dependent
             last_exc = exc
-            _PROVIDER_LAST_FAILURE[provider] = monotonic()
-            _PROVIDER_LAST_FAILURE_REASON[provider] = f"{type(exc).__name__}: {exc}"
             elapsed_ms = max(0, round((perf_counter() - started_at) * 1000))
             _emit_profile_event(
                 provider=provider,
@@ -514,12 +520,25 @@ def _attempt(provider: str, fetcher, *, detail: str, route: str | None = None) -
                 error_type=type(exc).__name__,
             )
 
+    if policy.failure_memory_seconds > 0:
+        _ROUTE_FAILURE_MEMORY[failure_memory_key] = _route_clock_seconds()
+    _clear_inflight_call(route_name, memory_scope)
     return None, ProviderAttempt(
         provider=provider,
         route_role=ProviderRouteRole.MAINLINE_PUBLIC,
         attempted=True,
         outcome=ProviderAttemptOutcome.RUNTIME_FAILED,
         detail=f"{detail}: {type(last_exc).__name__}: {last_exc}",
+    )
+
+
+def _not_attempted_public_attempt(*, provider: str, detail: str) -> ProviderAttempt:
+    return ProviderAttempt(
+        provider=provider,
+        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
+        attempted=False,
+        outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
+        detail=detail,
     )
 
 
@@ -991,6 +1010,46 @@ def _match_symbol_rows(rows: list[dict[str, Any]], symbol: str) -> list[dict[str
     return matched
 
 
+def _dataframe_symbol_rows(df: Any, symbol: str) -> list[dict[str, Any]]:
+    if df is None or getattr(df, "empty", True):
+        return []
+
+    candidate_code_columns = ("代码", "股票代码", "证券代码", "标的证券代码", "symbol")
+    columns = list(getattr(df, "columns", ()))
+    variants = _symbol_variants(symbol)
+    for column in candidate_code_columns:
+        if column not in columns:
+            continue
+        try:
+            filtered_df = df[df[column].astype(str).str.replace(r"\D", "", regex=True).str[-6:].str.zfill(6).isin(variants)]
+        except Exception:
+            filtered_df = None
+        if filtered_df is not None and not getattr(filtered_df, "empty", True):
+            return filtered_df.to_dict("records")
+
+    return _match_symbol_rows(df.to_dict("records"), symbol)
+
+
+def _dataframe_records(df: Any, *, retained_columns: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+    if df is None or getattr(df, "empty", True):
+        return []
+
+    trimmed_df = df
+    if retained_columns:
+        columns = list(getattr(trimmed_df, "columns", ()))
+        selected_columns = [column for column in retained_columns if column in columns]
+        if selected_columns and hasattr(trimmed_df, "loc"):
+            trimmed_df = trimmed_df.loc[:, selected_columns]
+    return trimmed_df.to_dict("records")
+
+
+def _first_dataframe_record(df: Any, *, retained_columns: tuple[str, ...] | None = None) -> dict[str, Any] | None:
+    records = _dataframe_records(df, retained_columns=retained_columns)
+    if not records:
+        return None
+    return records[0]
+
+
 def _market_label_for_margin_ratio(target_context: TargetContext) -> str:
     exchange = (target_context.exchange or "").upper()
     return "沪市" if exchange in {"SSE", "SH"} else "深市"
@@ -1045,7 +1104,7 @@ def _research_summary_from_row(row: dict[str, Any]) -> str | None:
         summary_parts.append(f"近一月个股研报数={report_count}")
 
     forecast_parts: list[str] = []
-    for year in ("2025", "2026", "2027"):
+    for year in _d10_forecast_years_from_keys(row.keys()):
         eps = _clean_metric(row.get(f"{year}-盈利预测-收益"))
         pe = _clean_metric(row.get(f"{year}-盈利预测-市盈率"))
         metrics: list[str] = []
@@ -1070,7 +1129,7 @@ def _research_metrics_from_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def _forecast_profit_pairs_from_row(row: dict[str, Any]) -> list[tuple[str, float]]:
     pairs: list[tuple[str, float]] = []
-    for year in ("2025", "2026", "2027", "2028"):
+    for year in _d10_forecast_years_from_keys(row.keys()):
         profit = _clean_metric(row.get(f"{year}-盈利预测-收益"))
         if isinstance(profit, (int, float)):
             pairs.append((year, float(profit)))
@@ -1129,6 +1188,42 @@ def _apply_research_forecast_revisions(entries: list[dict[str, Any]]) -> list[di
     return entries
 
 
+_D10_SYNC_ENTRY_LIMIT = 12
+_D10_SYNC_BASE_COLUMNS = (
+    "报告名称",
+    "机构",
+    "东财评级",
+    "日期",
+    "报告PDF链接",
+    "目标价",
+    "目标价(元)",
+    "目标价格",
+    "行业",
+    "近一月个股研报数",
+)
+
+
+def _d10_forecast_years_from_keys(keys: Any) -> list[str]:
+    years: set[str] = set()
+    for key in keys:
+        match = re.match(r"^(\d{4})-盈利预测-(收益|市盈率)$", str(key))
+        if match is not None:
+            years.add(match.group(1))
+    return sorted(years)
+
+
+def _d10_sync_rows(research_df: Any) -> list[dict[str, Any]]:
+    trimmed_df = research_df.head(_D10_SYNC_ENTRY_LIMIT)
+    columns = list(getattr(trimmed_df, "columns", ()))
+    retained_columns = [column for column in _D10_SYNC_BASE_COLUMNS if column in columns]
+    retained_columns.extend(
+        column
+        for column in columns
+        if re.match(r"^\d{4}-盈利预测-(收益|市盈率)$", str(column)) and column not in retained_columns
+    )
+    return _dataframe_records(trimmed_df, retained_columns=tuple(retained_columns))
+
+
 def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> list[dict[str, Any]]:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return []
@@ -1140,7 +1235,7 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
         return []
 
     entries: list[dict[str, Any]] = []
-    for idx, row in enumerate(research_df.to_dict("records"), start=1):
+    for idx, row in enumerate(_d10_sync_rows(research_df), start=1):
         title = _clean_text(row.get("报告名称"))
         institution = _clean_text(row.get("机构"))
         rating = _clean_text(row.get("东财评级"))
@@ -1171,7 +1266,7 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
                 "provider_id": "akshare",
             }
         )
-        if len(entries) >= 12:
+        if len(entries) >= _D10_SYNC_ENTRY_LIMIT:
             break
 
     return _apply_research_forecast_revisions(entries)
@@ -1234,6 +1329,77 @@ def _current_report_period_candidates() -> list[str]:
     ]
 
 
+_D12_EARNINGS_DISCLOSURE_COLUMNS = (
+    "股票代码",
+    "实际披露",
+    "三次变更",
+    "二次变更",
+    "初次变更",
+    "首次预约",
+)
+
+_D12_ACTION_COLUMNS = (
+    "股票代码",
+    "最新公告日期",
+    "预案公告日",
+    "除权除息日",
+    "股权登记日",
+    "报告期",
+    "现金分红-现金分红比例描述",
+    "方案进度",
+    "现金分红-现金分红比例",
+    "送转股份-送股比例",
+    "送转股份-转股比例",
+)
+
+_D1_HALT_COLUMNS = (
+    "代码",
+    "停牌原因",
+)
+
+_D7_SHAREHOLDER_CHANGE_COLUMNS = (
+    "股东名称",
+    "股东",
+    "变动人",
+    "变动方向",
+    "增减",
+    "变动类型",
+    "变动日期",
+    "公告日期",
+    "变动数量",
+    "变动股数",
+    "增减数量",
+    "变动比例",
+    "占总股本比例",
+    "交易均价",
+    "均价",
+    "变动后持股数",
+    "剩余股数",
+    "变动后占总股本比例",
+    "剩余占总股本比例",
+    "变动原因",
+    "原因",
+)
+
+
+def _target_local_today(target_context: TargetContext) -> date:
+    timezone_name = _clean_text(getattr(target_context, "timezone", None))
+    if timezone_name is not None:
+        try:
+            return datetime.now(ZoneInfo(timezone_name)).date()
+        except Exception:
+            pass
+    return datetime.now(timezone.utc).date()
+
+
+def _date_is_today_or_future(value: str | None, *, today: date | None = None) -> bool:
+    date_text = _format_date_text(value)
+    if date_text is None:
+        return False
+    baseline = today.isoformat() if today is not None else datetime.now(timezone.utc).date().isoformat()
+    return date_text >= baseline
+
+
 def _fetch_a_share_actions(target_context: TargetContext) -> list[dict[str, Any]]:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return []
@@ -1244,9 +1410,20 @@ def _fetch_a_share_actions(target_context: TargetContext) -> list[dict[str, Any]
     if actions_df is None or getattr(actions_df, "empty", True):
         return []
 
+    trimmed_df = actions_df
+    columns = list(getattr(trimmed_df, "columns", ()))
+    retained_columns = [column for column in _D12_ACTION_COLUMNS if column in columns]
+    if retained_columns and hasattr(trimmed_df, "loc"):
+        trimmed_df = trimmed_df.loc[:, retained_columns]
+    symbol_rows = _dataframe_symbol_rows(trimmed_df, symbol)
+    if symbol_rows:
+        rows = symbol_rows
+    else:
+        rows = _dataframe_records(trimmed_df)
+
     entries: list[dict[str, Any]] = []
     rows = sorted(
-        actions_df.to_dict("records"),
+        rows,
         key=lambda row: _sort_key_desc(
             row.get("最新公告日期"),
             row.get("预案公告日"),
@@ -1305,15 +1482,23 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
 
     ak = _akshare_module()
     symbol = _numeric_code(target_context.symbol)
+    market_today = _target_local_today(target_context)
     schedule: list[dict[str, Any]] = []
+    saw_disclosed = False
+    saw_scheduled = False
     for period in _current_report_period_candidates():
         disclosure_df = _run_silently(lambda current_period=period: ak.stock_report_disclosure(market="沪深京", period=current_period))
         if disclosure_df is None or getattr(disclosure_df, "empty", True):
             continue
-        rows = disclosure_df[disclosure_df["股票代码"].astype(str).str.zfill(6) == symbol]
-        if rows.empty:
+        trimmed_df = disclosure_df
+        columns = list(getattr(trimmed_df, "columns", ()))
+        retained_columns = [column for column in _D12_EARNINGS_DISCLOSURE_COLUMNS if column in columns]
+        if retained_columns and hasattr(trimmed_df, "loc"):
+            trimmed_df = trimmed_df.loc[:, retained_columns]
+        rows = _dataframe_symbol_rows(trimmed_df, symbol)
+        if not rows:
             continue
-        row = rows.iloc[0].to_dict()
+        row = rows[0]
         actual_disclosure_date = _format_date_text(row.get("实际披露"))
         scheduled_disclosure_date = (
             _format_date_text(row.get("三次变更"))
@@ -1322,6 +1507,10 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
             or _format_date_text(row.get("首次预约"))
         )
         final_disclosure_date = actual_disclosure_date or scheduled_disclosure_date
+        has_upcoming_schedule = actual_disclosure_date is None and _date_is_today_or_future(
+            final_disclosure_date,
+            today=market_today,
+        )
         schedule.append(
             {
                 "report_period": _report_period_to_date(period),
@@ -1332,12 +1521,21 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
                 "status": "disclosed" if actual_disclosure_date else "scheduled",
             }
         )
+        saw_disclosed = saw_disclosed or bool(actual_disclosure_date)
+        saw_scheduled = saw_scheduled or has_upcoming_schedule
+        if saw_disclosed and saw_scheduled:
+            break
 
     if not schedule:
         return {}
 
     disclosed = [item for item in schedule if item.get("actual_disclosure_date")]
-    upcoming = [item for item in schedule if not item.get("actual_disclosure_date") and item.get("final_disclosure_date")]
+    upcoming = [
+        item
+        for item in schedule
+        if not item.get("actual_disclosure_date")
+        and _date_is_today_or_future(item.get("final_disclosure_date"), today=market_today)
+    ]
     last_disclosed = max(disclosed, key=lambda item: item.get("report_period") or "") if disclosed else None
     next_scheduled = min(upcoming, key=lambda item: item.get("final_disclosure_date") or "") if upcoming else None
     schedule.sort(key=lambda item: item.get("report_period") or "", reverse=True)
@@ -1361,8 +1559,7 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
         trade_date = _extract_date_text(latest_row.get("date"))
         holding_ratio = _parse_text_number(latest_row.get("北向持股占自由流通股比例"), percent=True)
         payload = {
-            "applicable": True,
-            "disclosure_date": trade_date,
+            "trade_date": trade_date,
             "market_scope": "北向",
             "holding_ratio": holding_ratio,
             "data_basis": "mx_data_free_float_ratio",
@@ -1400,7 +1597,7 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                 raise
             if df is None or getattr(df, "empty", True):
                 continue
-            rows = _match_symbol_rows(df.to_dict("records"), symbol)
+            rows = _dataframe_symbol_rows(df, symbol)
             if not rows:
                 continue
             rows.sort(
@@ -1412,13 +1609,12 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                 if not _trade_date_within_days(trade_date, max_age_days=31):
                     continue
                 payload = {
-                    "applicable": True,
-                    "disclosure_date": trade_date,
+                    "trade_date": trade_date,
                     "market_scope": scope.removesuffix("持股"),
                     "holding_shares": _row_number(row, "持股数量"),
                     "holding_value": _row_number(row, "持股市值"),
                     "holding_ratio": _row_number(row, "持股数量占发行股百分比", scale=100),
-                    "holding_change_value_1d": _row_number(row, "持股市值变化-1日"),
+                    "holding_change_value": _row_number(row, "持股市值变化-1日"),
                     "data_basis": "eastmoney_stock_statistics",
                     "provider_variant": "eastmoney_stock_statistics_em",
                     "provider_observed_at": _now_iso(),
@@ -1444,7 +1640,7 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                 raise
             if df is None or getattr(df, "empty", True):
                 continue
-            rows = _match_symbol_rows(df.to_dict("records"), symbol)
+            rows = _dataframe_symbol_rows(df, symbol)
             if not rows:
                 continue
             row = rows[0]
@@ -1452,8 +1648,7 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
             if not _trade_date_within_days(trade_date, max_age_days=31):
                 continue
             payload = {
-                "applicable": True,
-                "disclosure_date": trade_date,
+                "trade_date": trade_date,
                 "ranking_window": indicator,
                 "market_scope": market,
                 "holding_shares": _row_number(row, "持股数", "持股股数", "今日持股-股数", "持股数量"),
@@ -1466,8 +1661,8 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                     "持股占总股本比",
                     scale=100,
                 ),
-                "holding_change_shares_1d": _row_number(row, "今日增持股数", "增持股数", "持股变动股数"),
-                "holding_change_value_1d": _row_number(row, "今日增持市值", "增持估计市值", "持股市值变化"),
+                "holding_change_shares": _row_number(row, "今日增持股数", "增持股数", "持股变动股数"),
+                "holding_change_value": _row_number(row, "今日增持市值", "增持估计市值", "持股市值变化"),
                 "holding_change_ratio": _row_number(row, "今日增持占流通股比", "增持占流通股比例", scale=100),
             }
             payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
@@ -1485,25 +1680,18 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
         previous_row = mx_rows[1] if len(mx_rows) > 1 else {}
         financing_balance = _parse_text_number(latest_row.get("融资余额"))
         previous_financing_balance = _parse_text_number(previous_row.get("融资余额"))
-        securities_lending_balance = _parse_text_number(latest_row.get("融券余额"))
-        previous_securities_lending_balance = _parse_text_number(previous_row.get("融券余额"))
         balance_change = None
         if financing_balance is not None and previous_financing_balance is not None:
             balance_change = round(financing_balance - previous_financing_balance, 4)
-        securities_lending_change = None
-        if securities_lending_balance is not None and previous_securities_lending_balance is not None:
-            securities_lending_change = round(securities_lending_balance - previous_securities_lending_balance, 4)
         payload = {
             "trade_date": _extract_date_text(latest_row.get("date")),
             "financing_balance": financing_balance,
-            "securities_lending_balance": securities_lending_balance,
-            "financing_change_1d": balance_change,
-            "securities_lending_change_1d": securities_lending_change,
+            "securities_lending_balance": _parse_text_number(latest_row.get("融券余额")),
+            "balance_change": balance_change,
             "previous_trade_date": _extract_date_text(previous_row.get("date")),
             "data_basis": "mx_data_latest_table",
             "provider_variant": "mx_data",
             "provider_observed_at": _now_iso(),
-            "applicable_to_current_market": True,
         }
         payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
         if payload:
@@ -1527,7 +1715,7 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
             raise
         if df is None or getattr(df, "empty", True):
             continue
-        rows = _match_symbol_rows(df.to_dict("records"), symbol)
+        rows = _dataframe_symbol_rows(df, symbol)
         if not rows:
             continue
         if latest_row is None:
@@ -1556,7 +1744,7 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
                 raise
             if ratio_df is None or getattr(ratio_df, "empty", True):
                 continue
-            rows = _match_symbol_rows(ratio_df.to_dict("records"), symbol)
+            rows = _dataframe_symbol_rows(ratio_df, symbol)
             if not rows:
                 continue
             row = rows[0]
@@ -1574,34 +1762,27 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
 
     financing_balance = _row_number(latest_row, "融资余额", "融资余额(元)", "融资余额(人民币元)")
     securities_lending_balance = _row_number(latest_row, "融券余额", "融券余额(元)", "融券余额(人民币元)")
-    securities_lending_change = _row_number(latest_row, "融券余额增减", "融券余额变化")
     balance_change = _row_number(latest_row, "融资余额增减", "融资余额变化")
     if balance_change is None and financing_balance is not None and previous_row is not None:
         previous_balance = _row_number(previous_row, "融资余额", "融资余额(元)", "融资余额(人民币元)")
         if previous_balance is not None:
             balance_change = round(financing_balance - previous_balance, 4)
-    if securities_lending_change is None and securities_lending_balance is not None and previous_row is not None:
-        previous_lending_balance = _row_number(previous_row, "融券余额", "融券余额(元)", "融券余额(人民币元)")
-        if previous_lending_balance is not None:
-            securities_lending_change = round(securities_lending_balance - previous_lending_balance, 4)
 
     payload = {
         "trade_date": _format_date_text(_row_text(latest_row, "信用交易日期", "交易日期")) or (
             f"{latest_trade_date[:4]}-{latest_trade_date[4:6]}-{latest_trade_date[6:]}" if latest_trade_date else None
         ),
         "financing_balance": financing_balance,
-        "margin_buy_amount": _row_number(latest_row, "融资买入额", "融资买入金额"),
+        "financing_buy_amount": _row_number(latest_row, "融资买入额", "融资买入金额"),
         "financing_repayment_amount": _row_number(latest_row, "融资偿还额", "融资偿还金额"),
-        "financing_change_1d": balance_change,
+        "balance_change": balance_change,
         "securities_lending_balance": securities_lending_balance,
-        "securities_lending_change_1d": securities_lending_change,
         "securities_lending_volume": _row_number(latest_row, "融券余量", "融券余量(股)", "融券余量(份)"),
-        "short_sell_volume": _row_number(latest_row, "融券卖出量", "融券卖出数量"),
+        "securities_lending_sell_amount": _row_number(latest_row, "融券卖出量", "融券卖出数量"),
         "previous_trade_date": (
             _format_date_text(_row_text(previous_row or {}, "信用交易日期", "交易日期"))
             or (f"{previous_trade_date[:4]}-{previous_trade_date[4:6]}-{previous_trade_date[6:]}" if previous_trade_date else None)
         ),
-        "applicable_to_current_market": True,
     }
     payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
     if payload:
@@ -1609,7 +1790,34 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
     return payload
 
 
-def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _dragon_tiger_lightweight_structure_meta(
+    *,
+    summary_entry: dict[str, Any],
+    row: dict[str, Any],
+    statistics_window: str | None,
+    provider_variant: str,
+) -> dict[str, Any]:
+    seat_meta = {
+        "latest_trade_date": summary_entry.get("trade_date"),
+        "statistics_window": statistics_window,
+        "institution_buy_seat_count": _row_int(row, "买方机构次数", "买入机构次数", "买方机构数"),
+        "institution_sell_seat_count": _row_int(row, "卖方机构次数", "卖出机构次数", "卖方机构数"),
+        "institution_net_buy": _row_number(row, "机构买入净额", "机构净买额"),
+        "institution_buy_amount": _row_number(row, "机构买入总额", "机构买入额"),
+        "institution_sell_amount": _row_number(row, "机构卖出总额", "机构卖出额"),
+        "buy_seat_count": _row_int(row, "买入席位数"),
+        "sell_seat_count": _row_int(row, "卖出席位数"),
+        "provider_variant": provider_variant,
+        "provider_observed_at": _now_iso(),
+    }
+    return {key: value for key, value in seat_meta.items() if value not in (None, "", [])}
+
+
+def _fetch_a_share_dragon_tiger(
+    target_context: TargetContext,
+    *,
+    include_structure_meta: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     symbol = _numeric_code(target_context.symbol)
     query_params = {
         "sortColumns": "BILLBOARD_TIMES,LATEST_TDATE,SECURITY_CODE",
@@ -1665,7 +1873,7 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
             raise
         if stats_df is None or getattr(stats_df, "empty", True):
             continue
-        rows = _match_symbol_rows(stats_df.to_dict("records"), symbol)
+        rows = _dataframe_symbol_rows(stats_df, symbol)
         if not rows:
             continue
         row = rows[0]
@@ -1683,7 +1891,7 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
                     raise
                 detail_overview_df = None
             if detail_overview_df is not None and not getattr(detail_overview_df, "empty", True):
-                rows = _match_symbol_rows(detail_overview_df.to_dict("records"), symbol)
+                rows = _dataframe_symbol_rows(detail_overview_df, symbol)
                 if rows:
                     row = rows[0]
                     statistics_window = "近三月"
@@ -1703,7 +1911,7 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
                 raise
             if stats_df is None or getattr(stats_df, "empty", True):
                 continue
-            rows = _match_symbol_rows(stats_df.to_dict("records"), symbol)
+            rows = _dataframe_symbol_rows(stats_df, symbol)
             if not rows:
                 continue
             sina_row = rows[0]
@@ -1718,14 +1926,24 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
         "trade_date": _row_text(row, "最近上榜日", "上榜日", "最新上榜日"),
         "reason": _row_text(row, "解读", "上榜原因", "龙虎榜原因", "EXPLANATION"),
         "net_buy": _row_number(row, "龙虎榜净买额", "净买额", "买卖净额", "净额"),
-        "buy_top5_total": _row_number(row, "龙虎榜买入额", "买入额", "累积购买额"),
-        "sell_top5_total": _row_number(row, "龙虎榜卖出额", "卖出额", "累积卖出额"),
+        "buy_amount": _row_number(row, "龙虎榜买入额", "买入额", "累积购买额"),
+        "sell_amount": _row_number(row, "龙虎榜卖出额", "卖出额", "累积卖出额"),
         "turnover": _row_number(row, "龙虎榜成交额", "成交额", "龙虎榜总成交额"),
         "billboard_count": _row_int(row, "上榜次数", "近1个月上榜次数"),
         "statistics_window": statistics_window,
         "provider_variant": provider_variant,
     }
     summary_entry = {key: value for key, value in summary_entry.items() if value not in (None, "", [])}
+    if not include_structure_meta:
+        return (
+            [summary_entry] if summary_entry else [],
+            _dragon_tiger_lightweight_structure_meta(
+                summary_entry=summary_entry,
+                row=row,
+                statistics_window=statistics_window,
+                provider_variant=provider_variant,
+            ),
+        )
 
     latest_detail_date = None
     if provider_variant == "eastmoney":
@@ -1736,9 +1954,12 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
                 raise
             detail_dates_df = None
         if detail_dates_df is not None and not getattr(detail_dates_df, "empty", True):
-            detail_dates = detail_dates_df.to_dict("records")
-            if detail_dates:
-                latest_detail_date = _format_date_compact(_row_text(detail_dates[0], "交易日", "日期", "上榜日"))
+            first_detail_date = _first_dataframe_record(
+                detail_dates_df,
+                retained_columns=("交易日", "日期", "上榜日"),
+            )
+            if first_detail_date:
+                latest_detail_date = _format_date_compact(_row_text(first_detail_date, "交易日", "日期", "上榜日"))
 
     seat_stats_row: dict[str, Any] | None = None
     if provider_variant == "eastmoney" and statistics_window is not None:
@@ -1751,7 +1972,7 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
                     raise
                 seat_stats_df = None
             if seat_stats_df is not None and not getattr(seat_stats_df, "empty", True):
-                seat_rows = _match_symbol_rows(seat_stats_df.to_dict("records"), symbol)
+                seat_rows = _dataframe_symbol_rows(seat_stats_df, symbol)
                 if seat_rows:
                     seat_stats_row = seat_rows[0]
 
@@ -1767,7 +1988,7 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
                         raise
                     seat_daily_df = None
                 if seat_daily_df is not None and not getattr(seat_daily_df, "empty", True):
-                    seat_rows = _match_symbol_rows(seat_daily_df.to_dict("records"), symbol)
+                    seat_rows = _dataframe_symbol_rows(seat_daily_df, symbol)
                     if seat_rows:
                         seat_stats_row = seat_rows[0]
         else:
@@ -1786,7 +2007,10 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
                 raise
             if detail_df is None or getattr(detail_df, "empty", True):
                 continue
-            for entry in detail_df.to_dict("records"):
+            for entry in _dataframe_records(
+                detail_df,
+                retained_columns=("营业部名称", "席位名称", "交易营业部名称", "买入金额", "买入额", "卖出金额", "卖出额", "净额", "净买额"),
+            ):
                 seat_name = _row_text(entry, "营业部名称", "席位名称", "交易营业部名称")
                 if seat_name is None:
                     continue
@@ -1802,8 +2026,6 @@ def _fetch_a_share_dragon_tiger(target_context: TargetContext) -> tuple[list[dic
                 )
 
     seat_rows = [{key: value for key, value in row.items() if value not in (None, "", [])} for row in seat_rows if row]
-    if seat_rows:
-        summary_entry["top_seats"] = seat_rows[:10]
     seat_meta = {
         "latest_trade_date": summary_entry.get("trade_date") or (
             f"{latest_detail_date[:4]}-{latest_detail_date[4:6]}-{latest_detail_date[6:]}" if latest_detail_date else None
@@ -1831,8 +2053,8 @@ def _fetch_a_share_shareholder_changes(target_context: TargetContext) -> list[di
     for row in mx_rows:
         entry = {
             "holder_name": _clean_text(row.get("股东名称")),
-            "action_type": _clean_text(row.get("变动方向")),
-            "date": _extract_date_text(row.get("date")),
+            "change_type": _clean_text(row.get("变动方向")),
+            "change_date": _extract_date_text(row.get("date")),
             "shares_changed": _parse_text_number(row.get("变动数量(万股)"), assume_unit="万股"),
             "change_ratio": _parse_text_number(row.get("变动数量占流通股比(%)"), percent=True),
             "avg_price": _parse_text_number(row.get("交易平均价(元)")),
@@ -1859,11 +2081,11 @@ def _fetch_a_share_shareholder_changes(target_context: TargetContext) -> list[di
         return []
 
     entries: list[dict[str, Any]] = []
-    for row in df.to_dict("records"):
+    for row in _dataframe_records(df, retained_columns=_D7_SHAREHOLDER_CHANGE_COLUMNS):
         entry = {
             "holder_name": _row_text(row, "股东名称", "股东", "变动人"),
-            "action_type": _row_text(row, "变动方向", "增减", "变动类型"),
-            "date": _row_text(row, "变动日期", "公告日期"),
+            "change_type": _row_text(row, "变动方向", "增减", "变动类型"),
+            "change_date": _row_text(row, "变动日期", "公告日期"),
             "shares_changed": _row_number(row, "变动数量", "变动股数", "增减数量"),
             "change_ratio": _row_number(row, "变动比例", "占总股本比例", scale=100),
             "avg_price": _row_number(row, "交易均价", "均价"),
@@ -1886,48 +2108,7 @@ def _d7_southbound_boundary(target_context: TargetContext) -> dict[str, Any]:
             "reason": "southbound holdings apply to Hong Kong targets only",
             "current_target_market": target_context.market.value,
         }
-    if target_context.market is Market.HK and target_context.asset_type in {AssetType.EQUITY, AssetType.FUND}:
-        return {
-            "applicable": True,
-            "status": "deferred_runtime",
-            "reason": "southbound holdings remain in scope for Hong Kong targets, but the live route is not rebuilt in the current phase",
-            "current_target_market": target_context.market.value,
-        }
     return {}
-
-
-def _d7_pledge_risk_label(value: float | int | None) -> str | None:
-    if value is None:
-        return None
-    if value >= 0.3:
-        return "high"
-    if value >= 0.1:
-        return "medium"
-    return "low"
-
-
-def _d7_pledge_payload(
-    *,
-    latest_disclosure_date: Any,
-    pledged_share_pct_of_total: Any,
-    pledged_shares: Any = None,
-    pledged_share_pct_of_holder: Any = None,
-    pledge_count: Any = None,
-    data_basis: str | None = None,
-    provider_variant: str | None = None,
-) -> dict[str, Any]:
-    payload = {
-        "latest_disclosure_date": latest_disclosure_date,
-        "pledged_share_pct_of_total": pledged_share_pct_of_total,
-        "pledged_share_pct_of_holder": pledged_share_pct_of_holder,
-        "pledged_shares": pledged_shares,
-        "pledge_count": pledge_count,
-        "risk_label": _d7_pledge_risk_label(pledged_share_pct_of_total),
-        "data_basis": data_basis,
-        "provider_variant": provider_variant,
-        "provider_observed_at": _now_iso(),
-    }
-    return {key: value for key, value in payload.items() if value not in (None, "", [])}
 
 
 def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
@@ -1935,13 +2116,15 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
     mx_rows, mx_query_succeeded = _pledge_mx_rows(f"{query_target} 股票质押 质押比例 质押股数 最新")
     if mx_rows:
         latest_row = mx_rows[0]
-        payload = _d7_pledge_payload(
-            latest_disclosure_date=_extract_date_text(latest_row.get("date")),
-            pledged_share_pct_of_total=_parse_text_number(latest_row.get("质押比例"), percent=True),
-            pledged_shares=_parse_text_number(latest_row.get("质押股数")),
-            pledge_count=_parse_text_number(latest_row.get("质押笔数")),
-            provider_variant="mx_data",
-        )
+        payload = {
+            "trade_date": _extract_date_text(latest_row.get("date")),
+            "pledged_ratio": _parse_text_number(latest_row.get("质押比例"), percent=True),
+            "pledged_shares": _parse_text_number(latest_row.get("质押股数")),
+            "pledge_count": _parse_text_number(latest_row.get("质押笔数")),
+            "provider_variant": "mx_data",
+            "provider_observed_at": _now_iso(),
+        }
+        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
         if payload:
             return payload
     if mx_query_succeeded:
@@ -1957,17 +2140,18 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
         else:
             raise
     if detail_df is not None and not getattr(detail_df, "empty", True):
-        detail_rows = _match_symbol_rows(detail_df.to_dict("records"), symbol)
+        detail_rows = _dataframe_symbol_rows(detail_df, symbol)
         if detail_rows:
             row = detail_rows[0]
-            payload = _d7_pledge_payload(
-                latest_disclosure_date=_row_text(row, "交易日", "日期", "质押公告日", "公告日期"),
-                pledged_share_pct_of_total=_row_number(row, "累计质押占总股本比例", "质押比例", "最新质押比例", "占总股本比例", scale=100),
-                pledged_share_pct_of_holder=_row_number(row, "占所持股份比例", "质押占所持股份比例", scale=100),
-                pledged_shares=_row_number(row, "累计质押股数", "质押股数", "质押股份数量"),
-                pledge_count=_row_int(row, "质押笔数", "质押次数"),
-                data_basis="eastmoney_individual_pledge_detail",
-            )
+            payload = {
+                "trade_date": _row_text(row, "交易日", "日期", "质押公告日", "公告日期"),
+                "pledged_ratio": _row_number(row, "累计质押占总股本比例", "质押比例", "最新质押比例", "占总股本比例", scale=100),
+                "pledged_shares": _row_number(row, "累计质押股数", "质押股数", "质押股份数量"),
+                "pledge_count": _row_int(row, "质押笔数", "质押次数"),
+                "data_basis": "eastmoney_individual_pledge_detail",
+                "provider_observed_at": _now_iso(),
+            }
+            payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
             if payload:
                 return payload
 
@@ -1981,16 +2165,18 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
             raise
         if cninfo_df is None or getattr(cninfo_df, "empty", True):
             continue
-        rows = _match_symbol_rows(cninfo_df.to_dict("records"), symbol)
+        rows = _dataframe_symbol_rows(cninfo_df, symbol)
         if not rows:
             continue
         row = rows[0]
-        payload = _d7_pledge_payload(
-            latest_disclosure_date=_row_text(row, "公告日期", "质押公告日", "日期"),
-            pledged_share_pct_of_total=_row_number(row, "累计质押占总股本比例", "质押比例", scale=100),
-            pledged_shares=_row_number(row, "累计质押数量", "质押数量", "质押股数"),
-            data_basis="cninfo_equity_mortgage",
-        )
+        payload = {
+            "trade_date": _row_text(row, "公告日期", "质押公告日", "日期"),
+            "pledged_ratio": _row_number(row, "累计质押占总股本比例", "质押比例", scale=100),
+            "pledged_shares": _row_number(row, "累计质押数量", "质押数量", "质押股数"),
+            "data_basis": "cninfo_equity_mortgage",
+            "provider_observed_at": _now_iso(),
+        }
+        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
         if payload:
             return payload
 
@@ -2005,139 +2191,23 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
                 raise
             if ratio_df is None or getattr(ratio_df, "empty", True):
                 continue
-            rows = _match_symbol_rows(ratio_df.to_dict("records"), symbol)
+            rows = _dataframe_symbol_rows(ratio_df, symbol)
             if not rows:
                 continue
             row = rows[0]
-            payload = _d7_pledge_payload(
-                latest_disclosure_date=_format_date_text(_row_text(row, "交易日期", "交易日", "日期")),
-                pledged_share_pct_of_total=_row_number(row, "质押比例", "累计质押占总股本比例", scale=100),
-                pledged_shares=_row_number(row, "质押股数", "累计质押股数"),
-                pledge_count=_row_int(row, "质押笔数", "质押次数"),
-                data_basis="eastmoney_pledge_ratio_snapshot",
-            )
+            payload = {
+                "trade_date": _format_date_text(_row_text(row, "交易日期", "交易日", "日期")),
+                "pledged_ratio": _row_number(row, "质押比例", "累计质押占总股本比例", scale=100),
+                "pledged_shares": _row_number(row, "质押股数", "累计质押股数"),
+                "pledge_count": _row_int(row, "质押笔数", "质押次数"),
+                "data_basis": "eastmoney_pledge_ratio_snapshot",
+                "provider_observed_at": _now_iso(),
+            }
+            payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
             if payload:
                 return payload
 
     return {}
-
-
-def _fetch_a_share_structure_meta(target_context: TargetContext) -> dict[str, Any]:
-    ak = _akshare_module()
-    symbol = _numeric_code(target_context.symbol)
-    payload: dict[str, Any] = {}
-
-    info_fetcher = getattr(ak, "stock_individual_info_em", None)
-    if info_fetcher is not None:
-        try:
-            info_df = _run_silently(lambda: info_fetcher(symbol=symbol))
-        except Exception as exc:
-            if _is_known_public_data_route_error(exc):
-                info_df = None
-            else:
-                raise
-        if info_df is not None and not getattr(info_df, "empty", True):
-            for row in info_df.to_dict("records"):
-                label = _row_text(row, "item", "项目", "指标", "名称") or ""
-                if "流通股" in label:
-                    payload["free_float_shares"] = _row_number(row, "value", "值", "数据", "数值")
-                    break
-
-    holder_fetcher = getattr(ak, "stock_main_stock_holder", None)
-    if holder_fetcher is not None:
-        try:
-            try:
-                holder_df = _run_silently(lambda: holder_fetcher(stock=symbol))
-            except TypeError:
-                holder_df = _run_silently(lambda: holder_fetcher(symbol=symbol))
-        except Exception as exc:
-            if _is_known_public_data_route_error(exc):
-                holder_df = None
-            else:
-                raise
-        if holder_df is not None and not getattr(holder_df, "empty", True):
-            holders: list[dict[str, Any]] = []
-            for row in holder_df.to_dict("records"):
-                holder = {
-                    "holder_name": _row_text(row, "股东名称", "股东", "持有人名称"),
-                    "holding_pct": _row_number(row, "持股比例", "持股占比", "占总股本比例", scale=100),
-                }
-                holder = {key: value for key, value in holder.items() if value not in (None, "", [])}
-                if holder:
-                    holders.append(holder)
-                if len(holders) >= 10:
-                    break
-            if holders:
-                payload["top10_shareholders"] = holders
-
-    release_fetcher = getattr(ak, "stock_restricted_release_queue_em", None)
-    if release_fetcher is not None:
-        try:
-            try:
-                release_df = _run_silently(lambda: release_fetcher(symbol=symbol))
-            except TypeError:
-                release_df = _run_silently(lambda: release_fetcher())
-        except Exception as exc:
-            if _is_known_public_data_route_error(exc):
-                release_df = None
-            else:
-                raise
-        if release_df is not None and not getattr(release_df, "empty", True):
-            rows = _match_symbol_rows(release_df.to_dict("records"), symbol)
-            calendar: list[dict[str, Any]] = []
-            for row in rows:
-                event = {
-                    "unlock_date": _row_text(row, "限售解禁日期", "解禁日期", "上市流通日期", "日期"),
-                    "unlock_shares": _row_number(row, "解禁数量", "解禁股数", "实际解禁数量"),
-                    "unlock_market_value": _row_number(row, "解禁市值", "解禁金额"),
-                }
-                event = {key: value for key, value in event.items() if value not in (None, "", [])}
-                if event:
-                    calendar.append(event)
-                if len(calendar) >= 10:
-                    break
-            if calendar:
-                payload["restricted_unlock_calendar"] = calendar
-
-    if payload:
-        payload["provider_variant"] = "akshare_structure_routes"
-        payload["provider_observed_at"] = _now_iso()
-    return payload
-
-def _d7_deferred_attempt(*, route: str, detail: str) -> ProviderAttempt:
-    return ProviderAttempt(
-        provider="akshare",
-        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempted=False,
-        outcome=ProviderAttemptOutcome.NOT_ATTEMPTED,
-        detail=detail,
-    )
-
-
-def _d7_block_governance(
-    *,
-    delivery_class: str,
-    attempted: ProviderAttempt,
-    cached: bool = False,
-    enrich_pending: bool = False,
-    cache_age: int | None = None,
-    fallback_used: bool = False,
-) -> dict[str, Any]:
-    provider_governance = provider_governance_details("akshare", allow_unknown=True)
-    return {
-        "delivery_class": delivery_class,
-        "cached": cached,
-        "enrich_pending": enrich_pending,
-        "cache_age": cache_age,
-        "fallback_used": fallback_used,
-        "provider_provenance": {
-            "provider_id": provider_governance.get("provider_id"),
-            "family_name": provider_governance.get("family_name"),
-            "provenance": provider_governance.get("provenance"),
-            "activation_policy": provider_governance.get("activation_policy"),
-        },
-        "attempt": attempted.model_dump(mode="json"),
-    }
 
 
 def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7RuntimePayload:
@@ -2155,125 +2225,128 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
             source_providers=[],
         )
 
-    sync_fetch_specs = {
-        "northbound": (
+    def submit_with_context(executor: ThreadPoolExecutor, fetcher):
+        context = copy_context()
+        return executor.submit(context.run, fetcher)
+
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="fdc-d7") as executor:
+        northbound_future = submit_with_context(
+            executor,
             lambda: _attempt(
                 "akshare",
                 lambda: _fetch_a_share_northbound(target_context),
                 detail="AKShare A-share northbound route executed",
-                route="d7_sync_northbound",
-            )
-        ),
-        "margin": (
+                route="_fetch_a_share_northbound",
+            ),
+        )
+        margin_future = submit_with_context(
+            executor,
             lambda: _attempt(
                 "akshare",
                 lambda: _fetch_a_share_margin(target_context),
                 detail="AKShare A-share margin route executed",
-                route="d7_sync_margin",
-            )
-        ),
-        "dragon_tiger": (
+                route="_fetch_a_share_margin",
+            ),
+        )
+        dragon_tiger_future = submit_with_context(
+            executor,
             lambda: _attempt(
                 "akshare",
-                lambda: _fetch_a_share_dragon_tiger(target_context),
+                lambda: _fetch_a_share_dragon_tiger(target_context, include_structure_meta=False),
                 detail="AKShare A-share dragon-tiger route executed",
-                route="d7_sync_dragon_tiger",
-            )
-        ),
-        "pledge": (
+                route="_fetch_a_share_dragon_tiger",
+            ),
+        )
+        pledge_future = submit_with_context(
+            executor,
             lambda: _attempt(
                 "akshare",
                 lambda: _fetch_a_share_pledge(target_context),
                 detail="AKShare A-share pledge route executed",
-                route="d7_sync_pledge",
-            )
-        ),
-    }
-    sync_results: dict[str, tuple[Any, ProviderAttempt]] = {}
-    with ThreadPoolExecutor(max_workers=len(sync_fetch_specs)) as executor:
-        future_map = {executor.submit(fetcher): block_name for block_name, fetcher in sync_fetch_specs.items()}
-        for future, block_name in future_map.items():
-            sync_results[block_name] = future.result()
+                route="_fetch_a_share_pledge",
+            ),
+        )
 
-    northbound, northbound_attempt = sync_results["northbound"]
-    margin, margin_attempt = sync_results["margin"]
-    dragon_tiger_bundle, dragon_tiger_attempt = sync_results["dragon_tiger"]
-    pledge, pledge_attempt = sync_results["pledge"]
+        northbound, northbound_attempt = northbound_future.result()
+        margin, margin_attempt = margin_future.result()
+        dragon_tiger_bundle, dragon_tiger_attempt = dragon_tiger_future.result()
+        pledge, pledge_attempt = pledge_future.result()
 
     shareholder_changes: list[dict[str, Any]] = []
-    seat_or_structure_meta: dict[str, Any] = {}
-    shareholder_attempt = _d7_deferred_attempt(
-        route="d7_enrich_shareholder_changes",
-        detail=(
-            "AKShare A-share shareholder-change route retained behind enrich path in phase-2 D7 delivery; "
-            "sync artifact stays contract-honest via enrich_pending governance"
-        ),
+    shareholder_attempt = _not_attempted_public_attempt(
+        provider="akshare",
+        detail="AKShare A-share shareholder-change route deferred out of the sync runtime path",
     )
-    structure_attempt = _d7_deferred_attempt(
-        route="d7_enrich_structure_meta",
-        detail=(
-            "AKShare A-share structure metadata route retained behind enrich path in phase-2 D7 delivery; "
-            "sync artifact stays contract-honest via enrich_pending governance"
-        ),
-    )
+    sync_deferred_blocks = ["shareholder_changes"]
+    sync_partial_blocks: list[str] = []
 
     dragon_tiger: list[dict[str, Any]] = []
+    seat_or_structure_meta: dict[str, Any] = {}
     if isinstance(dragon_tiger_bundle, tuple) and len(dragon_tiger_bundle) == 2:
-        dragon_tiger, _dragon_tiger_seat_meta = dragon_tiger_bundle
+        dragon_tiger, seat_or_structure_meta = dragon_tiger_bundle
     elif isinstance(dragon_tiger_bundle, list):
         dragon_tiger = dragon_tiger_bundle
 
     southbound = _d7_southbound_boundary(target_context)
-
+    if seat_or_structure_meta and "trading_seats" in seat_or_structure_meta and "source_family" not in seat_or_structure_meta:
+        seat_or_structure_meta = {
+            **seat_or_structure_meta,
+            "source_family": "dragon_tiger_public_seat_stats",
+        }
+    if seat_or_structure_meta:
+        seat_or_structure_meta = {
+            **seat_or_structure_meta,
+            "coverage_mode": "sync_lightweight_partial",
+            "partial_reason": "full structure fields deferred out of the sync runtime path",
+        }
+        sync_partial_blocks.append("seat_or_structure_meta")
     provider_backed_block_count = sum(
         1
-        for block in (
-            northbound or {},
-            margin or {},
-            dragon_tiger or [],
-            shareholder_changes or [],
-            pledge or {},
-            seat_or_structure_meta or {},
+        for block_name, block in (
+            ("northbound", northbound or {}),
+            ("margin", margin or {}),
+            ("dragon_tiger", dragon_tiger or []),
+            ("shareholder_changes", shareholder_changes or []),
+            ("pledge", pledge or {}),
+            ("seat_or_structure_meta", seat_or_structure_meta or {}),
         )
-        if block
+        if block and block_name not in sync_partial_blocks
     )
-    block_count = provider_backed_block_count + (1 if southbound else 0)
+    partial_block_count = sum(
+        1
+        for block_name, block in (("seat_or_structure_meta", seat_or_structure_meta or {}),)
+        if block and block_name in sync_partial_blocks
+    )
+    block_count = provider_backed_block_count + partial_block_count + (1 if southbound else 0)
 
     derived_metrics = {
         "populated_block_count": block_count,
         "expected_block_count": 7,
         "provider_backed_block_count": provider_backed_block_count,
-        "path_governance": {
-            "sync_path": (
-                ProviderAttemptOutcome.AVAILABLE.value
-                if provider_backed_block_count > 0
-                else ProviderAttemptOutcome.INSUFFICIENT.value
-            ),
-            "enrich_path": ProviderAttemptOutcome.NOT_ATTEMPTED.value,
+        "sync_deferred_blocks": sync_deferred_blocks,
+        "sync_partial_blocks": sync_partial_blocks,
+        "enrich_pending": list(dict.fromkeys(sync_deferred_blocks + sync_partial_blocks)),
+        "block_coverage": {
+            "northbound": "available" if northbound else "source_gap",
+            "southbound": "available" if southbound else "source_gap",
+            "margin": "available" if margin else "source_gap",
+            "dragon_tiger": "available" if dragon_tiger else "source_gap",
+            "shareholder_changes": "source_gap",
+            "pledge": "available" if pledge else "source_gap",
+            "seat_or_structure_meta": "partial" if seat_or_structure_meta else "source_gap",
         },
-        "delivery_governance": {
-            "coverage_status_mapping": {
-                "internal_partial": "source_gap",
-            },
-            "block_delivery": {
-                "northbound": _d7_block_governance(delivery_class="sync", attempted=northbound_attempt),
-                "margin": _d7_block_governance(delivery_class="sync", attempted=margin_attempt),
-                "dragon_tiger": _d7_block_governance(delivery_class="sync", attempted=dragon_tiger_attempt),
-                "pledge": _d7_block_governance(delivery_class="sync", attempted=pledge_attempt),
-                "shareholder_changes": _d7_block_governance(
-                    delivery_class="enrich",
-                    attempted=shareholder_attempt,
-                    enrich_pending=True,
-                ),
-                "seat_or_structure_meta": _d7_block_governance(
-                    delivery_class="enrich",
-                    attempted=structure_attempt,
-                    enrich_pending=True,
-                ),
-            },
-            "provider_governance": {
-                "akshare": provider_governance_details("akshare", allow_unknown=True),
-            },
+        "block_sources": {
+            "northbound": ["akshare"] if northbound else [],
+            "southbound": ["local_market_boundary"] if southbound else [],
+            "margin": ["akshare"] if margin else [],
+            "dragon_tiger": ["akshare"] if dragon_tiger else [],
+            "shareholder_changes": [],
+            "pledge": ["akshare"] if pledge else [],
+            "seat_or_structure_meta": ["akshare"] if seat_or_structure_meta else [],
+        },
+        "fallback_used": False,
+        "provider_governance": {
+            "akshare": provider_governance_details("akshare")
         },
     }
 
@@ -2283,9 +2356,9 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
         southbound=southbound,
         margin=margin or {},
         dragon_tiger=dragon_tiger or [],
-        shareholder_changes=shareholder_changes,
+        shareholder_changes=shareholder_changes or [],
         pledge=pledge or {},
-        seat_or_structure_meta=seat_or_structure_meta,
+        seat_or_structure_meta=seat_or_structure_meta or {},
         derived_metrics=derived_metrics,
         provider_attempts=[
             northbound_attempt,
@@ -2293,39 +2366,9 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
             dragon_tiger_attempt,
             shareholder_attempt,
             pledge_attempt,
-            structure_attempt,
         ],
         source_providers=["akshare"] if has_provider_payload else [],
     )
-
-
-def _d10_coverage_window(entries: list[dict[str, Any]]) -> dict[str, str] | None:
-    dates = sorted(
-        _format_date_text(entry.get("date"))
-        for entry in entries
-        if _format_date_text(entry.get("date"))
-    )
-    if not dates:
-        return None
-    return {"start": dates[0], "end": dates[-1]}
-
-
-def _d10_source_breakdown(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not entries:
-        return []
-    counts: dict[str, int] = {}
-    for entry in entries:
-        source = _clean_text(entry.get("source")) or "unknown_source"
-        counts[source] = counts.get(source, 0) + 1
-    return [
-        {
-            "source": source,
-            "type": "research_report",
-            "item_count": count,
-            "effective_item_count": count,
-        }
-        for source, count in counts.items()
-    ]
 
 
 def _d10_topic_from_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
@@ -2343,14 +2386,31 @@ def _d10_topic_from_entry(entry: dict[str, Any]) -> tuple[str, str] | None:
     return None
 
 
-def _d10_top_topics(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _d10_sync_summary(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str] | None]:
+    if not entries:
+        return [], [], None
+
+    source_counts: dict[str, int] = {}
     topic_counts: dict[tuple[str, str], int] = {}
+    dates: list[str] = []
     for entry in entries:
-        topic = _d10_topic_from_entry(entry)
-        if topic is None:
-            continue
-        topic_counts[topic] = topic_counts.get(topic, 0) + 1
-    return [
+        if date_text := _format_date_text(entry.get("date")):
+            dates.append(date_text)
+        source = _clean_text(entry.get("source")) or "unknown_source"
+        source_counts[source] = source_counts.get(source, 0) + 1
+        if topic := _d10_topic_from_entry(entry):
+            topic_counts[topic] = topic_counts.get(topic, 0) + 1
+
+    source_breakdown = [
+        {
+            "source": source,
+            "type": "research_report",
+            "item_count": count,
+            "effective_item_count": count,
+        }
+        for source, count in source_counts.items()
+    ]
+    top_topics = [
         {
             "topic": topic,
             "topic_scope": "target_linked",
@@ -2359,13 +2419,14 @@ def _d10_top_topics(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for (topic, stance), count in sorted(topic_counts.items(), key=lambda item: (-item[1], item[0][0]))
     ]
+    coverage_window = None
+    if dates:
+        dates.sort()
+        coverage_window = {"start": dates[0], "end": dates[-1]}
+    return source_breakdown, top_topics, coverage_window
 
 
-def fetch_a_share_d10_runtime_payload(
-    target_context: TargetContext,
-    *,
-    force_refresh: bool = False,
-) -> D10RuntimePayload:
+def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> D10RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D10RuntimePayload(
             entries=[],
@@ -2378,114 +2439,29 @@ def fetch_a_share_d10_runtime_payload(
             source_providers=[],
         )
 
-    cache_state, cache_entry, cache_age_seconds = _runtime_cache_state(
-        "d10_research_digest",
-        target_context,
-        policy=_D10_CACHE_POLICY,
-    )
-    if not force_refresh and cache_state in {"fresh", "stale"}:
-        _emit_cache_profile_event(
-            provider="akshare",
-            route="d10_cache_research_digest",
-            state=f"{cache_state}_hit",
-            dimension_id="D10",
-        )
-        cached_payload = dict(cache_entry.get("payload") or {}) if cache_entry is not None else {}
-        stale_served = cache_state == "stale"
-        uncertainty_flags = list(cached_payload.get("uncertainty_flags") or [])
-        if stale_served and "stale_cache_served" not in uncertainty_flags:
-            uncertainty_flags.append("stale_cache_served")
-        derived_metrics = dict(cached_payload.get("derived_metrics") or {})
-        derived_metrics["delivery_governance"] = _cache_delivery_governance(
-            provider="akshare",
-            policy=_D10_CACHE_POLICY,
-            state=f"{cache_state}_hit",
-            cache_age_seconds=cache_age_seconds,
-            cached_at=(cache_entry or {}).get("cached_at"),
-            cached=True,
-            stale_served=stale_served,
-            enrich_pending=stale_served,
-            refresh_on_demand_available=True,
-            last_refresh_attempt=None,
-        )
-        return D10RuntimePayload(
-            entries=list(cached_payload.get("entries") or []),
-            source_breakdown=list(cached_payload.get("source_breakdown") or []),
-            top_topics=list(cached_payload.get("top_topics") or []),
-            linked_d9_event_ids=list(cached_payload.get("linked_d9_event_ids") or []),
-            coverage_window=cached_payload.get("coverage_window"),
-            uncertainty_flags=uncertainty_flags,
-            provider_attempts=[
-                _cache_snapshot_attempt(
-                    "akshare",
-                    detail=(
-                        "served fresh cached D10 research digest snapshot"
-                        if cache_state == "fresh"
-                        else "served stale cached D10 research digest snapshot; async refresh not yet implemented"
-                    ),
-                )
-            ],
-            source_providers=list((cache_entry or {}).get("source_providers") or ["akshare"]),
-            derived_metrics=derived_metrics,
-        )
-
     research_entries, d10_attempt = _attempt(
         "akshare",
         lambda: _fetch_a_share_research_digest_entries(target_context),
         detail="AKShare Eastmoney research digest route executed",
-        route="d10_live_research_digest",
+        route="_fetch_a_share_research_digest_entries",
+        memory_scope=target_context.canonical_id,
     )
     research_entries = research_entries or []
+    source_breakdown, top_topics, coverage_window = _d10_sync_summary(research_entries)
     uncertainty_flags = ["linked_d9_event_ids_unavailable"] if research_entries else []
-    derived_metrics = {
-        "delivery_governance": _cache_delivery_governance(
-            provider="akshare",
-            policy=_D10_CACHE_POLICY,
-            state="force_refresh" if force_refresh else ("live_refresh" if cache_state != "miss" else "cache_miss_live_refresh"),
-            cache_age_seconds=cache_age_seconds,
-            cached_at=_now_iso() if research_entries else (cache_entry or {}).get("cached_at"),
-            cached=False,
-            stale_served=False,
-            enrich_pending=False,
-            refresh_on_demand_available=True,
-            last_refresh_attempt=d10_attempt,
-        )
-    }
-    if research_entries:
-        _write_runtime_cache_entry(
-            "d10_research_digest",
-            target_context,
-            payload={
-                "entries": research_entries,
-                "source_breakdown": _d10_source_breakdown(research_entries),
-                "top_topics": _d10_top_topics(research_entries),
-                "linked_d9_event_ids": [],
-                "coverage_window": _d10_coverage_window(research_entries),
-                "uncertainty_flags": uncertainty_flags,
-                "derived_metrics": {},
-            },
-            source_providers=["akshare"],
-            provider_attempts=[d10_attempt],
-            cached_at=derived_metrics["delivery_governance"]["cached_at"],
-        )
     return D10RuntimePayload(
         entries=research_entries,
-        source_breakdown=_d10_source_breakdown(research_entries),
-        top_topics=_d10_top_topics(research_entries),
+        source_breakdown=source_breakdown,
+        top_topics=top_topics,
         linked_d9_event_ids=[],
-        coverage_window=_d10_coverage_window(research_entries),
+        coverage_window=coverage_window,
         uncertainty_flags=uncertainty_flags,
         provider_attempts=[d10_attempt],
         source_providers=["akshare"] if research_entries else [],
-        derived_metrics=derived_metrics,
     )
 
 
-def fetch_a_share_d12_runtime_payload(
-    target_context: TargetContext,
-    *,
-    force_refresh: bool = False,
-) -> D12RuntimePayload:
+def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> D12RuntimePayload:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
         return D12RuntimePayload(
             actions=[],
@@ -2499,150 +2475,37 @@ def fetch_a_share_d12_runtime_payload(
             source_providers=[],
         )
 
-    action_cache_state, action_cache_entry, action_cache_age = _runtime_cache_state(
-        "d12_actions",
-        target_context,
-        policy=_D12_ACTIONS_CACHE_POLICY,
+    actions, actions_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_actions(target_context),
+        detail="AKShare A-share corporate actions route executed",
+        route="_fetch_a_share_actions",
+        memory_scope=target_context.canonical_id,
     )
-    earnings_cache_state, earnings_cache_entry, earnings_cache_age = _runtime_cache_state(
-        "d12_earnings_calendar",
-        target_context,
-        policy=_D12_EARNINGS_CACHE_POLICY,
+    earnings_calendar, earnings_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_a_share_earnings_calendar(target_context),
+        detail="AKShare A-share earnings calendar route executed",
+        route="_fetch_a_share_earnings_calendar",
+        memory_scope=target_context.canonical_id,
     )
-
-    actions_attempts: list[ProviderAttempt] = []
-    earnings_attempts: list[ProviderAttempt] = []
-    cached_actions_payload = dict((action_cache_entry or {}).get("payload") or {})
-    cached_earnings_payload = dict((earnings_cache_entry or {}).get("payload") or {})
-    action_cached_at = (action_cache_entry or {}).get("cached_at")
-    earnings_cached_at = (earnings_cache_entry or {}).get("cached_at")
-
-    if not force_refresh and action_cache_state in {"fresh", "stale"}:
-        _emit_cache_profile_event(
-            provider="akshare",
-            route="d12_cache_actions",
-            state=f"{action_cache_state}_hit",
-            dimension_id="D12",
-        )
-        actions = list(cached_actions_payload.get("actions") or [])
-        actions_attempts.append(
-            _cache_snapshot_attempt(
-                "akshare",
-                detail=(
-                    "served fresh cached D12 actions snapshot"
-                    if action_cache_state == "fresh"
-                    else "served stale cached D12 actions snapshot; async refresh not yet implemented"
-                ),
-            )
-        )
-    else:
-        actions, actions_attempt = _attempt(
-            "akshare",
-            lambda: _fetch_a_share_actions(target_context),
-            detail="AKShare A-share corporate actions route executed",
-            route="d12_live_actions",
-        )
-        actions = actions or []
-        actions_attempts.append(actions_attempt)
-        if actions:
-            action_cached_at = _now_iso()
-            _write_runtime_cache_entry(
-                "d12_actions",
-                target_context,
-                payload={"actions": actions},
-                source_providers=["akshare"],
-                provider_attempts=[actions_attempt],
-                cached_at=action_cached_at,
-            )
-
-    if not force_refresh and earnings_cache_state in {"fresh", "stale"}:
-        _emit_cache_profile_event(
-            provider="akshare",
-            route="d12_cache_earnings_calendar",
-            state=f"{earnings_cache_state}_hit",
-            dimension_id="D12",
-        )
-        earnings_calendar = dict(cached_earnings_payload.get("earnings_calendar") or {})
-        earnings_attempts.append(
-            _cache_snapshot_attempt(
-                "akshare",
-                detail=(
-                    "served fresh cached D12 earnings calendar snapshot"
-                    if earnings_cache_state == "fresh"
-                    else "served stale cached D12 earnings calendar snapshot; async refresh not yet implemented"
-                ),
-            )
-        )
-    else:
-        earnings_calendar, earnings_attempt = _attempt(
-            "akshare",
-            lambda: _fetch_a_share_earnings_calendar(target_context),
-            detail="AKShare A-share earnings calendar route executed",
-            route="d12_live_earnings_calendar",
-        )
-        earnings_calendar = earnings_calendar or {}
-        earnings_attempts.append(earnings_attempt)
-        if earnings_calendar:
-            earnings_cached_at = _now_iso()
-            _write_runtime_cache_entry(
-                "d12_earnings_calendar",
-                target_context,
-                payload={"earnings_calendar": earnings_calendar},
-                source_providers=["akshare"],
-                provider_attempts=[earnings_attempt],
-                cached_at=earnings_cached_at,
-            )
 
     trading_rules = _a_share_trading_rules(target_context)
-    next_report_date = (earnings_calendar or {}).get("next_disclosure_date")
     derived_metrics = {
-        "next_report_date": next_report_date,
-        "delivery_governance": {
-            "path_governance": {
-                "sync_path": "cache_or_live",
-                "stale_while_revalidate_enabled": True,
-                "async_refresh_implemented": False,
-            },
-            "blocks": {
-                "actions": _cache_delivery_governance(
-                    provider="akshare",
-                    policy=_D12_ACTIONS_CACHE_POLICY,
-                    state=(
-                        f"{action_cache_state}_hit"
-                        if not force_refresh and action_cache_state in {"fresh", "stale"}
-                        else ("force_refresh" if force_refresh else ("live_refresh" if action_cache_state != "miss" else "cache_miss_live_refresh"))
-                    ),
-                    cache_age_seconds=action_cache_age,
-                    cached_at=action_cached_at,
-                    cached=not force_refresh and action_cache_state in {"fresh", "stale"},
-                    stale_served=not force_refresh and action_cache_state == "stale",
-                    enrich_pending=not force_refresh and action_cache_state == "stale",
-                    refresh_on_demand_available=True,
-                    last_refresh_attempt=actions_attempts[-1] if actions_attempts and actions_attempts[-1].attempted else None,
-                ),
-                "earnings_calendar": _cache_delivery_governance(
-                    provider="akshare",
-                    policy=_D12_EARNINGS_CACHE_POLICY,
-                    state=(
-                        f"{earnings_cache_state}_hit"
-                        if not force_refresh and earnings_cache_state in {"fresh", "stale"}
-                        else ("force_refresh" if force_refresh else ("live_refresh" if earnings_cache_state != "miss" else "cache_miss_live_refresh"))
-                    ),
-                    cache_age_seconds=earnings_cache_age,
-                    cached_at=earnings_cached_at,
-                    cached=not force_refresh and earnings_cache_state in {"fresh", "stale"},
-                    stale_served=not force_refresh and earnings_cache_state == "stale",
-                    enrich_pending=not force_refresh and earnings_cache_state == "stale",
-                    refresh_on_demand_available=True,
-                    last_refresh_attempt=earnings_attempts[-1] if earnings_attempts and earnings_attempts[-1].attempted else None,
-                ),
-                "trading_rules": {
-                    "delivery_class": "local_governance_only",
-                    "cached": False,
-                    "enrich_pending": False,
-                    "provider_provenance": {"provider_id": None, "provenance": "local_governance_only"},
-                },
-            },
+        "next_report_date": (earnings_calendar or {}).get("next_disclosure_date"),
+        "block_coverage": {
+            "actions": "available" if actions else "source_gap",
+            "earnings_calendar": "available" if earnings_calendar else "source_gap",
+            "trading_rules": "available" if trading_rules else "source_gap",
+        },
+        "block_sources": {
+            "actions": ["akshare"] if actions else [],
+            "earnings_calendar": ["akshare"] if earnings_calendar else [],
+            "trading_rules": ["local_market_rules"] if trading_rules else [],
+        },
+        "fallback_used": False,
+        "provider_governance": {
+            "akshare": provider_governance_details("akshare")
         },
     }
     derived_metrics = {key: value for key, value in derived_metrics.items() if value is not None}
@@ -2656,7 +2519,7 @@ def fetch_a_share_d12_runtime_payload(
         delivery_rules={},
         trading_rules=trading_rules,
         derived_metrics=derived_metrics,
-        provider_attempts=[*actions_attempts, *earnings_attempts],
+        provider_attempts=[actions_attempt, earnings_attempt],
         source_providers=["akshare"] if has_provider_payload else [],
     )
 
@@ -2694,12 +2557,84 @@ def _benchmark_symbol(target_context: TargetContext) -> tuple[str, str]:
     raise LiveFetchError(f"unsupported target market for benchmark feed: {target_context.market}")
 
 
+def _fetch_eastmoney_quote(target_context: TargetContext) -> dict[str, Any]:
+    fields = (
+        "f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,"
+        "f31,f32,f33,f34,f35,f36,f37,f38,f39,f40,"
+        "f43,f44,f45,f46,f47,f48,f51,f52,f57,f58,f60,"
+        "f116,f117,f127,f162,f167,f168,f169,f170,f171,f173,f189"
+    )
+    secid = _eastmoney_secid(target_context)
+    payload = _http_get_json(
+        f"https://push2delay.eastmoney.com/api/qt/stock/get?secid={secid}&fields={fields}",
+        headers=_EASTMONEY_HEADERS,
+    )
+    data = payload.get("data") or {}
+    if not data:
+        raise LiveFetchError(f"eastmoney returned empty quote payload for {secid}")
+    return data
+
+
+def _parse_tencent_quote(raw: str) -> dict[str, Any]:
+    prefix, _, body = raw.partition('="')
+    if not body:
+        raise LiveFetchError("tencent quote payload is malformed")
+    payload = body.rsplit('"', 1)[0]
+    fields = payload.split("~")
+    if len(fields) < 35:
+        raise LiveFetchError("tencent quote payload is too short")
+    timestamp = fields[30] if len(fields[30]) == 14 else fields[30]
+    pb_candidates = [_to_float(fields[index]) for index in (46, 58) if len(fields) > index]
+    pb = next((value for value in pb_candidates if value not in (None, 0)), None)
+
+    def _book_rows(start_index: int) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for level in range(5):
+            price = _to_float(fields[start_index + level * 2]) if len(fields) > start_index + level * 2 else None
+            volume_hands = _to_float(fields[start_index + level * 2 + 1]) if len(fields) > start_index + level * 2 + 1 else None
+            if price is None or volume_hands is None:
+                continue
+            rows.append({"level": level + 1, "price": price, "volume_shares": int(volume_hands * 100)})
+        return rows
+
+    bids = _book_rows(9)
+    asks = _book_rows(19)
+    return {
+        "name": fields[1],
+        "symbol": fields[2],
+        "last_price": _to_float(fields[3]),
+        "prev_close": _to_float(fields[4]),
+        "open": _to_float(fields[5]),
+        "volume": _to_float(fields[6]),
+        "timestamp": timestamp,
+        "change_amount": _to_float(fields[31]),
+        "pct_change": _to_float(fields[32]),
+        "high": _to_float(fields[33]),
+        "low": _to_float(fields[34]),
+        "pe_ttm": _to_float(fields[39]) if len(fields) > 39 else None,
+        "pb": pb,
+        "market_cap_hint": _to_float(fields[44]) if len(fields) > 44 else None,
+        "limit_up": _to_float(fields[47]) if len(fields) > 47 else None,
+        "limit_down": _to_float(fields[48]) if len(fields) > 48 else None,
+        "currency": _clean_text(fields[82]) if len(fields) > 82 else None,
+        "bids": bids,
+        "asks": asks,
+        "best_bid": bids[0]["price"] if bids else None,
+        "best_ask": asks[0]["price"] if asks else None,
+    }
+
+
+def _fetch_tencent_quote(symbol: str) -> dict[str, Any]:
+    raw = _http_get_text(f"https://qt.gtimg.cn/q={symbol}", headers=_TENCENT_HEADERS)
+    return _parse_tencent_quote(raw.strip())
+
+
 def _fetch_cn_a_halt_rows(trade_date: str) -> list[dict[str, Any]]:
     ak = _akshare_module()
     df = _run_silently(lambda: ak.stock_tfp_em(date=trade_date.replace("-", "")))
     if df is None or df.empty:
         return []
-    return df.to_dict("records")
+    return _dataframe_records(df, retained_columns=_D1_HALT_COLUMNS)
 
 
 def _observed_at_local(observed_at: str) -> datetime:
@@ -2747,6 +2682,55 @@ def _eastmoney_volume_shares(value: Any) -> int | None:
     return int(volume * 100)
 
 
+def _eastmoney_quote_payload(target_context: TargetContext, eastmoney_data: dict[str, Any], *, observed_at: str) -> dict[str, Any]:
+    price_scale = _price_scale(target_context)
+    quote = {
+        "last_price": _to_float(eastmoney_data.get("f43"), scale=price_scale),
+        "prev_close": _to_float(eastmoney_data.get("f60"), scale=price_scale),
+        "open": _to_float(eastmoney_data.get("f46"), scale=price_scale),
+        "high": _to_float(eastmoney_data.get("f44"), scale=price_scale),
+        "low": _to_float(eastmoney_data.get("f45"), scale=price_scale),
+        "change_amount": _to_float(eastmoney_data.get("f169"), scale=price_scale),
+        "change_pct": _to_float(eastmoney_data.get("f170"), scale=100),
+        "volume_shares": _eastmoney_volume_shares(eastmoney_data.get("f47")),
+        "turnover_amount": _to_float(eastmoney_data.get("f48")),
+        "quote_timestamp": observed_at,
+        "trade_date": _trade_date_from_observed_at(observed_at),
+        "currency": target_context.currency,
+        "turnover_ratio": _to_float(eastmoney_data.get("f168"), scale=100),
+    }
+    return {key: value for key, value in quote.items() if value is not None}
+
+
+def _tencent_quote_payload(target_context: TargetContext, target_quote: dict[str, Any], *, observed_at: str) -> dict[str, Any]:
+    quote = {
+        "last_price": target_quote.get("last_price"),
+        "prev_close": target_quote.get("prev_close"),
+        "open": target_quote.get("open"),
+        "high": target_quote.get("high"),
+        "low": target_quote.get("low"),
+        "change_amount": target_quote.get("change_amount"),
+        "change_pct": target_quote.get("pct_change"),
+        "volume_shares": target_quote.get("volume"),
+        "quote_timestamp": observed_at,
+        "trade_date": _trade_date_from_observed_at(observed_at),
+        "currency": _clean_text(target_quote.get("currency")) or target_context.currency,
+    }
+    return {key: value for key, value in quote.items() if value is not None}
+
+
+def _tencent_orderbook_lite(target_quote: dict[str, Any]) -> dict[str, Any]:
+    bids = [row for row in target_quote.get("bids") or [] if isinstance(row, dict) and row]
+    asks = [row for row in target_quote.get("asks") or [] if isinstance(row, dict) and row]
+    payload = {
+        "bids": bids,
+        "asks": asks,
+        "best_bid": target_quote.get("best_bid"),
+        "best_ask": target_quote.get("best_ask"),
+    }
+    return {key: value for key, value in payload.items() if value not in (None, [], {})}
+
+
 def _quote_has_truth(payload: dict[str, Any]) -> bool:
     return any(
         isinstance(payload.get(field), (int, float)) and float(payload.get(field)) > 0
@@ -2754,15 +2738,45 @@ def _quote_has_truth(payload: dict[str, Any]) -> bool:
     )
 
 
-def _limit_state(last_price: Any, limit_up: Any, limit_down: Any) -> str:
-    last = _to_float(last_price)
-    upper = _to_float(limit_up)
-    lower = _to_float(limit_down)
-    if last is not None and upper is not None and abs(last - upper) <= max(0.0001, upper * 0.0001):
-        return "limit_up"
-    if last is not None and lower is not None and abs(last - lower) <= max(0.0001, lower * 0.0001):
-        return "limit_down"
-    return "normal"
+def _eastmoney_order_book(target_context: TargetContext, eastmoney_data: dict[str, Any]) -> dict[str, Any]:
+    price_scale = _price_scale(target_context)
+
+    def level_row(*, level: int, price_key: str, volume_key: str) -> dict[str, Any] | None:
+        price = _to_float(eastmoney_data.get(price_key), scale=price_scale)
+        volume_shares = _eastmoney_volume_shares(eastmoney_data.get(volume_key))
+        if price is None or volume_shares is None:
+            return None
+        return {"level": level, "price": price, "volume_shares": volume_shares}
+
+    bids = [
+        row
+        for row in (
+            level_row(level=1, price_key="f19", volume_key="f20"),
+            level_row(level=2, price_key="f17", volume_key="f18"),
+            level_row(level=3, price_key="f15", volume_key="f16"),
+            level_row(level=4, price_key="f13", volume_key="f14"),
+            level_row(level=5, price_key="f11", volume_key="f12"),
+        )
+        if row is not None
+    ]
+    asks = [
+        row
+        for row in (
+            level_row(level=1, price_key="f39", volume_key="f40"),
+            level_row(level=2, price_key="f37", volume_key="f38"),
+            level_row(level=3, price_key="f35", volume_key="f36"),
+            level_row(level=4, price_key="f33", volume_key="f34"),
+            level_row(level=5, price_key="f31", volume_key="f32"),
+        )
+        if row is not None
+    ]
+    order_book = {
+        "bids": bids,
+        "asks": asks,
+        "best_bid": bids[0]["price"] if bids else None,
+        "best_ask": asks[0]["price"] if asks else None,
+    }
+    return {key: value for key, value in order_book.items() if value not in (None, [], {})}
 
 
 def _session_phase(target_context: TargetContext, observed_at: str) -> str:
@@ -2797,6 +2811,25 @@ def _session_phase(target_context: TargetContext, observed_at: str) -> str:
     return "closed"
 
 
+def _market_status_from_phase(session_phase: str, *, is_halted: bool) -> str:
+    if is_halted:
+        return "halted"
+    if session_phase == "continuous_auction":
+        return "trading"
+    return session_phase
+
+
+def _limit_state(last_price: Any, limit_up: Any, limit_down: Any) -> str:
+    last = _to_float(last_price)
+    upper = _to_float(limit_up)
+    lower = _to_float(limit_down)
+    if last is not None and upper is not None and abs(last - upper) <= max(0.0001, upper * 0.0001):
+        return "limit_up"
+    if last is not None and lower is not None and abs(last - lower) <= max(0.0001, lower * 0.0001):
+        return "limit_down"
+    return "normal"
+
+
 def _akshare_kv_snapshot(frame: Any) -> dict[str, Any]:
     if frame is None:
         return {}
@@ -2821,18 +2854,6 @@ def _fetch_akshare_bid_ask_snapshot(symbol: str) -> dict[str, Any]:
     if not snapshot:
         raise LiveFetchError(f"akshare stock_bid_ask_em returned empty payload for {symbol}")
     return snapshot
-
-
-def _fetch_akshare_spot_snapshot(symbol: str) -> dict[str, Any]:
-    ak = _akshare_module()
-    frame = _run_silently(lambda: ak.stock_zh_a_spot_em())
-    if frame is None or getattr(frame, "empty", True):
-        raise LiveFetchError(f"akshare stock_zh_a_spot_em returned empty payload for {symbol}")
-    code = _numeric_code(symbol)
-    matched = frame.loc[frame["代码"].astype(str) == code]
-    if matched.empty:
-        raise LiveFetchError(f"akshare stock_zh_a_spot_em returned no row for {symbol}")
-    return matched.iloc[0].to_dict()
 
 
 def _xq_symbol(target_context: TargetContext) -> str:
@@ -2927,8 +2948,9 @@ def _trading_status_payload(
     target_context: TargetContext,
     *,
     observed_at: str,
-    quote_source_family: str,
-    quote_snapshot: dict[str, Any],
+    last_price: Any,
+    limit_up: Any,
+    limit_down: Any,
     halt_rows: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     session_phase = _session_phase(target_context, observed_at)
@@ -2937,16 +2959,13 @@ def _trading_status_payload(
     halt_row = next((row for row in halt_rows if str(row.get("代码") or "") == code), None)
     is_halted = halt_row is not None
     payload = {
+        "market_status": _market_status_from_phase(session_phase, is_halted=is_halted),
+        "session_phase": session_phase,
         "is_halted": is_halted,
         "halt_reason": halt_row.get("停牌原因") if halt_row is not None else None,
         "tradable": not is_halted and session_phase == "continuous_auction",
+        "limit_state": _limit_state(last_price, limit_up, limit_down),
     }
-    if quote_source_family == AKSHARE_D1_QUOTE_SOURCE_FAMILY:
-        latest = _to_float(quote_snapshot.get("最新"))
-        limit_up = _to_float(quote_snapshot.get("涨停"))
-        limit_down = _to_float(quote_snapshot.get("跌停"))
-        if latest is not None:
-            payload["limit_state"] = _limit_state(latest, limit_up, limit_down)
     return {key: value for key, value in payload.items() if value is not None}
 
 
@@ -2970,7 +2989,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         xq_snapshot = _fetch_xq_individual_snapshot(target_context)
     except Exception:
         xq_snapshot = {}
-    currency = _clean_text(xq_snapshot.get("货币"))
+    currency = _clean_text(xq_snapshot.get("货币")) or _clean_text(target_context.currency)
 
     bid_ask_snapshot, bid_ask_attempt = _attempt(
         "akshare",
@@ -2978,6 +2997,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         detail="AKShare stock_bid_ask_em D1 quote snapshot route executed",
         route="_fetch_akshare_bid_ask_snapshot",
     )
+
     if trade_date:
         halt_rows, halt_attempt = _attempt(
             "akshare",
@@ -3006,6 +3026,13 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
             detail="AKShare stock_tfp_em D1 halt registry route skipped: trade date unavailable",
         )
 
+    provider_attempts = [bid_ask_attempt]
+    source_providers: list[str] = []
+    quote_source_family: str | None = None
+    orderbook_source_family: str | None = None
+    trading_status_source_family: str | None = None
+    trading_status_inputs: tuple[Any, Any, Any] | None = None
+
     quote_snapshot = bid_ask_snapshot or {}
     quote = (
         _akshare_quote_payload(
@@ -3018,21 +3045,118 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         if quote_snapshot
         else {}
     )
-    quote_source_family = AKSHARE_D1_QUOTE_SOURCE_FAMILY if _quote_has_truth(quote) else None
-    if quote_source_family is None:
+    orderbook_lite = _akshare_orderbook_lite(quote_snapshot) if quote_snapshot else {}
+    if _quote_has_truth(quote):
+        quote_source_family = AKSHARE_D1_QUOTE_SOURCE_FAMILY
+        orderbook_source_family = AKSHARE_D1_QUOTE_SOURCE_FAMILY if orderbook_lite else None
+        trading_status_source_family = AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY
+        trading_status_inputs = (
+            quote_snapshot.get("最新") or quote_snapshot.get("最新价"),
+            quote_snapshot.get("涨停"),
+            quote_snapshot.get("跌停"),
+        )
+        source_providers.append("akshare")
+    else:
         quote = {}
+        if orderbook_lite:
+            orderbook_source_family = AKSHARE_D1_QUOTE_SOURCE_FAMILY
+            trading_status_source_family = AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY
+            trading_status_inputs = (None, None, None)
 
-    orderbook_lite = _akshare_orderbook_lite(bid_ask_snapshot or {}) if bid_ask_snapshot else {}
+    eastmoney_attempt: ProviderAttempt | None = None
+    if not quote:
+        eastmoney_snapshot, eastmoney_attempt = _attempt(
+            "eastmoney_public",
+            lambda: _fetch_eastmoney_quote(target_context),
+            detail="Eastmoney push2delay D1 single-target quote route executed",
+            route="_fetch_eastmoney_quote",
+        )
+        provider_attempts.append(eastmoney_attempt)
+        eastmoney_quote = (
+            _eastmoney_quote_payload(
+                target_context,
+                eastmoney_snapshot or {},
+                observed_at=observed_at,
+            )
+            if eastmoney_snapshot
+            else {}
+        )
+        if _quote_has_truth(eastmoney_quote):
+            quote = eastmoney_quote
+            orderbook_lite = _eastmoney_order_book(target_context, eastmoney_snapshot or {}) or orderbook_lite
+            quote_source_family = EASTMONEY_D1_QUOTE_SOURCE_FAMILY
+            orderbook_source_family = EASTMONEY_D1_QUOTE_SOURCE_FAMILY if orderbook_lite else orderbook_source_family
+            trading_status_source_family = EASTMONEY_D1_TRADING_STATUS_SOURCE_FAMILY
+            trading_status_inputs = (
+                _to_float((eastmoney_snapshot or {}).get("f43"), scale=_price_scale(target_context)),
+                _to_float((eastmoney_snapshot or {}).get("f51"), scale=_price_scale(target_context)),
+                _to_float((eastmoney_snapshot or {}).get("f52"), scale=_price_scale(target_context)),
+            )
+            source_providers = ["eastmoney_public"]
+
+    if not quote or not orderbook_lite:
+        tencent_symbol = _xq_symbol(target_context).lower()
+        tencent_snapshot, tencent_attempt = _attempt(
+            "tencent_quote",
+            lambda: _fetch_tencent_quote(tencent_symbol),
+            detail="Tencent qt.gtimg D1 single-target quote route executed",
+            route="_fetch_tencent_quote",
+        )
+        provider_attempts.append(tencent_attempt)
+        tencent_quote = (
+            _tencent_quote_payload(
+                target_context,
+                tencent_snapshot or {},
+                observed_at=observed_at,
+            )
+            if tencent_snapshot
+            else {}
+        )
+        tencent_orderbook = _tencent_orderbook_lite(tencent_snapshot or {}) if tencent_snapshot else {}
+        if not quote and _quote_has_truth(tencent_quote):
+            quote = tencent_quote
+            quote_source_family = TENCENT_D1_QUOTE_SOURCE_FAMILY
+            trading_status_source_family = TENCENT_D1_TRADING_STATUS_SOURCE_FAMILY
+            trading_status_inputs = (
+                (tencent_snapshot or {}).get("last_price"),
+                (tencent_snapshot or {}).get("limit_up"),
+                (tencent_snapshot or {}).get("limit_down"),
+            )
+            source_providers = ["tencent_quote"]
+            if orderbook_lite:
+                orderbook_source_family = orderbook_source_family or AKSHARE_D1_QUOTE_SOURCE_FAMILY
+                if "akshare" not in source_providers:
+                    source_providers.append("akshare")
+        if not orderbook_lite and tencent_orderbook:
+            orderbook_lite = tencent_orderbook
+            orderbook_source_family = TENCENT_D1_QUOTE_SOURCE_FAMILY
+            if quote and quote_source_family == EASTMONEY_D1_QUOTE_SOURCE_FAMILY:
+                if "eastmoney_public" not in source_providers:
+                    source_providers.insert(0, "eastmoney_public")
+                if "tencent_quote" not in source_providers:
+                    source_providers.append("tencent_quote")
+            elif "tencent_quote" not in source_providers:
+                source_providers.append("tencent_quote")
+            if trading_status_inputs is None:
+                trading_status_source_family = TENCENT_D1_TRADING_STATUS_SOURCE_FAMILY
+                trading_status_inputs = (
+                    (tencent_snapshot or {}).get("last_price"),
+                    (tencent_snapshot or {}).get("limit_up"),
+                    (tencent_snapshot or {}).get("limit_down"),
+                )
+
+    provider_attempts.append(halt_attempt)
     halt_truth_proven = halt_attempt.outcome is ProviderAttemptOutcome.AVAILABLE
     trading_status = (
         _trading_status_payload(
             target_context,
             observed_at=observed_at,
-            quote_source_family=AKSHARE_D1_QUOTE_SOURCE_FAMILY,
-            quote_snapshot=quote_snapshot,
+            last_price=trading_status_inputs[0],
+            limit_up=trading_status_inputs[1],
+            limit_down=trading_status_inputs[2],
             halt_rows=halt_rows or [],
         )
-        if halt_truth_proven and bid_ask_snapshot
+        if (quote or orderbook_lite) and halt_truth_proven and trading_status_inputs is not None
         else {}
     )
 
@@ -3041,21 +3165,12 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         meta = {
             "provider_observed_at": observed_at,
             "quote_source_family": quote_source_family,
-            "orderbook_lite_source_family": AKSHARE_D1_QUOTE_SOURCE_FAMILY if orderbook_lite else None,
-            "trading_status_source_family": (
-                AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY
-                if trading_status and bid_ask_snapshot
-                else None
-            ),
-            "quote_capture_policy": "primary_only_no_sync_fallback",
-            "quote_capture_state": (
-                "captured_from_bid_ask" if quote_source_family is not None else "missing_after_primary_only"
-            ),
+            "orderbook_lite_source_family": orderbook_source_family,
+            "trading_status_source_family": trading_status_source_family if trading_status else None,
         }
         meta = {key: value for key, value in meta.items() if value is not None}
 
-    provider_attempts = [bid_ask_attempt, halt_attempt]
-    source_providers = ["akshare"] if (quote or orderbook_lite or trading_status) else []
+    deduped_sources = list(dict.fromkeys(source_providers))
 
     return D1RuntimePayload(
         quote=quote,
@@ -3063,7 +3178,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> D1RuntimePayload:
         trading_status=trading_status,
         meta=meta,
         provider_attempts=provider_attempts,
-        source_providers=source_providers,
+        source_providers=deduped_sources,
     )
 
 
@@ -3568,7 +3683,7 @@ def _dedupe_jin10_rows(
     return deduped
 
 
-def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, Any]:
+def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     observed_at = datetime.now(timezone.utc)
     coverage_window_start = observed_at - timedelta(hours=72)
     window_dates = _jin10_window_dates(observed_at=observed_at, lookback_hours=72)
@@ -3593,27 +3708,24 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
         summary = _text_blob(f"actual={actual}" if actual else None, f"forecast={forecast}" if forecast else None)
         data_id = row.get("data_id") or row.get("id")
         evidence_refs = [f"jin10://calendar/{data_id}"] if data_id else []
-        macro_release_index = len(macro_releases)
         macro_releases.append(
             {
                 "text": title if not summary else f"{title} | {summary}",
                 "event_time": row.get("pub_time") or row.get("time") or row.get("public_time"),
             }
         )
-        calendar_event = _d16_event(
-            event_id=f"jin10-calendar-{data_id or len(events)+1}",
-            title=title,
-            source="jin10_calendar",
-            event_time=row.get("pub_time") or row.get("time") or row.get("public_time"),
-            region=_region_from_text(row.get("country"), title),
-            category="macro_release",
-            summary=summary or None,
-            evidence_refs=evidence_refs,
+        events.append(
+            _d16_event(
+                event_id=f"jin10-calendar-{data_id or len(events)+1}",
+                title=title,
+                source="jin10_calendar",
+                event_time=row.get("pub_time") or row.get("time") or row.get("public_time"),
+                region=_region_from_text(row.get("country"), title),
+                category="macro_release",
+                summary=summary or None,
+                evidence_refs=evidence_refs,
+            )
         )
-        if data_id:
-            calendar_event["jin10_calendar_data_id"] = str(data_id)
-            calendar_event["macro_release_index"] = macro_release_index
-        events.append(calendar_event)
 
     event_rows = _dedupe_jin10_rows(
         [row for date_str in window_dates for row in fetch_jin10_events(date_str)[:8]],
@@ -3675,6 +3787,9 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
         if len(events) >= 12:
             break
 
+    if calendar_rows:
+        uncertainty_flags.append("jin10_jiedu_enrich_pending")
+
     try:
         holiday_payload = fetch_jin10_holidays()
         holiday_rows = holiday_payload.get("data") or holiday_payload.get("holiday") or holiday_payload.get("list") or []
@@ -3705,6 +3820,42 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
     except Exception:
         uncertainty_flags.append("jin10_holiday_partial")
 
+    try:
+        listing = fetch_jin10_xnews_listing(section_id=53, page=1)
+        for item in listing[:3]:
+            title = item.get("title")
+            if not title:
+                continue
+            summary = item.get("summary") or item.get("content") or item.get("brief")
+            background_explainers.append(
+                {
+                    "text": title if not summary else f"{title} | {summary[:120]}",
+                    "event_time": item.get("published_at") or item.get("time") or item.get("created_at"),
+                }
+            )
+            events.append(
+                _d16_event(
+                    event_id=f"jin10-xnews-{item['article_id']}",
+                    title=title,
+                    source="jin10_xnews",
+                    event_time=item.get("published_at") or item.get("time") or item.get("created_at"),
+                    region=_region_from_text(title, summary),
+                    category="background_explainer",
+                    summary=summary[:280] if isinstance(summary, str) else None,
+                    evidence_refs=[item.get("url")] if item.get("url") else [],
+                )
+            )
+        if listing:
+            uncertainty_flags.append("jin10_xnews_detail_enrich_pending")
+    except Exception:
+        uncertainty_flags.append("jin10_xnews_partial")
+
+    enrich_pending = []
+    if calendar_rows:
+        enrich_pending.append("jin10_jiedu")
+    if background_explainers:
+        enrich_pending.append("jin10_xnews_detail")
+
     return {
         "target_context": target_context,
         "overview": "Jin10 public-only macro context highlights scheduled releases, policy / geopolitical shocks, holiday timing, and long-form explainers.",
@@ -3723,149 +3874,16 @@ def _fetch_jin10_macro_fast_bundle(target_context: TargetContext) -> dict[str, A
         "derived_metrics": {
             "global_risk_bias": next((event["derived_metrics"]["global_risk_bias"] for event in events if event.get("derived_metrics")), "mixed"),
             "urgency_score": max((event["derived_metrics"].get("urgency_score") or 0 for event in events if event.get("derived_metrics")), default=0.0),
-            "path_governance": {
-                "fast_path": ProviderAttemptOutcome.AVAILABLE.value if events or macro_releases or policy_risk_events or holiday_context else ProviderAttemptOutcome.INSUFFICIENT.value,
-                "enrich_path": ProviderAttemptOutcome.NOT_ATTEMPTED.value,
-            },
-            "delivery_governance": {
-                "artifact_contract": _artifact_contract_governance(
-                    dimension_id="D16",
-                    mode="single_artifact_plus_enrich_governance",
-                    standard_run_artifacts={
-                        "digest": "dimensions/D16_external_macro_geopolitical_context.md",
-                        "sidecar": "dimensions/D16_external_macro_events_index.json",
-                    },
-                    reason="V3 freezes D16 as one markdown digest plus one sidecar; fast/enrich split only changes execution staging, not artifact contract.",
-                ),
-                "blocks": {
-                    "calendar_jiedu": {
-                        "delivery_class": "enrich",
-                        "enrich_pending": any(event.get("jin10_calendar_data_id") for event in events),
-                    },
-                    "background_explainers": {
-                        "delivery_class": "enrich",
-                        "enrich_pending": True,
-                    },
-                },
-            },
         },
         "uncertainty_flags": uncertainty_flags,
+        "enrich_pending": enrich_pending,
+        "fallback_used": False,
+        "provider_governance": {
+            "jin10_public_macro": provider_governance_details("jin10_public_macro")
+        },
         "source_providers": ["jin10_public_macro"],
         "attempted_providers": ["jin10_public_macro"],
     }
-
-
-def _enrich_d16_macro_bundle_with_xnews(bundle: dict[str, Any]) -> dict[str, Any]:
-    enriched = dict(bundle)
-    events = [dict(event) for event in enriched.get("events") or []]
-    macro_releases = [dict(item) for item in enriched.get("macro_releases") or []]
-    background_explainers = list(enriched.get("background_explainers") or [])
-    uncertainty_flags = list(enriched.get("uncertainty_flags") or [])
-    jiedu_completed = True
-
-    for event in events:
-        data_id = event.get("jin10_calendar_data_id")
-        if not data_id:
-            continue
-        if any(str(ref).startswith("jin10://jiedu/") for ref in event.get("evidence_refs") or []):
-            continue
-        try:
-            jiedu_payload = fetch_jin10_jiedu(data_id)
-        except Exception:
-            jiedu_completed = False
-            continue
-        jiedu_summary = _text_blob(
-            jiedu_payload.get("paraphrase"),
-            jiedu_payload.get("impact"),
-            jiedu_payload.get("concern"),
-            jiedu_payload.get("method"),
-        )
-        if jiedu_summary:
-            event["summary"] = _text_blob(event.get("summary"), jiedu_summary)
-        evidence_refs = list(event.get("evidence_refs") or [])
-        evidence_refs.append(f"jin10://jiedu/{data_id}")
-        event["evidence_refs"] = evidence_refs
-        macro_release_index = event.get("macro_release_index")
-        if isinstance(macro_release_index, int) and 0 <= macro_release_index < len(macro_releases) and jiedu_summary:
-            macro_entry = dict(macro_releases[macro_release_index])
-            macro_entry["text"] = _text_blob(macro_entry.get("text"), jiedu_summary)
-            macro_releases[macro_release_index] = macro_entry
-
-    if not jiedu_completed and "jin10_jiedu_partial" not in uncertainty_flags:
-        uncertainty_flags.append("jin10_jiedu_partial")
-
-    listing = fetch_jin10_xnews_listing(section_id=53, page=1)
-    for item in listing[:3]:
-        detail = fetch_jin10_xnews_detail(item["article_id"])
-        title = detail.get("title") or item.get("title")
-        if not title:
-            continue
-        summary = detail.get("summary") or detail.get("content")
-        background_explainers.append(
-            {
-                "text": title if not summary else f"{title} | {summary[:120]}",
-                "event_time": detail.get("published_at"),
-            }
-        )
-        events.append(
-            _d16_event(
-                event_id=f"jin10-xnews-{item['article_id']}",
-                title=title,
-                source="jin10_xnews",
-                event_time=detail.get("published_at"),
-                region=_region_from_text(title, summary),
-                category="background_explainer",
-                summary=summary[:280] if isinstance(summary, str) else None,
-                evidence_refs=[detail.get("url")] if detail.get("url") else [],
-            )
-        )
-
-    enriched["events"] = events
-    enriched["macro_releases"] = macro_releases[:6]
-    enriched["background_explainers"] = background_explainers[:3]
-    enriched["uncertainty_flags"] = uncertainty_flags
-    enriched["source_breakdown"] = _d16_source_breakdown(events)
-    enriched["top_topics"] = _d16_top_topics(events)
-    derived_metrics = dict(enriched.get("derived_metrics") or {})
-    derived_metrics["global_risk_bias"] = next((event["derived_metrics"]["global_risk_bias"] for event in events if event.get("derived_metrics")), derived_metrics.get("global_risk_bias", "mixed"))
-    derived_metrics["urgency_score"] = max((event["derived_metrics"].get("urgency_score") or 0 for event in events if event.get("derived_metrics")), default=derived_metrics.get("urgency_score") or 0.0)
-    path_governance = dict(derived_metrics.get("path_governance") or {})
-    path_governance["fast_path"] = path_governance.get("fast_path") or ProviderAttemptOutcome.AVAILABLE.value
-    path_governance["enrich_path"] = ProviderAttemptOutcome.AVAILABLE.value
-    derived_metrics["path_governance"] = path_governance
-    delivery_governance = dict(derived_metrics.get("delivery_governance") or {})
-    blocks = dict(delivery_governance.get("blocks") or {})
-    if "calendar_jiedu" in blocks:
-        blocks["calendar_jiedu"] = {
-            **dict(blocks["calendar_jiedu"]),
-            "enrich_pending": not jiedu_completed,
-        }
-    if "background_explainers" in blocks:
-        blocks["background_explainers"] = {
-            **dict(blocks["background_explainers"]),
-            "enrich_pending": False,
-        }
-    delivery_governance["blocks"] = blocks
-    derived_metrics["delivery_governance"] = delivery_governance
-    enriched["derived_metrics"] = derived_metrics
-    return enriched
-
-
-def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
-    bundle = _fetch_jin10_macro_fast_bundle(target_context)
-    try:
-        return _enrich_d16_macro_bundle_with_xnews(bundle)
-    except Exception:
-        uncertainty_flags = list(bundle.get("uncertainty_flags") or [])
-        if "jin10_xnews_partial" not in uncertainty_flags:
-            uncertainty_flags.append("jin10_xnews_partial")
-        bundle["uncertainty_flags"] = uncertainty_flags
-        derived_metrics = dict(bundle.get("derived_metrics") or {})
-        path_governance = dict(derived_metrics.get("path_governance") or {})
-        path_governance["enrich_path"] = ProviderAttemptOutcome.RUNTIME_FAILED.value
-        derived_metrics["path_governance"] = path_governance
-        bundle["derived_metrics"] = derived_metrics
-        return bundle
 
 
 def _series_last_change_pct(close) -> float | None:
@@ -4089,6 +4107,44 @@ def _provider_id(value: Any) -> str | None:
     return normalized or None
 
 
+def _append_provider_id(value: Any, sink: list[str], seen: set[str]) -> None:
+    provider = _provider_id(value)
+    if provider is None or provider in seen:
+        return
+    seen.add(provider)
+    sink.append(provider)
+
+
+def _append_provider_ids_from_metadata(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, dict):
+        for key in ("primary_provider", "selected_provider", "fallback_provider"):
+            _append_provider_id(value.get(key), sink, seen)
+        fallback_providers = value.get("fallback_providers")
+        if isinstance(fallback_providers, list):
+            for provider in fallback_providers:
+                _append_provider_id(provider, sink, seen)
+        for provider in value.values():
+            _append_provider_id(provider, sink, seen)
+        return
+    if isinstance(value, list):
+        for provider in value:
+            _append_provider_id(provider, sink, seen)
+
+
+def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, dict):
+        _append_provider_id(value.get("provider"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("field_provenance"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("provider_resolution"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("source_resolution"), sink, seen)
+        for child in value.values():
+            _collect_provider_ids(child, sink, seen)
+        return
+    if isinstance(value, list):
+        for item in value:
+            _collect_provider_ids(item, sink, seen)
+
+
 def _field_provenance_for_price_like(price_like: dict[str, Any], *, provider: str | None) -> dict[str, str]:
     if provider is None:
         return {}
@@ -4189,21 +4245,54 @@ def _merge_volatility_blocks(primary: dict[str, Any] | None, backup: dict[str, A
     }
 
 
+def _prepare_frame_pick_frame(frame):
+    if frame is None or getattr(frame, "empty", True):
+        return frame
+
+    prepared = frame.copy()
+    columns = list(getattr(prepared, "columns", ()))
+    if "代码" in columns and "_code_text" not in columns:
+        prepared["_code_text"] = prepared["代码"].astype(str)
+    if "名称" in columns and "_name_text" not in columns:
+        prepared["_name_text"] = prepared["名称"].astype(str)
+    if "最新价" in columns and "_latest_num" not in columns:
+        prepared["_latest_num"] = prepared["最新价"].apply(_to_float)
+
+    prev_col = "昨结" if "昨结" in columns else ("昨收价" if "昨收价" in columns else None)
+    if prev_col is not None and "_prev_num" not in columns:
+        prepared["_prev_num"] = prepared[prev_col].apply(_to_float)
+    elif "_prev_num" not in columns:
+        prepared["_prev_num"] = None
+
+    if "持仓量" in columns and "_open_interest_num" not in columns:
+        prepared["_open_interest_num"] = prepared["持仓量"].apply(_to_float)
+    elif "_open_interest_num" not in columns:
+        prepared["_open_interest_num"] = 0
+
+    return prepared
+
+
 def _frame_pick(frame, *, codes: tuple[str, ...] = (), exact_names: tuple[str, ...] = (), name_tokens: tuple[str, ...] = ()): 
-    subset = frame[frame["代码"].astype(str).isin(codes)] if codes else frame.iloc[0:0]
+    code_series = frame["_code_text"] if "_code_text" in getattr(frame, "columns", ()) else frame["代码"].astype(str)
+    name_series = frame["_name_text"] if "_name_text" in getattr(frame, "columns", ()) else frame["名称"].astype(str)
+
+    subset = frame[code_series.isin(codes)] if codes else frame.iloc[0:0]
     if subset.empty and exact_names:
-        subset = frame[frame["名称"].astype(str).isin(exact_names)]
+        subset = frame[name_series.isin(exact_names)]
     if subset.empty and name_tokens:
-        mask = frame["名称"].astype(str).str.contains("|".join(name_tokens), case=False, na=False)
+        mask = name_series.str.contains("|".join(name_tokens), case=False, na=False)
         subset = frame[mask]
     if subset.empty:
         return None
     subset = subset.copy()
-    subset["最新价_num"] = subset["最新价"].apply(_to_float)
-    prev_col = "昨结" if "昨结" in subset.columns else ("昨收价" if "昨收价" in subset.columns else None)
-    subset["昨结_num"] = subset[prev_col].apply(_to_float) if prev_col else None
-    subset["持仓量_num"] = subset.get("持仓量", 0).apply(_to_float) if "持仓量" in subset.columns else 0
-    subset = subset.sort_values(by=["最新价_num", "昨结_num", "持仓量_num"], ascending=False, na_position="last")
+    if "_latest_num" not in subset.columns:
+        subset["_latest_num"] = subset["最新价"].apply(_to_float)
+    if "_prev_num" not in subset.columns:
+        prev_col = "昨结" if "昨结" in subset.columns else ("昨收价" if "昨收价" in subset.columns else None)
+        subset["_prev_num"] = subset[prev_col].apply(_to_float) if prev_col else None
+    if "_open_interest_num" not in subset.columns:
+        subset["_open_interest_num"] = subset.get("持仓量", 0).apply(_to_float) if "持仓量" in subset.columns else 0
+    subset = subset.sort_values(by=["_latest_num", "_prev_num", "_open_interest_num"], ascending=False, na_position="last")
     return subset.iloc[0]
 
 
@@ -4217,8 +4306,8 @@ def _last_with_fallback(row) -> tuple[float | None, str]:
 def _fetch_akshare_bundle() -> dict[str, Any]:
     import akshare as ak
 
-    index_df = ak.index_global_spot_em()
-    futures_df = ak.futures_global_spot_em()
+    index_df = _prepare_frame_pick_frame(ak.index_global_spot_em())
+    futures_df = _prepare_frame_pick_frame(ak.futures_global_spot_em())
 
     def spot_entry(spec: dict[str, Any]) -> dict[str, Any] | None:
         row = _frame_pick(index_df, codes=tuple(spec.get("codes") or ()), exact_names=tuple(spec.get("exact_names") or ()))
@@ -4358,20 +4447,248 @@ def _derive_global_metrics(global_inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def _global_input_providers(global_inputs: dict[str, Any]) -> list[str]:
-    return collect_global_regime_provider_ids(
-        global_inputs.get("equity_indices"),
-        global_inputs.get("index_futures"),
-        global_inputs.get("commodities"),
-        global_inputs.get("etf_flows"),
-        global_inputs.get("fx"),
-        global_inputs.get("rates"),
-        global_inputs.get("volatility"),
-        include_local_derived=True,
+    providers: list[str] = []
+    seen: set[str] = set()
+
+    for block_name in ("equity_indices", "index_futures", "commodities", "etf_flows", "fx", "rates", "volatility"):
+        _collect_provider_ids(global_inputs.get(block_name), providers, seen)
+
+    _append_provider_id("local_derived", providers, seen)
+    return providers
+
+
+def _unique_non_empty_strings(*groups: Any) -> list[str]:
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for group in groups:
+        if not isinstance(group, (list, tuple, set)):
+            continue
+        for value in group:
+            if not isinstance(value, str):
+                continue
+            stripped = value.strip()
+            if not stripped or stripped in seen:
+                continue
+            seen.add(stripped)
+            normalized.append(stripped)
+    return normalized
+
+
+def _provider_attempt_outcome_value(attempt: ProviderAttempt) -> str:
+    outcome = getattr(attempt, "outcome", None)
+    return outcome.value if hasattr(outcome, "value") else str(outcome)
+
+
+def _jin10_calendar_data_id(event: dict[str, Any]) -> str | None:
+    event_id = event.get("event_id")
+    if isinstance(event_id, str) and event_id.startswith("jin10-calendar-"):
+        value = event_id.removeprefix("jin10-calendar-").strip()
+        if value:
+            return value
+    for evidence_ref in event.get("evidence_refs") or []:
+        if isinstance(evidence_ref, str) and evidence_ref.startswith("jin10://calendar/"):
+            value = evidence_ref.removeprefix("jin10://calendar/").strip()
+            if value:
+                return value
+    return None
+
+
+def _jin10_xnews_article_id(event: dict[str, Any]) -> str | None:
+    event_id = event.get("event_id")
+    if isinstance(event_id, str) and event_id.startswith("jin10-xnews-"):
+        value = event_id.removeprefix("jin10-xnews-").strip()
+        if value:
+            return value
+    for evidence_ref in event.get("evidence_refs") or []:
+        if not isinstance(evidence_ref, str):
+            continue
+        match = re.search(r"/details/(\d+)", evidence_ref)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def _remove_string_flag(values: list[str], flag: str) -> list[str]:
+    return [value for value in values if value != flag]
+
+
+def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> int:
+    events = list(macro_bundle.get("events") or [])
+    macro_releases = list(macro_bundle.get("macro_releases") or [])
+    release_event_indexes = [
+        idx
+        for idx, event in enumerate(events)
+        if isinstance(event, dict)
+        and event.get("category") == "macro_release"
+        and event.get("source") == "jin10_calendar"
+    ]
+    enriched_count = 0
+
+    for release_idx, event_idx in enumerate(release_event_indexes):
+        event = dict(events[event_idx])
+        data_id = _jin10_calendar_data_id(event)
+        if data_id is None:
+            continue
+        detail = fetch_jin10_jiedu(data_id)
+        detail_text = _text_blob(
+            detail.get("paraphrase"),
+            detail.get("summary"),
+            detail.get("content"),
+            detail.get("title"),
+        )
+        if not detail_text:
+            continue
+
+        summary = _text_blob(event.get("summary"))
+        if detail_text not in (summary or ""):
+            event["summary"] = detail_text if summary is None else _text_blob(summary, f"jiedu={detail_text}")
+        evidence_refs = list(event.get("evidence_refs") or [])
+        jiedu_ref = f"jin10://jiedu/{data_id}"
+        if jiedu_ref not in evidence_refs:
+            evidence_refs.append(jiedu_ref)
+        event["evidence_refs"] = evidence_refs
+        events[event_idx] = event
+
+        if release_idx < len(macro_releases) and isinstance(macro_releases[release_idx], dict):
+            release_entry = dict(macro_releases[release_idx])
+            release_text = _text_blob(release_entry.get("text"))
+            if detail_text not in (release_text or ""):
+                release_entry["text"] = (
+                    detail_text if release_text is None else _text_blob(release_text, f"jiedu={detail_text}")
+                )
+            macro_releases[release_idx] = release_entry
+
+        enriched_count += 1
+
+    macro_bundle["events"] = events
+    macro_bundle["macro_releases"] = macro_releases
+    return enriched_count
+
+
+def _apply_d16_xnews_detail_enrich(macro_bundle: dict[str, Any]) -> int:
+    events = list(macro_bundle.get("events") or [])
+    explainers = list(macro_bundle.get("background_explainers") or [])
+    explainer_event_indexes = [
+        idx
+        for idx, event in enumerate(events)
+        if isinstance(event, dict)
+        and event.get("category") == "background_explainer"
+        and event.get("source") == "jin10_xnews"
+    ]
+    enriched_count = 0
+
+    for explainer_idx, event_idx in enumerate(explainer_event_indexes):
+        event = dict(events[event_idx])
+        article_id = _jin10_xnews_article_id(event)
+        if article_id is None:
+            continue
+        detail = fetch_jin10_xnews_detail(article_id)
+        detail_title = _text_blob(detail.get("title")) or _text_blob(event.get("title"))
+        detail_summary = _text_blob(detail.get("summary"), detail.get("content"))
+        detail_published_at = detail.get("published_at") or event.get("event_time")
+        if detail_title:
+            event["title"] = detail_title
+        if detail_summary:
+            event["summary"] = detail_summary
+        if detail_published_at:
+            event["event_time"] = detail_published_at
+        evidence_refs = list(event.get("evidence_refs") or [])
+        detail_url = detail.get("url")
+        if isinstance(detail_url, str) and detail_url not in evidence_refs:
+            evidence_refs.append(detail_url)
+        event["evidence_refs"] = evidence_refs
+        events[event_idx] = event
+
+        if explainer_idx < len(explainers) and isinstance(explainers[explainer_idx], dict):
+            text = detail_title or _text_blob(explainers[explainer_idx].get("text"))
+            if detail_summary and text:
+                text = f"{text} | {detail_summary[:120]}"
+            explainers[explainer_idx] = {
+                **dict(explainers[explainer_idx]),
+                "text": text,
+                "event_time": detail_published_at,
+            }
+
+        enriched_count += 1
+
+    macro_bundle["events"] = events
+    macro_bundle["background_explainers"] = explainers
+    return enriched_count
+
+
+def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[str, Any]) -> D16RuntimePayload:
+    enriched_bundle = deepcopy(macro_bundle)
+    pending = _unique_non_empty_strings(enriched_bundle.get("enrich_pending"))
+    uncertainty_flags = _unique_non_empty_strings(enriched_bundle.get("uncertainty_flags"))
+    provider_attempts: list[ProviderAttempt] = []
+
+    if "jin10_jiedu" in pending:
+        _, jiedu_attempt = _attempt(
+            "jin10_public_macro",
+            lambda: _apply_d16_jiedu_enrich(enriched_bundle),
+            detail="Jin10 jiedu staged enrich route executed",
+            route="_fetch_d16_jiedu_enrich",
+            memory_scope=target_context.canonical_id,
+        )
+        provider_attempts.append(jiedu_attempt)
+        if _provider_attempt_outcome_value(jiedu_attempt) in {
+            ProviderAttemptOutcome.AVAILABLE.value,
+            ProviderAttemptOutcome.INSUFFICIENT.value,
+        }:
+            pending = _remove_string_flag(pending, "jin10_jiedu")
+            uncertainty_flags = _remove_string_flag(uncertainty_flags, "jin10_jiedu_enrich_pending")
+            if _provider_attempt_outcome_value(jiedu_attempt) == ProviderAttemptOutcome.INSUFFICIENT.value:
+                uncertainty_flags = _unique_non_empty_strings(uncertainty_flags, ["jin10_jiedu_source_gap"])
+
+    if "jin10_xnews_detail" in pending:
+        _, xnews_attempt = _attempt(
+            "jin10_public_macro",
+            lambda: _apply_d16_xnews_detail_enrich(enriched_bundle),
+            detail="Jin10 xnews-detail staged enrich route executed",
+            route="_fetch_d16_xnews_detail_enrich",
+            memory_scope=target_context.canonical_id,
+        )
+        provider_attempts.append(xnews_attempt)
+        if _provider_attempt_outcome_value(xnews_attempt) in {
+            ProviderAttemptOutcome.AVAILABLE.value,
+            ProviderAttemptOutcome.INSUFFICIENT.value,
+        }:
+            pending = _remove_string_flag(pending, "jin10_xnews_detail")
+            uncertainty_flags = _remove_string_flag(uncertainty_flags, "jin10_xnews_detail_enrich_pending")
+            if _provider_attempt_outcome_value(xnews_attempt) == ProviderAttemptOutcome.INSUFFICIENT.value:
+                uncertainty_flags = _unique_non_empty_strings(uncertainty_flags, ["jin10_xnews_detail_source_gap"])
+
+    enriched_bundle["target_context"] = target_context
+    enriched_bundle["enrich_pending"] = pending
+    enriched_bundle["uncertainty_flags"] = uncertainty_flags
+    enriched_bundle["provider_governance"] = {
+        "jin10_public_macro": provider_governance_details("jin10_public_macro")
+    }
+    enriched_bundle["source_providers"] = _unique_non_empty_strings(
+        enriched_bundle.get("source_providers"),
+        ["jin10_public_macro"],
+    )
+    enriched_bundle["attempted_providers"] = _unique_non_empty_strings(
+        enriched_bundle.get("attempted_providers"),
+        ["jin10_public_macro"],
     )
 
-def _default_d16_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
-    observed_at = datetime.now(timezone.utc)
-    return {
+    return D16RuntimePayload(
+        macro_bundle=enriched_bundle,
+        provider_attempts=provider_attempts,
+        source_providers=list(enriched_bundle.get("source_providers") or []),
+    )
+
+
+def fetch_d16_fast_context(target_context: TargetContext) -> D16RuntimePayload:
+    macro_bundle, d16_attempt = _attempt(
+        "jin10_public_macro",
+        lambda: _fetch_jin10_macro_bundle(target_context),
+        detail="Jin10 public-only macro context route executed",
+        route="_fetch_jin10_macro_bundle",
+        memory_scope=target_context.canonical_id,
+    )
+    macro_bundle = macro_bundle or {
         "target_context": target_context,
         "events": [],
         "macro_releases": [],
@@ -4382,105 +4699,65 @@ def _default_d16_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         "top_topics": [],
         "linked_d9_event_ids": [],
         "coverage_window": {
-            "start": (observed_at - timedelta(hours=72)).isoformat(),
-            "end": observed_at.isoformat(),
+            "start": (datetime.now(timezone.utc) - timedelta(hours=72)).isoformat(),
+            "end": datetime.now(timezone.utc).isoformat(),
         },
-        "derived_metrics": {
-            "path_governance": {
-                "fast_path": ProviderAttemptOutcome.INSUFFICIENT.value,
-                "enrich_path": ProviderAttemptOutcome.NOT_ATTEMPTED.value,
-            },
-            "delivery_governance": {
-                "artifact_contract": _artifact_contract_governance(
-                    dimension_id="D16",
-                    mode="single_artifact_plus_enrich_governance",
-                    standard_run_artifacts={
-                        "digest": "dimensions/D16_external_macro_geopolitical_context.md",
-                        "sidecar": "dimensions/D16_external_macro_events_index.json",
-                    },
-                    reason="V3 freezes D16 as one markdown digest plus one sidecar; fast/enrich split only changes execution staging, not artifact contract.",
-                )
-            },
+        "derived_metrics": {},
+        "enrich_pending": [],
+        "fallback_used": False,
+        "provider_governance": {
+            "jin10_public_macro": provider_governance_details("jin10_public_macro")
         },
         "attempted_providers": ["jin10_public_macro"],
-        "source_providers": ["jin10_public_macro"],
     }
-
-
-def _local_derived_attempt() -> ProviderAttempt:
-    return ProviderAttempt(
-        provider="local_derived",
-        route_role=ProviderRouteRole.MAINLINE_PUBLIC,
-        attempted=True,
-        outcome=ProviderAttemptOutcome.AVAILABLE,
-        detail="Local-derived D17 factor layer executed",
-    )
-
-
-def fetch_d16_runtime_bundle(target_context: TargetContext) -> D16RuntimeBundle:
-    fast_bundle, fast_attempt = _attempt(
-        "jin10_public_macro",
-        lambda: _fetch_jin10_macro_fast_bundle(target_context),
-        detail="Jin10 D16 fast-path route executed",
-        route="d16_fast_path",
-    )
-    macro_bundle = fast_bundle or _default_d16_macro_bundle(target_context)
-    derived_metrics = dict(macro_bundle.get("derived_metrics") or {})
-    path_governance = dict(derived_metrics.get("path_governance") or {})
-    path_governance["fast_path"] = getattr(fast_attempt.outcome, "value", fast_attempt.outcome)
-    derived_metrics["path_governance"] = path_governance
-    macro_bundle["derived_metrics"] = derived_metrics
-
-    enrich_bundle, enrich_attempt = _attempt(
-        "jin10_public_macro",
-        lambda: _enrich_d16_macro_bundle_with_xnews(macro_bundle),
-        detail="Jin10 D16 enrich-path route executed",
-        route="d16_enrich_path",
-    )
-    if enrich_bundle is not None:
-        macro_bundle = enrich_bundle
-    else:
-        uncertainty_flags = list(macro_bundle.get("uncertainty_flags") or [])
-        if "jin10_xnews_partial" not in uncertainty_flags:
-            uncertainty_flags.append("jin10_xnews_partial")
-        macro_bundle["uncertainty_flags"] = uncertainty_flags
-    derived_metrics = dict(macro_bundle.get("derived_metrics") or {})
-    path_governance = dict(derived_metrics.get("path_governance") or {})
-    path_governance["enrich_path"] = getattr(enrich_attempt.outcome, "value", enrich_attempt.outcome)
-    derived_metrics["path_governance"] = path_governance
-    macro_bundle["derived_metrics"] = derived_metrics
-
-    source_providers = ["jin10_public_macro"] if any(macro_bundle.get(key) for key in ("events", "macro_releases", "policy_risk_events", "holiday_context", "background_explainers")) else []
-    return D16RuntimeBundle(
+    source_providers = list(macro_bundle.get("source_providers") or [])
+    if not source_providers and (
+        macro_bundle.get("events")
+        or macro_bundle.get("macro_releases")
+        or macro_bundle.get("policy_risk_events")
+        or macro_bundle.get("holiday_context")
+        or macro_bundle.get("background_explainers")
+    ):
+        source_providers = ["jin10_public_macro"]
+    return D16RuntimePayload(
         macro_bundle=macro_bundle,
-        provider_attempts=[fast_attempt, enrich_attempt],
+        provider_attempts=[d16_attempt],
         source_providers=source_providers,
     )
 
 
-def fetch_d17_runtime_bundle(target_context: TargetContext) -> D17RuntimeBundle:
+def fetch_d17_global_core(target_context: TargetContext) -> D17RuntimePayload:
     yfinance_bundle, yfinance_attempt = _attempt(
         "yfinance",
         _fetch_yfinance_bundle,
-        detail="D17 core yfinance route executed",
-        route="d17_core_yfinance",
+        detail="yfinance global regime route executed",
+        route="_fetch_yfinance_bundle",
+        memory_scope="global_regime_core",
     )
     fred_bundle, fred_attempt = _attempt(
         "fred",
         _fetch_fred_bundle,
-        detail="D17 core FRED route executed",
-        route="d17_core_fred",
+        detail="FRED rates / broad USD route executed",
+        route="_fetch_fred_bundle",
+        memory_scope="global_regime_core",
     )
     akshare_bundle, akshare_attempt = _attempt(
         "akshare",
         _fetch_akshare_bundle,
-        detail="D17 core AKShare route executed",
-        route="d17_core_akshare",
+        detail="AKShare global board route executed",
+        route="_fetch_akshare_bundle",
+        memory_scope="global_regime_core",
+    )
+    jin10_etf_bundle = {"etf_flows": []}
+    jin10_etf_attempt = _not_attempted_public_attempt(
+        provider="jin10_etf_flows",
+        detail="Jin10 ETF DataCenter route deferred out of the sync global-core path",
     )
 
     yfinance_bundle = yfinance_bundle or {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}}
     fred_bundle = fred_bundle or {"equity_indices": [], "rates": {}, "fx": {}, "volatility": {"vix": {}, "vix_backup": {}}}
     akshare_bundle = akshare_bundle or {"equity_indices": [], "fx": {}, "index_futures": [], "commodities": []}
+    jin10_etf_bundle = jin10_etf_bundle or {"etf_flows": []}
 
     fx_payload = {**(fred_bundle.get("fx") or {}), **(akshare_bundle.get("fx") or {})}
     if fx_payload:
@@ -4510,49 +4787,84 @@ def fetch_d17_runtime_bundle(target_context: TargetContext) -> D17RuntimeBundle:
         "fx": fx_payload,
         "rates": fred_bundle.get("rates") or {},
         "commodities": list(akshare_bundle.get("commodities") or []),
-        "etf_flows": [],
+        "etf_flows": list(jin10_etf_bundle.get("etf_flows") or []),
         "provider_stack": ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"],
         "derived_metrics": {},
-        "uncertainty_flags": ["exact_dxy_history_partial", "jin10_etf_flows_gated_before_enablement"],
+        "uncertainty_flags": ["exact_dxy_history_partial", "sync_deferred_block:etf_flows"],
     }
     if not (global_inputs["volatility"].get("vix") or {}).get("last"):
         global_inputs["uncertainty_flags"].append("vix_primary_unavailable")
-    derived_metrics = _derive_global_metrics(global_inputs)
-    derived_metrics["path_governance"] = {
-        "core_path": ProviderAttemptOutcome.AVAILABLE.value if _global_input_providers(global_inputs) else ProviderAttemptOutcome.INSUFFICIENT.value,
-        "etf_enrich_path": ProviderAttemptOutcome.GATED_BEFORE_ENABLEMENT.value,
+    global_inputs["derived_metrics"] = {
+        **_derive_global_metrics(global_inputs),
+        "sync_deferred_blocks": ["etf_flows"],
     }
-    derived_metrics["delivery_governance"] = {
-        "artifact_contract": _artifact_contract_governance(
-            dimension_id="D17",
-            mode="single_artifact_plus_staged_enrich_governance",
-            standard_run_artifacts={"board": "dimensions/D17_global_regime_factor_board.json"},
-            reason="V3 freezes D17 as one canonical board artifact; staged enrich only changes provider assembly inside the same mandatory-block contract.",
-        )
-    }
-    global_inputs["derived_metrics"] = derived_metrics
 
-    source_providers = _global_input_providers(global_inputs)
-    provider_attempts = [
-        yfinance_attempt,
-        fred_attempt,
-        akshare_attempt,
-        build_jin10_gated_attempt(detail="Jin10 ETF flow route retained as governance-gated enrichment"),
-        _local_derived_attempt(),
-    ]
-    return D17RuntimeBundle(
+    return D17RuntimePayload(
         global_inputs=global_inputs,
+        provider_attempts=[yfinance_attempt, fred_attempt, akshare_attempt, jin10_etf_attempt],
+        source_providers=_global_input_providers(global_inputs),
+    )
+
+
+def enrich_d17_global_core(target_context: TargetContext, global_inputs: dict[str, Any]) -> D17RuntimePayload:
+    enriched_inputs = deepcopy(global_inputs)
+    provider_attempts: list[ProviderAttempt] = []
+    derived_metrics = dict(enriched_inputs.get("derived_metrics") or {})
+    sync_deferred_blocks = _unique_non_empty_strings(derived_metrics.get("sync_deferred_blocks"))
+    uncertainty_flags = _unique_non_empty_strings(enriched_inputs.get("uncertainty_flags"))
+    should_enrich_etf = (
+        "etf_flows" in sync_deferred_blocks
+        or "sync_deferred_block:etf_flows" in uncertainty_flags
+    )
+
+    if should_enrich_etf:
+        etf_bundle, etf_attempt = _attempt(
+            "jin10_etf_flows",
+            _fetch_jin10_etf_bundle,
+            detail="Jin10 ETF DataCenter staged enrich route executed",
+            route="_fetch_jin10_etf_bundle",
+            memory_scope="global_regime_enrich",
+        )
+        provider_attempts.append(etf_attempt)
+        if etf_bundle is not None:
+            enriched_inputs["etf_flows"] = list((etf_bundle or {}).get("etf_flows") or [])
+        if _provider_attempt_outcome_value(etf_attempt) in {
+            ProviderAttemptOutcome.AVAILABLE.value,
+            ProviderAttemptOutcome.INSUFFICIENT.value,
+        }:
+            sync_deferred_blocks = _remove_string_flag(sync_deferred_blocks, "etf_flows")
+            uncertainty_flags = _remove_string_flag(uncertainty_flags, "sync_deferred_block:etf_flows")
+
+    derived_metrics["sync_deferred_blocks"] = sync_deferred_blocks
+    enriched_inputs["derived_metrics"] = derived_metrics
+    enriched_inputs["uncertainty_flags"] = uncertainty_flags
+    enriched_inputs["target_context"] = target_context
+    enriched_inputs["provider_stack"] = _unique_non_empty_strings(
+        enriched_inputs.get("provider_stack"),
+        ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"],
+    )
+
+    return D17RuntimePayload(
+        global_inputs=enriched_inputs,
         provider_attempts=provider_attempts,
-        source_providers=source_providers,
+        source_providers=_global_input_providers(enriched_inputs),
     )
 
 
 def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRuntimeBundle:
-    d16_bundle = fetch_d16_runtime_bundle(target_context)
-    d17_bundle = fetch_d17_runtime_bundle(target_context)
+    d16_payload = fetch_d16_fast_context(target_context)
+    d17_payload = fetch_d17_global_core(target_context)
+    dimension_attempts = {
+        "D16": list(d16_payload.provider_attempts),
+        "D17": list(d17_payload.provider_attempts),
+    }
+    dimension_sources = {
+        "D16": list(d16_payload.source_providers),
+        "D17": list(d17_payload.source_providers),
+    }
     return ExternalRuntimeBundle(
-        macro_bundle=d16_bundle.macro_bundle,
-        global_inputs=d17_bundle.global_inputs,
-        dimension_attempts={"D16": d16_bundle.provider_attempts, "D17": d17_bundle.provider_attempts},
-        dimension_sources={"D16": d16_bundle.source_providers, "D17": d17_bundle.source_providers},
+        macro_bundle=d16_payload.macro_bundle,
+        global_inputs=d17_payload.global_inputs,
+        dimension_attempts=dimension_attempts,
+        dimension_sources=dimension_sources,
     )

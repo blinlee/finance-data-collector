@@ -138,14 +138,12 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
     "jin10_etf_flows": ProviderMeta(
         provider_id="jin10_etf_flows",
         family_name="Jin10 ETF Flows",
-        role=ProviderRole.GATED,
-        activation_policy=ActivationPolicy.GATED_BEFORE_ENABLEMENT,
+        role=ProviderRole.PRIMARY,
+        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
         provenance=ProvenanceClass.PUBLIC_WEB,
-        risk_tags=["public_web_api_risk", "terms_review_required"],
-        coverage_scope=["etf_flow", "d17"],
-        notes="Technically viable D17 ETF-flow enrichment route retained for governance-visible layering, but not default-enabled in phase 1.",
-        concurrency_cap=1,
-        failure_memory_seconds=90,
+        risk_tags=["public_web_api_risk"],
+        coverage_scope=["etf_flow", "cn_etf", "d17"],
+        notes="Default-enabled Jin10 DataCenter ETF route for GLD / SLV holdings in the frozen D17 provider stack.",
     ),
     "local_derived": ProviderMeta(
         provider_id="local_derived",
@@ -191,7 +189,7 @@ _DEFAULT_MAINLINE_DIMENSIONS = frozenset(
 )
 
 _DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION: dict[str, tuple[str, ...]] = {
-    "D1": ("akshare",),
+    "D1": ("akshare", "eastmoney_public", "tencent_quote"),
     "D2": ("akshare",),
     "D3": ("eastmoney_public",),
     "D4": ("eastmoney_public", "tencent_quote"),
@@ -199,11 +197,10 @@ _DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION: dict[str, tuple[str, ...]] = {
     "D8": ("eastmoney_public", "tencent_quote"),
     "D14": ("tencent_quote",),
     "D16": ("jin10_public_macro",),
-    "D17": ("yfinance", "fred", "akshare", "local_derived"),
+    "D17": ("yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"),
 }
 
 _ROUTE_OVERRIDES: dict[tuple[str, str], list[ProviderRuntimeRoute]] = {
-    ("D1", "hk_equity"): [],
     ("D6", "hk_equity"): [
         build_jin10_gated_route(
             dimension_id="D6",
@@ -229,9 +226,6 @@ def resolve_runtime_routes(dimension_id: str, target_class: str) -> list[Provide
     routes = _ROUTE_OVERRIDES.get((dimension_id, target_class))
     if routes is not None:
         return [route.model_copy(deep=True) for route in routes]
-
-    if dimension_id == "D1" and target_class != "a_share_equity":
-        return []
 
     if dimension_id in _DEFAULT_MAINLINE_DIMENSIONS:
         providers = _DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION.get(dimension_id, ("akshare",))

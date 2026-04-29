@@ -75,9 +75,11 @@ _META_ONLY_PUBLIC_KEYS = {
 }
 
 AKSHARE_D1_QUOTE_SOURCE_FAMILY = "akshare.stock_bid_ask_em"
-AKSHARE_D1_SPOT_FALLBACK_SOURCE_FAMILY = "akshare.stock_zh_a_spot_em"
 AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY = "akshare.stock_bid_ask_em+stock_tfp_em"
-AKSHARE_D1_TRADING_STATUS_SPOT_FALLBACK_SOURCE_FAMILY = "akshare.stock_zh_a_spot_em+stock_tfp_em"
+EASTMONEY_D1_QUOTE_SOURCE_FAMILY = "eastmoney.push2delay.stock.get"
+EASTMONEY_D1_TRADING_STATUS_SOURCE_FAMILY = "eastmoney.push2delay.stock.get+stock_tfp_em"
+TENCENT_D1_QUOTE_SOURCE_FAMILY = "tencent.qt.gtimg.cn"
+TENCENT_D1_TRADING_STATUS_SOURCE_FAMILY = "tencent.qt.gtimg.cn+stock_tfp_em"
 
 
 def build_ah_public_route(
