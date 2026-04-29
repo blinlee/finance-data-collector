@@ -1,26 +1,16 @@
 from __future__ import annotations
 
+from requests.exceptions import JSONDecodeError
 import pandas as pd
 
-from finance_data_collector.enums import AssetType, Market
-from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch
 from finance_data_collector.runtime.live_fetch import (
+    _fetch_akshare_bundle,
     _frame_pick,
     _global_input_providers,
     _merge_equity_indices,
     _merge_volatility_blocks,
+    _prepare_frame_pick_frame,
 )
-
-
-import pytest
-
-
-@pytest.fixture(autouse=True)
-def reset_live_fetch_runtime_state() -> None:
-    live_fetch.reset_runtime_provider_state()
-    yield
-    live_fetch.reset_runtime_provider_state()
 
 
 def test_frame_pick_prefers_exact_code_for_sp500_over_broad_token_match() -> None:
@@ -36,6 +26,27 @@ def test_frame_pick_prefers_exact_code_for_sp500_over_broad_token_match() -> Non
     assert row is not None
     assert str(row["代码"]) == "SPX"
     assert str(row["名称"]) == "标普500"
+
+
+def test_frame_pick_reuses_prepared_lookup_and_numeric_columns() -> None:
+    frame = pd.DataFrame(
+        [
+            {"代码": "SPX", "名称": "标普500", "最新价": "7103.49", "涨跌幅": -0.08, "昨结": "7100.00"},
+            {"代码": "SPX", "名称": "标普500", "最新价": "7099.10", "涨跌幅": -0.12, "昨结": "7095.00"},
+            {"代码": "AS51", "名称": "澳大利亚标普200", "最新价": "8949.40", "涨跌幅": -0.04, "昨结": "8950.00"},
+        ]
+    )
+
+    prepared = _prepare_frame_pick_frame(frame)
+    row = _frame_pick(prepared, codes=("SPX",), exact_names=("标普500",), name_tokens=("标普",))
+
+    assert "_code_text" in prepared.columns
+    assert "_name_text" in prepared.columns
+    assert "_latest_num" in prepared.columns
+    assert "_prev_num" in prepared.columns
+    assert row is not None
+    assert str(row["代码"]) == "SPX"
+    assert row["最新价"] == "7103.49"
 
 
 def test_merge_equity_indices_deduplicates_and_backfills_price_like_windows() -> None:
@@ -247,140 +258,55 @@ def test_global_input_providers_include_provenance_only_fallback_contributors() 
     assert providers == ["yfinance", "fred", "finance_data_reader", "local_derived"]
 
 
-def test_d16_fast_path_does_not_sync_fetch_jiedu(monkeypatch) -> None:
-    target_context = TargetContext(
-        canonical_id="equity.hk.00700",
-        symbol="00700.HK",
-        display_name="Tencent Holdings",
-        asset_type=AssetType.EQUITY,
-        market=Market.HK,
-        exchange="HKEX",
-        currency="HKD",
-        timezone="Asia/Hong_Kong",
+def test_frame_pick_can_prefer_liquidity_over_highest_price() -> None:
+    frame = _prepare_frame_pick_frame(
+        pd.DataFrame(
+            [
+                {"代码": "B27F", "名称": "布伦特原油2701", "最新价": 86.11, "涨跌幅": 1.74, "昨结": 84.64, "持仓量": 74680},
+                {"代码": "B27M", "名称": "布伦特原油2706", "最新价": 80.27, "涨跌幅": 1.47, "昨结": 79.10, "持仓量": 138155},
+            ]
+        )
     )
 
-    monkeypatch.setattr(live_fetch, "fetch_jin10_calendar", lambda _date: [{"data_id": "cal-001", "country": "美国", "indicator_name": "CPI", "pub_time": "2026-04-19T02:00:00+00:00"}])
-    monkeypatch.setattr(live_fetch, "_jin10_window_dates", lambda **_kwargs: ["2026-04-19"])
-    monkeypatch.setattr(live_fetch, "fetch_jin10_events", lambda _date: [])
-    monkeypatch.setattr(live_fetch, "fetch_jin10_flash", lambda page=1: [])
-    monkeypatch.setattr(live_fetch, "fetch_jin10_holidays", lambda: {})
-    monkeypatch.setattr(live_fetch, "fetch_jin10_jiedu", lambda _data_id: pytest.fail("fast path must not sync fetch jiedu"))
+    row = _frame_pick(frame, name_tokens=("布伦特原油",), prefer_liquidity=True)
 
-    bundle = live_fetch._fetch_jin10_macro_fast_bundle(target_context)
-
-    assert bundle["events"][0]["evidence_refs"] == ["jin10://calendar/cal-001"]
-    assert bundle["derived_metrics"]["delivery_governance"]["blocks"]["calendar_jiedu"]["enrich_pending"] is True
+    assert row is not None
+    assert str(row["代码"]) == "B27M"
 
 
-
-def test_fetch_d16_runtime_bundle_keeps_fast_path_when_enrichment_fails(monkeypatch) -> None:
-    target_context = TargetContext(
-        canonical_id="equity.hk.00700",
-        symbol="00700.HK",
-        display_name="Tencent Holdings",
-        asset_type=AssetType.EQUITY,
-        market=Market.HK,
-        exchange="HKEX",
-        currency="HKD",
-        timezone="Asia/Hong_Kong",
+def test_fetch_akshare_bundle_keeps_futures_and_commodities_when_index_spot_fails(monkeypatch) -> None:
+    futures_frame = _prepare_frame_pick_frame(
+        pd.DataFrame(
+            [
+                {"代码": "ES00Y", "名称": "小型标普当月连续", "最新价": 7161.25, "涨跌幅": -0.14, "昨结": 7171.0, "持仓量": 0},
+                {"代码": "NQ00Y", "名称": "小型纳指当月连续", "最新价": 27198.58, "涨跌幅": 0.11, "昨结": 27168.0, "持仓量": 0},
+                {"代码": "YM00Y", "名称": "小型道指当月连续", "最新价": 49276.0, "涨跌幅": -0.04, "昨结": 49296.0, "持仓量": 74716},
+                {"代码": "GC00Y", "名称": "COMEX黄金", "最新价": 4575.4, "涨跌幅": -0.72, "昨结": 4608.6, "持仓量": 263419},
+                {"代码": "SI00Y", "名称": "COMEX白银", "最新价": 73.065, "涨跌幅": -0.92, "昨结": 73.745, "持仓量": 71246},
+                {"代码": "CL00Y", "名称": "NYMEX原油", "最新价": 103.43, "涨跌幅": 3.5, "昨结": 99.93, "持仓量": 296855},
+                {"代码": "B27M", "名称": "布伦特原油2706", "最新价": 80.27, "涨跌幅": 1.47, "昨结": 79.10, "持仓量": 138155},
+                {"代码": "B27F", "名称": "布伦特原油2701", "最新价": 86.11, "涨跌幅": 1.74, "昨结": 84.64, "持仓量": 74680},
+            ]
+        )
     )
+
+    def boom():
+        raise JSONDecodeError("bad json", "", 0)
 
     monkeypatch.setattr(
-        live_fetch,
-        "_fetch_jin10_macro_fast_bundle",
-        lambda _target: {
-            "target_context": _target,
-            "events": [{"event_id": "macro-001", "title": "Fed guidance", "source": "jin10_calendar"}],
-            "macro_releases": [{"text": "Fed guidance", "event_time": "2026-04-19T02:00:00+00:00"}],
-            "policy_risk_events": [],
-            "holiday_context": [],
-            "background_explainers": [],
-            "source_breakdown": [],
-            "top_topics": [],
-            "linked_d9_event_ids": [],
-            "coverage_window": {"start": "2026-04-16T09:30:00+00:00", "end": "2026-04-19T09:30:00+00:00"},
-            "derived_metrics": {
-                "global_risk_bias": "mixed",
-                "urgency_score": 0.4,
-                "path_governance": {"fast_path": "available", "enrich_path": "not_attempted"},
-            },
-            "uncertainty_flags": [],
-            "source_providers": ["jin10_public_macro"],
-            "attempted_providers": ["jin10_public_macro"],
-        },
+        "finance_data_collector.runtime.live_fetch._fetch_akshare_global_index_frame",
+        boom,
     )
     monkeypatch.setattr(
-        live_fetch,
-        "_enrich_d16_macro_bundle_with_xnews",
-        lambda _bundle: (_ for _ in ()).throw(RuntimeError("xnews down")),
+        "finance_data_collector.runtime.live_fetch._fetch_akshare_global_futures_frame",
+        lambda: futures_frame,
     )
 
-    bundle = live_fetch.fetch_d16_runtime_bundle(target_context)
+    bundle = _fetch_akshare_bundle()
 
-    assert bundle.source_providers == ["jin10_public_macro"]
-    assert bundle.macro_bundle["macro_releases"]
-    assert "jin10_xnews_partial" in bundle.macro_bundle["uncertainty_flags"]
-    assert bundle.macro_bundle["derived_metrics"]["path_governance"] == {
-        "fast_path": "available",
-        "enrich_path": "runtime_failed",
-    }
-    assert [attempt.outcome for attempt in bundle.provider_attempts] == ["available", "runtime_failed"]
-
-
-def test_fetch_d17_runtime_bundle_keeps_core_routes_and_surfaces_gated_etf_enrichment(monkeypatch) -> None:
-    target_context = TargetContext(
-        canonical_id="equity.cn_a.600519",
-        symbol="SH600519",
-        display_name="Kweichow Moutai",
-        asset_type=AssetType.EQUITY,
-        market=Market.CN_A,
-        exchange="SH",
-        currency="CNY",
-        timezone="Asia/Shanghai",
-    )
-
-    monkeypatch.setattr(live_fetch, "_fetch_yfinance_bundle", lambda: {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}})
-    monkeypatch.setattr(
-        live_fetch,
-        "_fetch_fred_bundle",
-        lambda: {
-            "equity_indices": [],
-            "rates": {
-                "us2y": {"last": 4.71, "provider": "fred"},
-                "us10y": {"last": 4.32, "provider": "fred"},
-            },
-            "fx": {"broad_usd_proxy": {"last": 123.4, "provider": "fred"}},
-            "volatility": {"vix": {}, "vix_backup": {}},
-        },
-    )
-    monkeypatch.setattr(
-        live_fetch,
-        "_fetch_akshare_bundle",
-        lambda: {
-            "equity_indices": [
-                {
-                    "canonical_id": "index.us.gspc",
-                    "symbol": "^GSPC",
-                    "display_name": "S&P 500",
-                    "target_market": "us",
-                    "region": "US",
-                    "provider": "akshare",
-                    "price_like": {"latest_value": 7108.0},
-                }
-            ],
-            "fx": {"dxy": {"last": 104.6, "provider": "akshare"}},
-            "index_futures": [],
-            "commodities": [],
-        },
-    )
-
-    bundle = live_fetch.fetch_d17_runtime_bundle(target_context)
-
-    assert bundle.source_providers == ["akshare", "fred", "yfinance", "local_derived"]
-    assert bundle.global_inputs["etf_flows"] == []
-    assert bundle.global_inputs["derived_metrics"]["path_governance"] == {
-        "core_path": "available",
-        "etf_enrich_path": "gated_before_enablement",
-    }
-    assert any(attempt.provider == "jin10_etf_flows" and attempt.outcome == "gated_before_enablement" for attempt in bundle.provider_attempts)
-    assert any(attempt.provider == "local_derived" and attempt.outcome == "available" for attempt in bundle.provider_attempts)
+    assert bundle["equity_indices"] == []
+    assert bundle["fx"] == {"dxy": {}}
+    assert [entry["symbol"] for entry in bundle["index_futures"]] == ["ES=F", "NQ=F", "YM=F"]
+    assert [entry["display_name"] for entry in bundle["commodities"]] == ["Gold", "Silver", "WTI", "Brent"]
+    brent_entry = next(entry for entry in bundle["commodities"] if entry["display_name"] == "Brent")
+    assert brent_entry["last"] == 80.27

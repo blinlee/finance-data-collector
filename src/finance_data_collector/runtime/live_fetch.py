@@ -4936,7 +4936,14 @@ def _prepare_frame_pick_frame(frame):
     return prepared
 
 
-def _frame_pick(frame, *, codes: tuple[str, ...] = (), exact_names: tuple[str, ...] = (), name_tokens: tuple[str, ...] = ()): 
+def _frame_pick(
+    frame,
+    *,
+    codes: tuple[str, ...] = (),
+    exact_names: tuple[str, ...] = (),
+    name_tokens: tuple[str, ...] = (),
+    prefer_liquidity: bool = False,
+):
     code_series = frame["_code_text"] if "_code_text" in getattr(frame, "columns", ()) else frame["代码"].astype(str)
     name_series = frame["_name_text"] if "_name_text" in getattr(frame, "columns", ()) else frame["名称"].astype(str)
 
@@ -4956,7 +4963,10 @@ def _frame_pick(frame, *, codes: tuple[str, ...] = (), exact_names: tuple[str, .
         subset["_prev_num"] = subset[prev_col].apply(_to_float) if prev_col else None
     if "_open_interest_num" not in subset.columns:
         subset["_open_interest_num"] = subset.get("持仓量", 0).apply(_to_float) if "持仓量" in subset.columns else 0
-    subset = subset.sort_values(by=["_latest_num", "_prev_num", "_open_interest_num"], ascending=False, na_position="last")
+    sort_columns = ["_latest_num", "_prev_num", "_open_interest_num"]
+    if prefer_liquidity:
+        sort_columns = ["_open_interest_num", "_latest_num", "_prev_num"]
+    subset = subset.sort_values(by=sort_columns, ascending=False, na_position="last")
     return subset.iloc[0]
 
 
@@ -4967,13 +4977,102 @@ def _last_with_fallback(row) -> tuple[float | None, str]:
     return _to_float(row.get("昨结") if row.get("昨结") is not None else row.get("昨收价")), "latest_close"
 
 
-def _fetch_akshare_bundle() -> dict[str, Any]:
+def _fetch_akshare_global_index_frame():
     import akshare as ak
 
-    index_df = _prepare_frame_pick_frame(ak.index_global_spot_em())
-    futures_df = _prepare_frame_pick_frame(ak.futures_global_spot_em())
+    return _prepare_frame_pick_frame(ak.index_global_spot_em())
+
+
+def _fetch_akshare_global_futures_frame():
+    import pandas as pd
+    import requests
+
+    url = "https://futsseapi.eastmoney.com/list/COMEX,NYMEX,COBOT,SGX,NYBOT,LME,MDEX,TOCOM,IPE"
+    params = {
+        "orderBy": "dm",
+        "sort": "desc",
+        "pageSize": "1000",
+        "pageIndex": "0",
+        "token": "58b2fa8f54638b60b87d69b31969089c",
+        "field": "dm,sc,name,p,zsjd,zde,zdf,f152,o,h,l,zjsj,vol,wp,np,ccl",
+        "blockName": "callback",
+    }
+    response = requests.get(url, params=params, headers=_EASTMONEY_HEADERS, timeout=20)
+    response.raise_for_status()
+    data_json = response.json()
+    rows = data_json.get("list") or []
+    if not rows:
+        raise LiveFetchError("akshare futures global route returned no usable rows")
+
+    frame = pd.DataFrame(rows)
+    frame.reset_index(inplace=True)
+    frame["index"] = frame["index"] + 1
+    frame.rename(
+        columns={
+            "index": "序号",
+            "np": "卖盘",
+            "h": "最高",
+            "dm": "代码",
+            "zsjd": "-",
+            "l": "最低",
+            "ccl": "持仓量",
+            "o": "今开",
+            "p": "最新价",
+            "sc": "-",
+            "vol": "成交量",
+            "name": "名称",
+            "wp": "买盘",
+            "zde": "涨跌额",
+            "zdf": "涨跌幅",
+            "zjsj": "昨结",
+        },
+        inplace=True,
+    )
+    frame = frame[
+        [
+            "序号",
+            "代码",
+            "名称",
+            "最新价",
+            "涨跌额",
+            "涨跌幅",
+            "今开",
+            "最高",
+            "最低",
+            "昨结",
+            "成交量",
+            "买盘",
+            "卖盘",
+            "持仓量",
+        ]
+    ]
+    for column in ["最新价", "涨跌额", "涨跌幅", "今开", "最高", "最低", "昨结", "成交量", "买盘", "卖盘", "持仓量"]:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    return _prepare_frame_pick_frame(frame)
+
+
+def _fetch_akshare_bundle() -> dict[str, Any]:
+    index_df = None
+    futures_df = None
+    index_exc: Exception | None = None
+    futures_exc: Exception | None = None
+
+    try:
+        index_df = _fetch_akshare_global_index_frame()
+    except Exception as exc:  # pragma: no cover - network/runtime dependent
+        index_exc = exc
+
+    try:
+        futures_df = _fetch_akshare_global_futures_frame()
+    except Exception as exc:  # pragma: no cover - network/runtime dependent
+        futures_exc = exc
+
+    if index_df is None and futures_df is None:
+        raise index_exc or futures_exc or LiveFetchError("akshare global board route returned no usable payload")
 
     def spot_entry(spec: dict[str, Any]) -> dict[str, Any] | None:
+        if index_df is None:
+            return None
         row = _frame_pick(index_df, codes=tuple(spec.get("codes") or ()), exact_names=tuple(spec.get("exact_names") or ()))
         if row is None:
             return None
@@ -4989,12 +5088,19 @@ def _fetch_akshare_bundle() -> dict[str, Any]:
 
     equity_indices = [entry for entry in (spot_entry(spec) for spec in _D17_AKSHARE_EQUITY_SPECS) if entry is not None]
 
-    dxy_row = _frame_pick(index_df, codes=("UDI",), exact_names=("美元指数",))
+    dxy_row = _frame_pick(index_df, codes=("UDI",), exact_names=("美元指数",)) if index_df is not None else None
     dxy_last = _to_float(dxy_row.get("最新价")) if dxy_row is not None else None
     dxy_change_pct = _to_float(dxy_row.get("涨跌幅")) if dxy_row is not None else None
 
     def futures_entry(*, codes: tuple[str, ...], names: tuple[str, ...], symbol: str, display_name: str, canonical_id: str, category: str | None = None, region: str | None = None, history_status: str | None = None):
-        row = _frame_pick(futures_df, codes=codes, name_tokens=names)
+        if futures_df is None:
+            return None
+        row = _frame_pick(
+            futures_df,
+            codes=codes,
+            name_tokens=names,
+            prefer_liquidity=not bool(codes),
+        )
         if row is None:
             return None
         last, observation_type = _last_with_fallback(row)
