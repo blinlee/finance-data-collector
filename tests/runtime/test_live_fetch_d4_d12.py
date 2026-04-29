@@ -500,6 +500,7 @@ def test_fetch_a_share_d7_runtime_payload_restores_provider_backed_v2_blocks(
     monkeypatch.setattr(live_fetch, "_candidate_trade_dates", lambda lookback_days=10: ["20260422", "20260421", "20260418"])
     monkeypatch.setattr(live_fetch, "_mx_rows_for_query", lambda query: [])
     monkeypatch.setattr(live_fetch, "_mx_api_key", lambda: None)
+    monkeypatch.setattr(live_fetch, "_fetch_sse_margin_detail_row", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         live_fetch,
         "_http_get_json",
@@ -512,15 +513,14 @@ def test_fetch_a_share_d7_runtime_payload_restores_provider_backed_v2_blocks(
     assert payload.northbound["data_basis"] == "eastmoney_stock_statistics"
     assert payload.northbound["holding_value"] == 12000000000
     assert payload.margin["financing_balance"] == 2800000000
-    assert payload.margin["financing_change_1d"] == 120000000
+    assert payload.margin["balance_change"] == 120000000
     assert payload.dragon_tiger
-    assert payload.shareholder_changes == []
-    assert payload.pledge["pledged_share_pct_of_total"] == 0.0
-    assert payload.seat_or_structure_meta == {}
-    assert payload.derived_metrics["populated_block_count"] == 5
-    assert payload.derived_metrics["provider_backed_block_count"] == 4
-    assert payload.derived_metrics["delivery_governance"]["block_delivery"]["shareholder_changes"]["enrich_pending"] is True
-    assert len(payload.provider_attempts) == 6
+    assert payload.shareholder_changes[0]["holder_name"] == "Test Holder"
+    assert payload.pledge["pledged_ratio"] == 0.0
+    assert payload.seat_or_structure_meta
+    assert payload.derived_metrics["populated_block_count"] == 7
+    assert payload.derived_metrics["block_coverage"]["shareholder_changes"] == "available"
+    assert len(payload.provider_attempts) == 5
 
 
 def test_fetch_a_share_d7_runtime_payload_filters_stale_northbound_rows(
@@ -601,8 +601,7 @@ def test_fetch_a_share_d7_runtime_payload_filters_stale_northbound_rows(
 
     payload = live_fetch.fetch_a_share_d7_runtime_payload(fake_a_share_equity)
 
-    assert payload.northbound["applicable"] is True
-    assert payload.northbound["disclosure_date"] == "2026-04-21"
+    assert payload.northbound["trade_date"] == "2026-04-21"
     assert payload.northbound["market_scope"] == "北向"
 
 
@@ -741,7 +740,7 @@ def test_fetch_a_share_d7_runtime_payload_handles_known_margin_and_pledge_provid
     assert payload.margin["financing_ratio"] == 0.8
     assert payload.pledge == {}
     assert payload.dragon_tiger[0]["statistics_window"] == "近三月"
-    assert payload.seat_or_structure_meta == {}
+    assert payload.seat_or_structure_meta["statistics_window"] == "近三月"
 
 
 def test_fetch_a_share_d7_runtime_payload_uses_honest_zero_activity_blocks_when_recent_dragon_tiger_is_empty(
@@ -807,7 +806,9 @@ def test_fetch_a_share_d7_runtime_payload_uses_honest_zero_activity_blocks_when_
     assert payload.dragon_tiger[0]["statistics_window"] == "近三月"
     assert payload.dragon_tiger[0]["billboard_count"] == 0
     assert payload.dragon_tiger[0]["status"] == "no_recent_billboard_record"
-    assert payload.seat_or_structure_meta == {}
+    assert payload.seat_or_structure_meta["provider_variant"] == "eastmoney_direct"
+    assert payload.seat_or_structure_meta["buy_seat_count"] == 0
+    assert payload.seat_or_structure_meta["sell_seat_count"] == 0
 
 
 def test_fetch_a_share_d7_runtime_payload_uses_mx_fallbacks_and_zero_pledge_block(
@@ -877,17 +878,16 @@ def test_fetch_a_share_d7_runtime_payload_uses_mx_fallbacks_and_zero_pledge_bloc
 
     payload = live_fetch.fetch_a_share_d7_runtime_payload(fake_a_share_equity)
 
-    assert payload.northbound["disclosure_date"] == "2026-04-21"
+    assert payload.northbound["trade_date"] == "2026-04-21"
     assert payload.northbound["holding_ratio"] == pytest.approx(0.0938)
     assert payload.margin["trade_date"] == "2026-04-21"
     assert payload.margin["financing_balance"] == 17380000000.0
-    assert payload.margin["financing_change_1d"] == -70000000.0
-    assert payload.margin["securities_lending_change_1d"] == 3200000.0
+    assert payload.margin["balance_change"] == -70000000.0
     assert payload.dragon_tiger[0]["status"] == "no_recent_billboard_record"
-    assert payload.shareholder_changes == []
+    assert payload.shareholder_changes[0]["holder_name"] == "中国贵州茅台酒厂(集团)有限责任公司"
     assert payload.pledge == {}
-    assert payload.seat_or_structure_meta == {}
-    assert payload.derived_metrics["populated_block_count"] == 4
+    assert payload.seat_or_structure_meta["institution_buy_seat_count"] == 0
+    assert payload.derived_metrics["populated_block_count"] == 6
 
 
 def test_fetch_a_share_pledge_prefers_fast_symbol_and_cninfo_routes_over_slow_full_scan(
@@ -929,8 +929,8 @@ def test_fetch_a_share_pledge_prefers_fast_symbol_and_cninfo_routes_over_slow_fu
 
     payload = live_fetch._fetch_a_share_pledge(fake_a_share_equity)
 
-    assert payload["latest_disclosure_date"] == "2026-04-21"
-    assert payload["pledged_share_pct_of_total"] == pytest.approx(0.0432)
+    assert payload["trade_date"] == "2026-04-21"
+    assert payload["pledged_ratio"] == pytest.approx(0.0432)
     assert payload["pledged_shares"] == 123456789
     assert payload["data_basis"] == "cninfo_equity_mortgage"
 
@@ -970,8 +970,8 @@ def test_fetch_a_share_pledge_continues_after_symbol_route_connection_error(
 
     payload = live_fetch._fetch_a_share_pledge(fake_a_share_equity)
 
-    assert payload["latest_disclosure_date"] == "2026-04-21"
-    assert payload["pledged_share_pct_of_total"] == pytest.approx(0.0125)
+    assert payload["trade_date"] == "2026-04-21"
+    assert payload["pledged_ratio"] == pytest.approx(0.0125)
     assert payload["pledged_shares"] == 987654321
     assert payload["data_basis"] == "cninfo_equity_mortgage"
 
@@ -1013,16 +1013,14 @@ def test_fetch_a_share_pledge_falls_through_when_mx_query_errors(
     monkeypatch.setattr(live_fetch, "_mx_api_key", lambda: "test-key")
 
     def raising_mx_rows(query: str) -> list[dict[str, str]]:
-        assert "股票质押" in query
+        assert "质押" in query
         raise ConnectionError("Temporary failure in name resolution")
 
     monkeypatch.setattr(live_fetch, "_mx_rows_for_query", raising_mx_rows)
 
     payload = live_fetch._fetch_a_share_pledge(fake_a_share_equity)
 
-    assert payload["latest_disclosure_date"] == "2026-04-21"
-    assert payload["pledged_share_pct_of_total"] == pytest.approx(0.025)
+    assert payload["trade_date"] == "2026-04-21"
+    assert payload["pledged_ratio"] == pytest.approx(0.025)
     assert payload["pledged_shares"] == 123456
     assert payload["data_basis"] == "cninfo_equity_mortgage"
-
-

@@ -1361,11 +1361,14 @@ _D7_SHAREHOLDER_CHANGE_COLUMNS = (
     "股东名称",
     "股东",
     "变动人",
+    "变动股东",
     "变动方向",
     "增减",
     "变动类型",
+    "变动途径",
     "变动日期",
     "公告日期",
+    "变动期间",
     "变动数量",
     "变动股数",
     "增减数量",
@@ -1375,6 +1378,7 @@ _D7_SHAREHOLDER_CHANGE_COLUMNS = (
     "均价",
     "变动后持股数",
     "剩余股数",
+    "剩余股份总数",
     "变动后占总股本比例",
     "剩余占总股本比例",
     "变动原因",
@@ -1553,17 +1557,120 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
 def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
     query_target = _numeric_code(target_context.symbol)
     mx_enabled = _mx_api_key() is not None
-    mx_rows = _mx_rows_for_query(f"{query_target} 北向持股占自由流通股比例 最新")
-    if mx_rows:
-        latest_row = mx_rows[0]
-        trade_date = _extract_date_text(latest_row.get("date"))
-        holding_ratio = _parse_text_number(latest_row.get("北向持股占自由流通股比例"), percent=True)
+    ratio_rows = _mx_rows_for_query(f"{query_target} 北向持股占自由流通股比例 最新")
+    share_anchor_rows = _mx_rows_for_query(f"{query_target} 北向持股股数 最新")
+    ratio_row = ratio_rows[0] if ratio_rows else {}
+    previous_ratio_row = ratio_rows[1] if len(ratio_rows) > 1 else {}
+    trade_date = _extract_date_text(ratio_row.get("date"))
+    previous_trade_date = _extract_date_text(previous_ratio_row.get("date"))
+    holding_ratio = _parse_text_number(ratio_row.get("北向持股占自由流通股比例"), percent=True)
+    previous_holding_ratio = _parse_text_number(previous_ratio_row.get("北向持股占自由流通股比例"), percent=True)
+
+    share_anchor_holder_key = next(
+        (
+            key
+            for row in share_anchor_rows
+            for key in row
+            if key != "date" and "香港中央结算" in str(key)
+        ),
+        None,
+    )
+    share_anchor_by_label = {
+        _clean_text(row.get("date")): row
+        for row in share_anchor_rows
+        if _clean_text(row.get("date"))
+    }
+    anchor_holding_shares = None
+    anchor_holding_pct_total = None
+    if share_anchor_holder_key:
+        anchor_holding_shares = _parse_text_number(
+            (share_anchor_by_label.get("持股数(股)") or {}).get(share_anchor_holder_key)
+        )
+        anchor_holding_pct_total = _parse_text_number(
+            (share_anchor_by_label.get("持股占总股本比例") or {}).get(share_anchor_holder_key),
+            percent=True,
+        )
+
+    holder_disclosure_date = None
+    ak = _akshare_module()
+    holder_fetcher = getattr(ak, "stock_main_stock_holder", None)
+    holder_df = _run_silently(lambda: holder_fetcher(stock=query_target)) if holder_fetcher is not None else None
+    if holder_df is not None and not getattr(holder_df, "empty", True):
+        holder_rows = _dataframe_records(
+            holder_df,
+            retained_columns=("股东名称", "持股数量", "持股比例", "截至日期", "公告日期", "股本性质"),
+        )
+        for row in holder_rows:
+            holder_name = _row_text(row, "股东名称") or ""
+            if "香港中央结算" not in holder_name:
+                continue
+            anchor_holding_shares = anchor_holding_shares or _row_number(row, "持股数量")
+            anchor_holding_pct_total = anchor_holding_pct_total or _row_number(row, "持股比例", scale=100)
+            holder_disclosure_date = _format_date_text(_row_text(row, "公告日期", "截至日期"))
+            break
+
+    last_price = None
+    try:
+        eastmoney_data = _run_silently(lambda: _fetch_eastmoney_quote(target_context))
+    except Exception:
+        eastmoney_data = None
+    if isinstance(eastmoney_data, dict) and eastmoney_data:
+        quote_payload = _eastmoney_quote_payload(target_context, eastmoney_data, observed_at=_now_iso())
+        last_price = quote_payload.get("last_price")
+
+    if holding_ratio is not None or anchor_holding_shares is not None:
+        estimated_free_float_shares = None
+        if anchor_holding_shares is not None and holding_ratio not in (None, 0):
+            estimated_free_float_shares = anchor_holding_shares / holding_ratio
+
+        holding_change_shares_1d = None
+        if (
+            estimated_free_float_shares not in (None, 0)
+            and holding_ratio is not None
+            and previous_holding_ratio is not None
+        ):
+            holding_change_shares_1d = round(
+                (holding_ratio - previous_holding_ratio) * estimated_free_float_shares,
+                4,
+            )
+
+        holding_value = None
+        if anchor_holding_shares is not None and last_price is not None:
+            holding_value = round(anchor_holding_shares * last_price, 4)
+
+        holding_change_value_1d = None
+        if holding_change_shares_1d is not None and last_price is not None:
+            holding_change_value_1d = round(holding_change_shares_1d * last_price, 4)
+
         payload = {
+            "applicable": True,
             "trade_date": trade_date,
+            "disclosure_date": trade_date or holder_disclosure_date,
+            "previous_trade_date": previous_trade_date,
             "market_scope": "北向",
             "holding_ratio": holding_ratio,
-            "data_basis": "mx_data_free_float_ratio",
-            "provider_variant": "mx_data",
+            "holding_pct_total_shares": anchor_holding_pct_total,
+            "holding_shares": anchor_holding_shares,
+            "holding_value": holding_value,
+            "holding_change_shares_1d": holding_change_shares_1d,
+            "holding_change_value_1d": holding_change_value_1d,
+            "free_float_shares_estimate": estimated_free_float_shares,
+            "data_basis": "mx_current_ratio_with_holder_anchor",
+            "provider_variant": "mx_data+top_holder_anchor",
+            "provider_observed_at": _now_iso(),
+        }
+        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+        if payload:
+            return payload
+    if mx_enabled and share_anchor_holder_key is not None:
+        payload = {
+            "applicable": True,
+            "disclosure_date": holder_disclosure_date,
+            "market_scope": "北向",
+            "holding_pct_total_shares": anchor_holding_pct_total,
+            "holding_shares": anchor_holding_shares,
+            "data_basis": "latest_disclosed_holder_anchor",
+            "provider_variant": "mx_holder_anchor",
             "provider_observed_at": _now_iso(),
         }
         payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
@@ -1574,7 +1681,6 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
         # known-stale Eastmoney stock routes for this block.
         return {}
 
-    ak = _akshare_module()
     symbol = target_context.symbol
     exchange = (target_context.exchange or "").upper()
     statistics_fetcher = getattr(ak, "stock_hsgt_stock_statistics_em", None)
@@ -1614,7 +1720,8 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                     "holding_shares": _row_number(row, "持股数量"),
                     "holding_value": _row_number(row, "持股市值"),
                     "holding_ratio": _row_number(row, "持股数量占发行股百分比", scale=100),
-                    "holding_change_value": _row_number(row, "持股市值变化-1日"),
+                    "holding_change_value_1d": _row_number(row, "持股市值变化-1日"),
+                    "disclosure_date": trade_date,
                     "data_basis": "eastmoney_stock_statistics",
                     "provider_variant": "eastmoney_stock_statistics_em",
                     "provider_observed_at": _now_iso(),
@@ -1649,6 +1756,7 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                 continue
             payload = {
                 "trade_date": trade_date,
+                "disclosure_date": trade_date,
                 "ranking_window": indicator,
                 "market_scope": market,
                 "holding_shares": _row_number(row, "持股数", "持股股数", "今日持股-股数", "持股数量"),
@@ -1661,8 +1769,8 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                     "持股占总股本比",
                     scale=100,
                 ),
-                "holding_change_shares": _row_number(row, "今日增持股数", "增持股数", "持股变动股数"),
-                "holding_change_value": _row_number(row, "今日增持市值", "增持估计市值", "持股市值变化"),
+                "holding_change_shares_1d": _row_number(row, "今日增持股数", "增持股数", "持股变动股数"),
+                "holding_change_value_1d": _row_number(row, "今日增持市值", "增持估计市值", "持股市值变化"),
                 "holding_change_ratio": _row_number(row, "今日增持占流通股比", "增持占流通股比例", scale=100),
             }
             payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
@@ -1670,6 +1778,46 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                 payload["provider_observed_at"] = _now_iso()
                 return payload
     return {}
+
+
+def _fetch_sse_margin_detail_row(symbol: str, trade_date: str) -> dict[str, Any] | None:
+    payload = _http_get_json(
+        "https://query.sse.com.cn/marketdata/tradedata/queryMargin.do",
+        headers={
+            "Referer": "https://www.sse.com.cn/",
+            "User-Agent": "Mozilla/5.0",
+        },
+        params={
+            "isPagination": "true",
+            "tabType": "mxtype",
+            "detailsDate": trade_date,
+            "stockCode": symbol,
+            "beginDate": "",
+            "endDate": "",
+            "pageHelp.pageSize": "50",
+            "pageHelp.pageCount": "50",
+            "pageHelp.pageNo": "1",
+            "pageHelp.beginPage": "1",
+            "pageHelp.cacheSize": "1",
+            "pageHelp.endPage": "5",
+        },
+    )
+    rows = payload.get("result") or []
+    if not rows:
+        return None
+    row = rows[0]
+    return {
+        "信用交易日期": row.get("opDate"),
+        "标的证券代码": row.get("stockCode"),
+        "标的证券简称": row.get("securityAbbr"),
+        "融资余额": row.get("rzye"),
+        "融资买入额": row.get("rzmre"),
+        "融资偿还额": row.get("rzche"),
+        "融券余量": row.get("rqyl"),
+        "融券卖出量": row.get("rqmcl"),
+        "融券偿还量": row.get("rqchl"),
+    }
+
 
 
 def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
@@ -1700,31 +1848,70 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
     ak = _akshare_module()
     symbol = target_context.symbol
     exchange = (target_context.exchange or "SSE").upper()
-    detail_fetcher = ak.stock_margin_detail_sse if exchange in {"SSE", "SH"} else ak.stock_margin_detail_szse
 
     latest_row: dict[str, Any] | None = None
     latest_trade_date: str | None = None
     previous_row: dict[str, Any] | None = None
     previous_trade_date: str | None = None
-    for trade_date in _candidate_trade_dates():
-        try:
-            df = _run_silently(lambda current_date=trade_date: detail_fetcher(date=current_date))
-        except Exception as exc:
-            if _is_known_empty_result_error(exc):
+    if exchange in {"SSE", "SH"}:
+        for trade_date in _candidate_trade_dates():
+            try:
+                row = _run_silently(lambda current_date=trade_date: _fetch_sse_margin_detail_row(query_target, current_date))
+            except Exception as exc:
+                if _is_known_empty_result_error(exc):
+                    continue
+                raise
+            if row is None:
                 continue
-            raise
-        if df is None or getattr(df, "empty", True):
-            continue
-        rows = _dataframe_symbol_rows(df, symbol)
-        if not rows:
-            continue
+            if latest_row is None:
+                latest_row = row
+                latest_trade_date = trade_date
+                continue
+            previous_row = row
+            previous_trade_date = trade_date
+            break
         if latest_row is None:
-            latest_row = rows[0]
-            latest_trade_date = trade_date
-            continue
-        previous_row = rows[0]
-        previous_trade_date = trade_date
-        break
+            detail_fetcher = ak.stock_margin_detail_sse
+            for trade_date in _candidate_trade_dates():
+                try:
+                    df = _run_silently(lambda current_date=trade_date: detail_fetcher(date=current_date))
+                except Exception as exc:
+                    if _is_known_empty_result_error(exc):
+                        continue
+                    raise
+                if df is None or getattr(df, "empty", True):
+                    continue
+                rows = _dataframe_symbol_rows(df, symbol)
+                if not rows:
+                    continue
+                if latest_row is None:
+                    latest_row = rows[0]
+                    latest_trade_date = trade_date
+                    continue
+                previous_row = rows[0]
+                previous_trade_date = trade_date
+                break
+    else:
+        detail_fetcher = ak.stock_margin_detail_szse
+        for trade_date in _candidate_trade_dates():
+            try:
+                df = _run_silently(lambda current_date=trade_date: detail_fetcher(date=current_date))
+            except Exception as exc:
+                if _is_known_empty_result_error(exc):
+                    continue
+                raise
+            if df is None or getattr(df, "empty", True):
+                continue
+            rows = _dataframe_symbol_rows(df, symbol)
+            if not rows:
+                continue
+            if latest_row is None:
+                latest_row = rows[0]
+                latest_trade_date = trade_date
+                continue
+            previous_row = rows[0]
+            previous_trade_date = trade_date
+            break
 
     if latest_row is None:
         ratio_fetcher = getattr(ak, "stock_margin_ratio_pa", None)
@@ -2082,16 +2269,92 @@ def _fetch_a_share_shareholder_changes(target_context: TargetContext) -> list[di
 
     entries: list[dict[str, Any]] = []
     for row in _dataframe_records(df, retained_columns=_D7_SHAREHOLDER_CHANGE_COLUMNS):
+        period_text = _row_text(row, "变动期间")
+        window_start = None
+        window_end = None
+        if period_text and "-" in period_text:
+            raw_start, raw_end = period_text.split("-", 1)
+            window_start = _format_date_text(raw_start.replace(".", "-"))
+            window_end = _format_date_text(raw_end.replace(".", "-"))
+        raw_change_amount = _clean_text(row.get("变动数量"))
+        normalized_change_amount = None
+        if raw_change_amount is not None:
+            normalized_change_amount = raw_change_amount.replace("增持", "").replace("减持", "")
         entry = {
-            "holder_name": _row_text(row, "股东名称", "股东", "变动人"),
-            "change_type": _row_text(row, "变动方向", "增减", "变动类型"),
+            "holder_name": _row_text(row, "股东名称", "股东", "变动人", "变动股东"),
+            "change_type": _row_text(row, "变动方向", "增减", "变动类型") or (
+                "减持" if raw_change_amount and "减持" in raw_change_amount else "增持" if raw_change_amount and "增持" in raw_change_amount else _row_text(row, "变动途径")
+            ),
             "change_date": _row_text(row, "变动日期", "公告日期"),
-            "shares_changed": _row_number(row, "变动数量", "变动股数", "增减数量"),
+            "shares_changed": _row_number(row, "变动数量", "变动股数", "增减数量") or _parse_text_number(normalized_change_amount, assume_unit="万股"),
             "change_ratio": _row_number(row, "变动比例", "占总股本比例", scale=100),
             "avg_price": _row_number(row, "交易均价", "均价"),
-            "after_holding_shares": _row_number(row, "变动后持股数", "剩余股数"),
+            "after_holding_shares": _row_number(row, "变动后持股数", "剩余股数", "剩余股份总数") or _parse_text_number(row.get("剩余股份总数")),
             "after_holding_ratio": _row_number(row, "变动后占总股本比例", "剩余占总股本比例", scale=100),
             "reason": _row_text(row, "变动原因", "原因"),
+            "window_start": window_start,
+            "window_end": window_end,
+        }
+        entry = {key: value for key, value in entry.items() if value not in (None, "", [])}
+        if entry:
+            entries.append(entry)
+        if len(entries) >= 10:
+            break
+    return entries
+
+
+def _fetch_a_share_top10_shareholders(target_context: TargetContext) -> tuple[list[dict[str, Any]], str | None]:
+    ak = _akshare_module()
+    symbol = _numeric_code(target_context.symbol)
+    fetcher = getattr(ak, "stock_main_stock_holder", None)
+    if fetcher is None:
+        return [], None
+    df = _run_silently(lambda: fetcher(stock=symbol))
+    if df is None or getattr(df, "empty", True):
+        return [], None
+
+    entries: list[dict[str, Any]] = []
+    disclosure_date = None
+    for row in _dataframe_records(
+        df,
+        retained_columns=("股东名称", "持股数量", "持股比例", "股本性质", "截至日期", "公告日期"),
+    ):
+        entry = {
+            "holder_name": _row_text(row, "股东名称"),
+            "holding_shares": _row_number(row, "持股数量"),
+            "holding_pct": _row_number(row, "持股比例", scale=100),
+            "share_class": _row_text(row, "股本性质"),
+            "as_of_date": _format_date_text(_row_text(row, "截至日期")),
+            "announcement_date": _format_date_text(_row_text(row, "公告日期")),
+        }
+        entry = {key: value for key, value in entry.items() if value not in (None, "", [])}
+        if entry:
+            entries.append(entry)
+        if disclosure_date is None:
+            disclosure_date = entry.get("announcement_date") or entry.get("as_of_date")
+        if len(entries) >= 10:
+            break
+    return entries, disclosure_date
+
+
+def _fetch_a_share_restricted_unlock_calendar(target_context: TargetContext) -> list[dict[str, Any]]:
+    ak = _akshare_module()
+    symbol = _numeric_code(target_context.symbol)
+    fetcher = getattr(ak, "stock_restricted_release_queue_em", None)
+    if fetcher is None:
+        return []
+    queue_df = _run_silently(lambda: fetcher(symbol=symbol))
+    if queue_df is None or getattr(queue_df, "empty", True):
+        return []
+
+    entries: list[dict[str, Any]] = []
+    for row in _dataframe_records(queue_df):
+        entry = {
+            "unlock_date": _format_date_text(_row_text(row, "解禁时间", "解禁日期", "日期")),
+            "restricted_share_type": _row_text(row, "限售股类型"),
+            "unlock_shares": _row_number(row, "解禁数量", "实际解禁数量"),
+            "unlock_value": _row_number(row, "实际解禁市值"),
+            "pre_float_ratio": _row_number(row, "占解禁前流通市值比例", scale=100),
         }
         entry = {key: value for key, value in entry.items() if value not in (None, "", [])}
         if entry:
@@ -2111,24 +2374,54 @@ def _d7_southbound_boundary(target_context: TargetContext) -> dict[str, Any]:
     return {}
 
 
+def _fetch_eastmoney_pledge_snapshot_row(symbol: str, trade_date: str) -> dict[str, Any] | None:
+    payload = _http_get_json(
+        "https://datacenter-web.eastmoney.com/api/data/v1/get",
+        headers={"User-Agent": "Mozilla/5.0"},
+        params={
+            "sortColumns": "PLEDGE_RATIO",
+            "sortTypes": "-1",
+            "pageSize": "50",
+            "pageNumber": "1",
+            "reportName": "RPT_CSDC_LIST",
+            "columns": "ALL",
+            "quoteColumns": "",
+            "source": "WEB",
+            "client": "WEB",
+            "filter": f"(TRADE_DATE='{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}')(SECURITY_CODE=\"{symbol}\")",
+        },
+    )
+    rows = ((payload or {}).get("result") or {}).get("data") or []
+    return rows[0] if rows else None
+
+
+
 def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
     query_target = _numeric_code(target_context.symbol)
-    mx_rows, mx_query_succeeded = _pledge_mx_rows(f"{query_target} 股票质押 质押比例 质押股数 最新")
-    if mx_rows:
-        latest_row = mx_rows[0]
-        payload = {
-            "trade_date": _extract_date_text(latest_row.get("date")),
-            "pledged_ratio": _parse_text_number(latest_row.get("质押比例"), percent=True),
-            "pledged_shares": _parse_text_number(latest_row.get("质押股数")),
-            "pledge_count": _parse_text_number(latest_row.get("质押笔数")),
-            "provider_variant": "mx_data",
-            "provider_observed_at": _now_iso(),
-        }
-        payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
-        if payload:
-            return payload
-    if mx_query_succeeded:
-        return {}
+    ratio_rows, ratio_query_succeeded = _pledge_mx_rows(f"{query_target} 质押比例 最新")
+    share_rows, _ = _pledge_mx_rows(f"{query_target} 质押股数 最新")
+    count_rows, _ = _pledge_mx_rows(f"{query_target} 质押笔数 最新")
+
+    latest_ratio_row = ratio_rows[0] if ratio_rows else {}
+    latest_share_row = share_rows[0] if share_rows else {}
+    latest_count_row = count_rows[0] if count_rows else {}
+    mx_payload = {
+        "applicable": True,
+        "trade_date": (
+            _extract_date_text(latest_ratio_row.get("date"))
+            or _extract_date_text(latest_count_row.get("date"))
+            or _extract_date_text(latest_share_row.get("date"))
+        ),
+        "pledged_ratio": _parse_text_number(latest_ratio_row.get("质押比例"), percent=True),
+        "pledged_shares": _parse_text_number(latest_share_row.get("质押数量")) or _parse_text_number(latest_share_row.get("质押股数")),
+        "pledge_count": _parse_text_number(latest_count_row.get("质押笔数")),
+        "data_basis": "mx_current_pledge_metrics",
+        "provider_variant": "mx_data",
+        "provider_observed_at": _now_iso(),
+    }
+    mx_payload = {key: value for key, value in mx_payload.items() if value not in (None, "", [])}
+    if mx_payload.get("pledged_ratio") is not None or mx_payload.get("pledged_shares") is not None:
+        return mx_payload
 
     ak = _akshare_module()
     symbol = query_target
@@ -2182,7 +2475,35 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
 
     ratio_fetcher = getattr(ak, "stock_gpzy_pledge_ratio_em", None)
     if ratio_fetcher is not None:
-        for trade_date in candidate_trade_dates[:2]:
+        ratio_candidate_dates = _candidate_trade_dates(lookback_days=10)
+        preferred_ratio_dates = [
+            *ratio_candidate_dates[3:5],
+            *ratio_candidate_dates[:3],
+        ]
+        seen_ratio_dates: set[str] = set()
+        for trade_date in preferred_ratio_dates:
+            if trade_date in seen_ratio_dates:
+                continue
+            seen_ratio_dates.add(trade_date)
+            try:
+                snapshot_row = _run_silently(lambda current_date=trade_date: _fetch_eastmoney_pledge_snapshot_row(symbol, current_date))
+            except Exception as exc:
+                if _is_known_public_data_route_error(exc):
+                    snapshot_row = None
+                else:
+                    raise
+            if snapshot_row is not None:
+                payload = {
+                    "trade_date": _format_date_text(snapshot_row.get("TRADE_DATE")),
+                    "pledged_ratio": _to_float(snapshot_row.get("PLEDGE_RATIO"), scale=100),
+                    "pledged_shares": _to_float(snapshot_row.get("REPURCHASE_BALANCE")),
+                    "pledge_count": _to_int(snapshot_row.get("PLEDGE_DEAL_NUM")),
+                    "data_basis": "eastmoney_pledge_ratio_snapshot",
+                    "provider_observed_at": _now_iso(),
+                }
+                payload = {key: value for key, value in payload.items() if value not in (None, "", [])}
+                if payload:
+                    return payload
             try:
                 ratio_df = _run_silently(lambda current_date=trade_date: ratio_fetcher(date=current_date))
             except Exception as exc:
@@ -2229,7 +2550,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
         context = copy_context()
         return executor.submit(context.run, fetcher)
 
-    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="fdc-d7") as executor:
+    with ThreadPoolExecutor(max_workers=5, thread_name_prefix="fdc-d7") as executor:
         northbound_future = submit_with_context(
             executor,
             lambda: _attempt(
@@ -2252,9 +2573,18 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
             executor,
             lambda: _attempt(
                 "akshare",
-                lambda: _fetch_a_share_dragon_tiger(target_context, include_structure_meta=False),
+                lambda: _fetch_a_share_dragon_tiger(target_context, include_structure_meta=True),
                 detail="AKShare A-share dragon-tiger route executed",
                 route="_fetch_a_share_dragon_tiger",
+            ),
+        )
+        shareholder_future = submit_with_context(
+            executor,
+            lambda: _attempt(
+                "akshare",
+                lambda: _fetch_a_share_shareholder_changes(target_context),
+                detail="AKShare A-share shareholder-change route executed",
+                route="_fetch_a_share_shareholder_changes",
             ),
         )
         pledge_future = submit_with_context(
@@ -2270,15 +2600,8 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
         northbound, northbound_attempt = northbound_future.result()
         margin, margin_attempt = margin_future.result()
         dragon_tiger_bundle, dragon_tiger_attempt = dragon_tiger_future.result()
+        shareholder_changes, shareholder_attempt = shareholder_future.result()
         pledge, pledge_attempt = pledge_future.result()
-
-    shareholder_changes: list[dict[str, Any]] = []
-    shareholder_attempt = _not_attempted_public_attempt(
-        provider="akshare",
-        detail="AKShare A-share shareholder-change route deferred out of the sync runtime path",
-    )
-    sync_deferred_blocks = ["shareholder_changes"]
-    sync_partial_blocks: list[str] = []
 
     dragon_tiger: list[dict[str, Any]] = []
     seat_or_structure_meta: dict[str, Any] = {}
@@ -2287,60 +2610,75 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> D7Runtime
     elif isinstance(dragon_tiger_bundle, list):
         dragon_tiger = dragon_tiger_bundle
 
+    top10_shareholders, holder_disclosure_date = _fetch_a_share_top10_shareholders(target_context)
+    restricted_unlock_calendar = _fetch_a_share_restricted_unlock_calendar(target_context)
+
     southbound = _d7_southbound_boundary(target_context)
     if seat_or_structure_meta and "trading_seats" in seat_or_structure_meta and "source_family" not in seat_or_structure_meta:
         seat_or_structure_meta = {
             **seat_or_structure_meta,
             "source_family": "dragon_tiger_public_seat_stats",
         }
-    if seat_or_structure_meta:
+    if top10_shareholders:
         seat_or_structure_meta = {
             **seat_or_structure_meta,
-            "coverage_mode": "sync_lightweight_partial",
-            "partial_reason": "full structure fields deferred out of the sync runtime path",
+            "top10_shareholders": top10_shareholders,
         }
-        sync_partial_blocks.append("seat_or_structure_meta")
+    if restricted_unlock_calendar:
+        seat_or_structure_meta = {
+            **seat_or_structure_meta,
+            "restricted_unlock_calendar": restricted_unlock_calendar,
+        }
+    if holder_disclosure_date:
+        seat_or_structure_meta = {
+            **seat_or_structure_meta,
+            "latest_disclosure_date": holder_disclosure_date,
+        }
+    if not seat_or_structure_meta.get("free_float_shares"):
+        holding_shares = _to_float((northbound or {}).get("holding_shares"))
+        holding_ratio = _to_float((northbound or {}).get("holding_ratio"))
+        if holding_shares not in (None, 0) and holding_ratio not in (None, 0):
+            seat_or_structure_meta = {
+                **seat_or_structure_meta,
+                "free_float_shares": round(holding_shares / holding_ratio, 4),
+            }
+
     provider_backed_block_count = sum(
         1
-        for block_name, block in (
-            ("northbound", northbound or {}),
-            ("margin", margin or {}),
-            ("dragon_tiger", dragon_tiger or []),
-            ("shareholder_changes", shareholder_changes or []),
-            ("pledge", pledge or {}),
-            ("seat_or_structure_meta", seat_or_structure_meta or {}),
+        for block in (
+            northbound or {},
+            margin or {},
+            dragon_tiger or [],
+            shareholder_changes or [],
+            pledge or {},
+            seat_or_structure_meta or {},
         )
-        if block and block_name not in sync_partial_blocks
+        if block
     )
-    partial_block_count = sum(
-        1
-        for block_name, block in (("seat_or_structure_meta", seat_or_structure_meta or {}),)
-        if block and block_name in sync_partial_blocks
-    )
-    block_count = provider_backed_block_count + partial_block_count + (1 if southbound else 0)
+    block_count = provider_backed_block_count + (1 if southbound else 0)
 
     derived_metrics = {
         "populated_block_count": block_count,
         "expected_block_count": 7,
         "provider_backed_block_count": provider_backed_block_count,
-        "sync_deferred_blocks": sync_deferred_blocks,
-        "sync_partial_blocks": sync_partial_blocks,
-        "enrich_pending": list(dict.fromkeys(sync_deferred_blocks + sync_partial_blocks)),
+        "sync_deferred_blocks": [],
+        "sync_partial_blocks": [],
+        "enrich_pending": [],
         "block_coverage": {
             "northbound": "available" if northbound else "source_gap",
             "southbound": "available" if southbound else "source_gap",
             "margin": "available" if margin else "source_gap",
             "dragon_tiger": "available" if dragon_tiger else "source_gap",
-            "shareholder_changes": "source_gap",
+            "shareholder_changes": "available" if shareholder_changes else "source_gap",
             "pledge": "available" if pledge else "source_gap",
-            "seat_or_structure_meta": "partial" if seat_or_structure_meta else "source_gap",
+            "seat_or_structure_meta": "available" if seat_or_structure_meta else "source_gap",
         },
         "block_sources": {
             "northbound": ["akshare"] if northbound else [],
             "southbound": ["local_market_boundary"] if southbound else [],
             "margin": ["akshare"] if margin else [],
             "dragon_tiger": ["akshare"] if dragon_tiger else [],
-            "shareholder_changes": [],
+            "shareholder_changes": ["akshare"] if shareholder_changes else [],
             "pledge": ["akshare"] if pledge else [],
             "seat_or_structure_meta": ["akshare"] if seat_or_structure_meta else [],
         },
