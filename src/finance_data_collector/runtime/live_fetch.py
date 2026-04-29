@@ -1091,14 +1091,104 @@ def _infer_rating_action(*parts: Any) -> str | None:
     return None
 
 
+_D10_RATING_ACTION_BY_CODE = {0: "upgrade", 1: "downgrade", 2: "initiate", 3: "maintain"}
+_D10_RATING_LEVELS = {
+    "强烈推荐": 5,
+    "强推": 5,
+    "买入": 4,
+    "推荐": 4,
+    "outperform": 4,
+    "buy": 4,
+    "优于大市": 4,
+    "跑赢行业": 4,
+    "overweight": 4,
+    "增持": 3,
+    "审慎增持": 3,
+    "hold": 2,
+    "持有": 2,
+    "中性": 2,
+    "neutral": 2,
+    "卖出": 1,
+    "减持": 1,
+    "underperform": 1,
+    "sell": 1,
+}
+
+
+def _research_pdf_link_from_row(row: dict[str, Any]) -> str | None:
+    pdf_link = _clean_text(row.get("报告PDF链接") or row.get("pdfUrl"))
+    if pdf_link:
+        return pdf_link
+    info_code = _clean_text(row.get("infoCode"))
+    if info_code:
+        return f"https://pdf.dfcfw.com/pdf/H3_{info_code}_1.pdf"
+    return None
+
+
+
+def _d10_rating_level(value: Any) -> int | None:
+    normalized = (_clean_text(value) or "").lower()
+    if not normalized:
+        return None
+    return _D10_RATING_LEVELS.get(normalized)
+
+
+
+def _d10_rating_action_from_levels(current_rating: Any, previous_rating: Any) -> str | None:
+    current_level = _d10_rating_level(current_rating)
+    previous_level = _d10_rating_level(previous_rating)
+    if current_level is None and previous_level is None:
+        return None
+    if current_level is not None and previous_level is None:
+        return "initiate"
+    if current_level is None or previous_level is None:
+        return None
+    if current_level > previous_level:
+        return "upgrade"
+    if current_level < previous_level:
+        return "downgrade"
+    return "maintain"
+
+
+
+def _d10_rating_action_from_row(row: dict[str, Any]) -> str | None:
+    title = _clean_text(row.get("报告名称") or row.get("title"))
+    current_rating = _clean_text(row.get("东财评级") or row.get("emRatingName"))
+    previous_rating = _clean_text(row.get("前次东财评级") or row.get("lastEmRatingName"))
+    title_inferred_action = _infer_rating_action(title, current_rating)
+    if title_inferred_action == "initiate":
+        return title_inferred_action
+
+    raw_change = row.get("ratingChangeRaw", row.get("ratingChange"))
+    try:
+        rating_change_code = int(raw_change) if raw_change not in (None, "") else None
+    except (TypeError, ValueError):
+        rating_change_code = None
+
+    level_inferred_action = _d10_rating_action_from_levels(current_rating, previous_rating)
+    if rating_change_code in _D10_RATING_ACTION_BY_CODE:
+        mapped_action = _D10_RATING_ACTION_BY_CODE[rating_change_code]
+        if mapped_action in {"upgrade", "downgrade"}:
+            return level_inferred_action or mapped_action
+        if mapped_action == "maintain" and level_inferred_action in {"upgrade", "downgrade"}:
+            return level_inferred_action
+        return mapped_action
+
+    return level_inferred_action or title_inferred_action
+
+
+
 def _report_id_from_row(row: dict[str, Any], *, fallback_index: int) -> str:
-    pdf_link = _clean_text(row.get("报告PDF链接"))
+    pdf_link = _research_pdf_link_from_row(row)
     if pdf_link:
         filename = pdf_link.rsplit("/", 1)[-1].split("?", 1)[0]
         if filename.lower().endswith(".pdf"):
             filename = filename[:-4]
         if filename:
             return filename
+    info_code = _clean_text(row.get("infoCode"))
+    if info_code:
+        return info_code
     raw = "|".join(
         filter(
             None,
@@ -1126,8 +1216,8 @@ def _research_summary_from_row(row: dict[str, Any]) -> str | None:
 
     forecast_parts: list[str] = []
     for year in _d10_forecast_years_from_keys(row.keys()):
-        eps = _clean_metric(row.get(f"{year}-盈利预测-收益"))
-        pe = _clean_metric(row.get(f"{year}-盈利预测-市盈率"))
+        eps = _to_float(row.get(f"{year}-盈利预测-收益"))
+        pe = _to_float(row.get(f"{year}-盈利预测-市盈率"))
         metrics: list[str] = []
         if eps is not None:
             metrics.append(f"{year}收益={eps}")
@@ -1151,17 +1241,24 @@ def _research_metrics_from_row(row: dict[str, Any]) -> dict[str, Any]:
 def _forecast_profit_pairs_from_row(row: dict[str, Any]) -> list[tuple[str, float]]:
     pairs: list[tuple[str, float]] = []
     for year in _d10_forecast_years_from_keys(row.keys()):
-        profit = _clean_metric(row.get(f"{year}-盈利预测-收益"))
-        if isinstance(profit, (int, float)):
+        profit = _to_float(row.get(f"{year}-盈利预测-收益"))
+        if profit is not None:
             pairs.append((year, float(profit)))
     return pairs
 
 
 def _target_price_from_row(row: dict[str, Any]) -> float | None:
     for key in ("目标价", "目标价(元)", "目标价格"):
-        value = _clean_metric(row.get(key))
-        if isinstance(value, (int, float)):
-            return float(value)
+        direct_target = _to_float(row.get(key))
+        if direct_target is not None:
+            return float(direct_target)
+
+    upper_target = _to_float(row.get("目标价上限") or row.get("indvAimPriceT"))
+    lower_target = _to_float(row.get("目标价下限") or row.get("indvAimPriceL"))
+    if upper_target is not None:
+        return float(upper_target)
+    if lower_target is not None:
+        return float(lower_target)
     return None
 
 
@@ -1210,18 +1307,8 @@ def _apply_research_forecast_revisions(entries: list[dict[str, Any]]) -> list[di
 
 
 _D10_SYNC_ENTRY_LIMIT = 12
-_D10_SYNC_BASE_COLUMNS = (
-    "报告名称",
-    "机构",
-    "东财评级",
-    "日期",
-    "报告PDF链接",
-    "目标价",
-    "目标价(元)",
-    "目标价格",
-    "行业",
-    "近一月个股研报数",
-)
+_D10_REPORT_PAGE_SIZE = 100
+_D10_MAX_CONTEXT_PAGES = 3
 
 
 def _d10_forecast_years_from_keys(keys: Any) -> list[str]:
@@ -1233,30 +1320,76 @@ def _d10_forecast_years_from_keys(keys: Any) -> list[str]:
     return sorted(years)
 
 
-def _d10_sync_rows(research_df: Any) -> list[dict[str, Any]]:
-    trimmed_df = research_df.head(_D10_SYNC_ENTRY_LIMIT)
-    columns = list(getattr(trimmed_df, "columns", ()))
-    retained_columns = [column for column in _D10_SYNC_BASE_COLUMNS if column in columns]
-    retained_columns.extend(
-        column
-        for column in columns
-        if re.match(r"^\d{4}-盈利预测-(收益|市盈率)$", str(column)) and column not in retained_columns
+
+def _normalize_eastmoney_research_row(row: dict[str, Any], *, current_year: int) -> dict[str, Any]:
+    normalized = {
+        "报告名称": row.get("title"),
+        "东财评级": row.get("emRatingName"),
+        "前次东财评级": row.get("lastEmRatingName"),
+        "机构": row.get("orgSName"),
+        "行业": row.get("indvInduName"),
+        "日期": row.get("publishDate"),
+        "近一月个股研报数": row.get("count"),
+        "报告PDF链接": _research_pdf_link_from_row(row),
+        "目标价上限": row.get("indvAimPriceT"),
+        "目标价下限": row.get("indvAimPriceL"),
+        f"{current_year}-盈利预测-收益": row.get("predictThisYearEps"),
+        f"{current_year}-盈利预测-市盈率": row.get("predictThisYearPe"),
+        f"{current_year + 1}-盈利预测-收益": row.get("predictNextYearEps"),
+        f"{current_year + 1}-盈利预测-市盈率": row.get("predictNextYearPe"),
+        f"{current_year + 2}-盈利预测-收益": row.get("predictNextTwoYearEps"),
+        f"{current_year + 2}-盈利预测-市盈率": row.get("predictNextTwoYearPe"),
+        "infoCode": row.get("infoCode"),
+        "ratingChangeRaw": row.get("ratingChange"),
+        "indvIsNew": row.get("indvIsNew"),
+    }
+    return normalized
+
+
+
+def _fetch_eastmoney_research_report_page(
+    symbol: str,
+    *,
+    page_number: int,
+    page_size: int = _D10_REPORT_PAGE_SIZE,
+) -> tuple[list[dict[str, Any]], int, int]:
+    payload = _http_get_json(
+        "https://reportapi.eastmoney.com/report/list",
+        headers=_EASTMONEY_HEADERS,
+        timeout=30.0,
+        params={
+            "industryCode": "*",
+            "pageSize": str(page_size),
+            "industry": "*",
+            "rating": "*",
+            "ratingChange": "*",
+            "beginTime": "2000-01-01",
+            "endTime": f"{datetime.now().year + 1}-01-01",
+            "pageNo": str(page_number),
+            "fields": "",
+            "qType": "0",
+            "orgCode": "",
+            "code": symbol,
+            "rcode": "",
+            "p": str(page_number),
+            "pageNum": str(page_number),
+            "pageNumber": str(page_number),
+        },
     )
-    return _dataframe_records(trimmed_df, retained_columns=tuple(retained_columns))
+    current_year = int(payload.get("currentYear") or datetime.now().year)
+    total_pages = max(int(payload.get("TotalPage") or 0), 1)
+    rows = payload.get("data") or []
+    return [
+        _normalize_eastmoney_research_row(row, current_year=current_year)
+        for row in rows
+        if isinstance(row, dict)
+    ], current_year, total_pages
 
 
-def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> list[dict[str, Any]]:
-    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-        return []
 
-    ak = _akshare_module()
-    symbol = _numeric_code(target_context.symbol)
-    research_df = _run_silently(lambda: ak.stock_research_report_em(symbol=symbol))
-    if research_df is None or getattr(research_df, "empty", True):
-        return []
-
+def _build_d10_entries_from_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    for idx, row in enumerate(_d10_sync_rows(research_df), start=1):
+    for idx, row in enumerate(rows, start=1):
         title = _clean_text(row.get("报告名称"))
         institution = _clean_text(row.get("机构"))
         rating = _clean_text(row.get("东财评级"))
@@ -1264,7 +1397,7 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
         if title is None or institution is None or rating is None or report_date is None:
             continue
 
-        pdf_link = _clean_text(row.get("报告PDF链接"))
+        pdf_link = _research_pdf_link_from_row(row)
         profit_pairs = _forecast_profit_pairs_from_row(row)
         entries.append(
             {
@@ -1272,11 +1405,11 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
                 "date": report_date,
                 "institution": institution,
                 "rating": rating,
-                "rating_action": _infer_rating_action(title, rating),
+                "rating_action": _d10_rating_action_from_row(row),
                 "title": title,
                 "source": "Eastmoney Data Center / 个股研报",
                 "summary": _research_summary_from_row(row),
-                "target_price_cny": _target_price_from_row(row),
+                "target_price": _target_price_from_row(row),
                 "eps_fy1": profit_pairs[0][1] if len(profit_pairs) >= 1 else None,
                 "eps_fy1_year": profit_pairs[0][0] if len(profit_pairs) >= 1 else None,
                 "eps_fy2": profit_pairs[1][1] if len(profit_pairs) >= 2 else None,
@@ -1287,10 +1420,31 @@ def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> lis
                 "provider_id": "akshare",
             }
         )
-        if len(entries) >= _D10_SYNC_ENTRY_LIMIT:
-            break
-
     return _apply_research_forecast_revisions(entries)
+
+
+
+def _fetch_a_share_research_digest_entries(target_context: TargetContext) -> list[dict[str, Any]]:
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return []
+
+    symbol = _numeric_code(target_context.symbol)
+    rows, _current_year, total_pages = _fetch_eastmoney_research_report_page(symbol, page_number=1)
+    if not rows:
+        return []
+
+    max_pages = min(total_pages, _D10_MAX_CONTEXT_PAGES)
+    selected_entries = _build_d10_entries_from_rows(rows)
+    for page_number in range(2, max_pages + 1):
+        if not any(entry.get("forecast_revision_direction") is None for entry in selected_entries[:_D10_SYNC_ENTRY_LIMIT]):
+            break
+        additional_rows, _current_year, _ = _fetch_eastmoney_research_report_page(symbol, page_number=page_number)
+        if not additional_rows:
+            break
+        rows.extend(additional_rows)
+        selected_entries = _build_d10_entries_from_rows(rows)
+
+    return selected_entries[:_D10_SYNC_ENTRY_LIMIT]
 
 
 def _sort_key_desc(*values: Any) -> tuple[str, ...]:

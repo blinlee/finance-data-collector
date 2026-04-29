@@ -199,7 +199,7 @@ def stub_runtime_fetches(monkeypatch):
                     "title": "Moutai refresh",
                     "source": "Eastmoney Data Center / 个股研报",
                     "summary": "Research coverage stub for Task 11 runtime tests.",
-                    "target_price_cny": 1920.0,
+                    "target_price": 1920.0,
                     "eps_fy1": 74.2,
                     "eps_fy2": 81.5,
                     "forecast_revision_direction": "up",
@@ -957,7 +957,7 @@ def test_run_collection_emits_real_d10_digest_entries_for_a_share_equity(tmp_pat
     assert first_entry["title"]
     assert first_entry["source"] == "Eastmoney Data Center / 个股研报"
     assert first_entry["md_anchor"].startswith("#")
-    assert first_entry["target_price_cny"] == 1920.0
+    assert first_entry["target_price"] == 1920.0
     assert first_entry["eps_fy1"] == 74.2
     assert first_entry["eps_fy2"] == 81.5
     assert first_entry["forecast_revision_direction"] == "up"

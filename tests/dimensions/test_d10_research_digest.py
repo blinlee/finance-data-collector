@@ -52,7 +52,7 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
                 "rating_action": "maintain",
                 "summary": "Analysts retained the positive view after distributor checks.",
                 "evidence_refs": ["reports/moutai/cicc-2026-04-19.pdf"],
-                "target_price_cny": 1920.0,
+                "target_price": 1920.0,
                 "eps_fy1": 74.2,
                 "eps_fy2": 81.5,
                 "forecast_revision_direction": "up",
@@ -93,6 +93,7 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
         linked_d9_event_ids=[],
         coverage_window={"start": "2026-04-18", "end": "2026-04-19"},
         derived_metrics={"report_count": 2},
+        attempted_providers=["akshare"],
         uncertainty_flags=["linked_d9_event_ids_unavailable"],
     )
 
@@ -102,7 +103,7 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
     assert sidecar.coverage_window == {"start": "2026-04-18", "end": "2026-04-19"}
     assert [entry.entry_id for entry in sidecar.entries] == ["rpt-001", "rpt-002"]
     assert sidecar.entries[0].institution == "CICC"
-    assert sidecar.entries[0].target_price_cny == 1920.0
+    assert sidecar.entries[0].target_price == 1920.0
     assert sidecar.entries[0].eps_fy1 == 74.2
     assert sidecar.entries[0].eps_fy2 == 81.5
     assert sidecar.entries[0].forecast_revision_direction == "up"
@@ -110,6 +111,8 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
     assert sidecar.source_breakdown[0].item_count == 2
     assert sidecar.top_topics[0].topic == "渠道动销"
     assert sidecar.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
+    assert sidecar.fallback_used is False
+    assert sidecar.provider_governance["akshare"]["activation_policy"] == "default_enabled"
 
     sidecar_path = tmp_path / sidecar.metadata.path
     sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
@@ -123,11 +126,13 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
             "effective_item_count": 2,
         }
     ]
-    assert sidecar_payload["entries"][0]["target_price_cny"] == 1920.0
+    assert sidecar_payload["entries"][0]["target_price"] == 1920.0
     assert sidecar_payload["entries"][0]["eps_fy1"] == 74.2
     assert sidecar_payload["entries"][0]["eps_fy2"] == 81.5
     assert sidecar_payload["entries"][0]["forecast_revision_direction"] == "up"
     assert sidecar_payload["entries"][0]["derived_metrics"] == {"importance": 0.91}
+    assert sidecar_payload["fallback_used"] is False
+    assert sidecar_payload["provider_governance"]["akshare"]["provenance"] == "public_api"
 
     digest_text = digest_path.read_text(encoding="utf-8")
     assert "Retained 2 research/rating item(s) with evidence refs for drill-down." in digest_text
@@ -135,7 +140,7 @@ def test_d10_outputs_available_digest_with_frozen_research_meta(
     assert "2026-04-18 → 2026-04-19" in digest_text
     assert "## Source breakdown" in digest_text
     assert "## Retained reports" in digest_text
-    assert "Target price (CNY): 1920.0" in digest_text
+    assert "Target price: 1920.0" in digest_text
     assert "Forecast revision: up" in digest_text
     assert "Evidence refs: reports/moutai/citi-2026-04-18.pdf" in digest_text
 
@@ -157,10 +162,13 @@ def test_d10_source_gap_keeps_attempted_provider_trace(
 
     assert sidecar.coverage_status is CoverageStatus.SOURCE_GAP
     assert [source.provider_id for source in sidecar.sources] == ["wind_public_backup"]
+    assert sidecar.fallback_used is False
+    assert sidecar.provider_governance["wind_public_backup"]["notes"] == "provider is intentionally retained without formal registry metadata"
 
     sidecar_path = tmp_path / sidecar.metadata.path
     sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
     assert [source["provider_id"] for source in sidecar_payload["sources"]] == ["wind_public_backup"]
+    assert sidecar_payload["provider_governance"]["wind_public_backup"]["provenance"] is None
 
 
 

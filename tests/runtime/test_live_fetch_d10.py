@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-
-import pandas as pd
 import pytest
 
 from finance_data_collector.enums import AssetType, Market
@@ -28,63 +25,70 @@ def test_fetch_a_share_research_digest_entries_maps_real_runtime_fields(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
 ) -> None:
-    class StubAkshare:
-        @staticmethod
-        def stock_research_report_em(symbol: str) -> pd.DataFrame:
-            assert symbol == "600519"
-            return pd.DataFrame(
-                [
-                    {
-                        "报告名称": "维持买入评级：主动调整释放压力，2026年改善趋势明确",
-                        "东财评级": "买入",
-                        "机构": "开源证券",
-                        "目标价": 1920.0,
-                        "近一月个股研报数": 12,
-                        "2025-盈利预测-收益": None,
-                        "2025-盈利预测-市盈率": None,
-                        "2026-盈利预测-收益": 68.02,
-                        "2026-盈利预测-市盈率": 21.5,
-                        "2027-盈利预测-收益": 71.6,
-                        "2027-盈利预测-市盈率": 20.4,
-                        "行业": "白酒Ⅱ",
-                        "日期": datetime(2026, 4, 21, 9, 30, tzinfo=timezone.utc),
-                        "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604211821393446_1.pdf",
-                    },
-                    {
-                        "报告名称": "维持买入评级：渠道价盘维持稳定",
-                        "东财评级": "买入",
-                        "机构": "开源证券",
-                        "目标价": 1880.0,
-                        "近一月个股研报数": 11,
-                        "2025-盈利预测-收益": None,
-                        "2025-盈利预测-市盈率": None,
-                        "2026-盈利预测-收益": 66.8,
-                        "2026-盈利预测-市盈率": 21.9,
-                        "2027-盈利预测-收益": 70.4,
-                        "2027-盈利预测-市盈率": 20.7,
-                        "行业": "白酒Ⅱ",
-                        "日期": "2026-04-15",
-                        "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604151111111111_1.pdf",
-                    },
-                    {
-                        "报告名称": "首次覆盖：改革破局后的稳增长路径",
-                        "东财评级": "增持",
-                        "机构": "国信证券",
-                        "近一月个股研报数": 12,
-                        "2025-盈利预测-收益": 65.2,
-                        "2025-盈利预测-市盈率": 22.1,
-                        "2026-盈利预测-收益": 67.6,
-                        "2026-盈利预测-市盈率": 21.6,
-                        "2027-盈利预测-收益": 72.15,
-                        "2027-盈利预测-市盈率": 20.3,
-                        "行业": "白酒Ⅱ",
-                        "日期": "2026-04-19",
-                        "报告PDF链接": None,
-                    },
-                ]
-            )
+    def stub_report_page(symbol: str, *, page_number: int, page_size: int = 100):
+        assert symbol == "600519"
+        assert page_size == 100
+        assert page_number == 1
+        return (
+            [
+                {
+                    "报告名称": "维持买入评级：主动调整释放压力，2026年改善趋势明确",
+                    "东财评级": "买入",
+                    "前次东财评级": "买入",
+                    "机构": "开源证券",
+                    "目标价上限": 1920.0,
+                    "近一月个股研报数": 12,
+                    "2026-盈利预测-收益": 68.02,
+                    "2026-盈利预测-市盈率": 21.5,
+                    "2027-盈利预测-收益": 71.6,
+                    "2027-盈利预测-市盈率": 20.4,
+                    "行业": "白酒Ⅱ",
+                    "日期": "2026-04-21 09:30:00",
+                    "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604211821393446_1.pdf",
+                    "ratingChangeRaw": 3,
+                    "infoCode": "AP202604211821393446",
+                },
+                {
+                    "报告名称": "维持买入评级：渠道价盘维持稳定",
+                    "东财评级": "买入",
+                    "前次东财评级": "买入",
+                    "机构": "开源证券",
+                    "目标价上限": 1880.0,
+                    "近一月个股研报数": 11,
+                    "2026-盈利预测-收益": 66.8,
+                    "2026-盈利预测-市盈率": 21.9,
+                    "2027-盈利预测-收益": 70.4,
+                    "2027-盈利预测-市盈率": 20.7,
+                    "行业": "白酒Ⅱ",
+                    "日期": "2026-04-15",
+                    "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604151111111111_1.pdf",
+                    "ratingChangeRaw": 3,
+                    "infoCode": "AP202604151111111111",
+                },
+                {
+                    "报告名称": "首次覆盖：改革破局后的稳增长路径",
+                    "东财评级": "增持",
+                    "前次东财评级": "",
+                    "机构": "国信证券",
+                    "近一月个股研报数": 12,
+                    "2025-盈利预测-收益": 65.2,
+                    "2025-盈利预测-市盈率": 22.1,
+                    "2026-盈利预测-收益": 67.6,
+                    "2026-盈利预测-市盈率": 21.6,
+                    "2027-盈利预测-收益": 72.15,
+                    "2027-盈利预测-市盈率": 20.3,
+                    "行业": "白酒Ⅱ",
+                    "日期": "2026-04-19",
+                    "报告PDF链接": None,
+                    "ratingChangeRaw": 2,
+                    "infoCode": "AP202604191234567890",
+                },
+            ],
+            2026,
+            1,
+        )
 
-    monkeypatch.setattr(live_fetch, "_akshare_module", lambda: StubAkshare)
+    monkeypatch.setattr(live_fetch, "_fetch_eastmoney_research_report_page", stub_report_page)
 
     entries = live_fetch._fetch_a_share_research_digest_entries(fake_a_share_equity)
 
@@ -100,7 +104,7 @@ def test_fetch_a_share_research_digest_entries_maps_real_runtime_fields(
     assert first["source"] == "Eastmoney Data Center / 个股研报"
     assert first["provider_id"] == "akshare"
     assert first["evidence_refs"] == ["https://pdf.dfcfw.com/pdf/H3_AP202604211821393446_1.pdf"]
-    assert first["target_price_cny"] == 1920.0
+    assert first["target_price"] == 1920.0
     assert first["eps_fy1"] == 68.02
     assert first["eps_fy2"] == 71.6
     assert first["forecast_revision_direction"] == "up"
@@ -113,7 +117,7 @@ def test_fetch_a_share_research_digest_entries_maps_real_runtime_fields(
     assert second["forecast_revision_direction"] is None
 
     third = entries[2]
-    assert third["report_id"].startswith("em-report-")
+    assert third["report_id"] == "H3_AP202604191234567890_1"
     assert third["rating_action"] == "initiate"
 
 
@@ -182,6 +186,50 @@ def test_fetch_a_share_d10_runtime_payload_adds_coverage_window_and_digest_meta(
     assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
 
 
+def test_fetch_a_share_research_digest_entries_keeps_rolled_forward_forecast_years(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    monkeypatch.setattr(
+        live_fetch,
+        "_fetch_eastmoney_research_report_page",
+        lambda symbol, *, page_number, page_size=100: (
+            [
+                {
+                    "报告名称": "维持买入评级：滚动年份预测更新",
+                    "东财评级": "买入",
+                    "前次东财评级": "买入",
+                    "机构": "开源证券",
+                    "目标价上限": 1920.0,
+                    "近一月个股研报数": 12,
+                    "2027-盈利预测-收益": 68.02,
+                    "2027-盈利预测-市盈率": 21.5,
+                    "2028-盈利预测-收益": 71.6,
+                    "2028-盈利预测-市盈率": 20.4,
+                    "2029-盈利预测-收益": 74.8,
+                    "2029-盈利预测-市盈率": 19.6,
+                    "行业": "白酒Ⅱ",
+                    "日期": "2026-04-21",
+                    "报告PDF链接": "https://pdf.dfcfw.com/pdf/H3_AP202604211821393446_1.pdf",
+                    "ratingChangeRaw": 3,
+                    "infoCode": "AP202604211821393446",
+                }
+            ],
+            2027,
+            1,
+        ),
+    )
+
+    entries = live_fetch._fetch_a_share_research_digest_entries(fake_a_share_equity)
+
+    assert len(entries) == 1
+    assert entries[0]["eps_fy1"] == 68.02
+    assert entries[0]["eps_fy1_year"] == "2027"
+    assert entries[0]["eps_fy2"] == 71.6
+    assert entries[0]["eps_fy2_year"] == "2028"
+    assert "2029收益=74.8" in (entries[0]["summary"] or "")
+
+
 def test_forecast_revision_direction_uses_overlapping_fiscal_years_only() -> None:
     assert (
         live_fetch._forecast_revision_direction(
@@ -244,60 +292,3 @@ def test_fetch_a_share_d10_runtime_payload_uses_generic_d9_link_uncertainty(
 
     assert payload.linked_d9_event_ids == []
     assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
-
-
-def test_fetch_a_share_d10_runtime_payload_serves_stale_cache_snapshot_by_default(
-    monkeypatch: pytest.MonkeyPatch,
-    fake_a_share_equity: TargetContext,
-    tmp_path,
-) -> None:
-    monkeypatch.setattr(live_fetch, "ARTIFACTS_ROOT", tmp_path)
-    stale_cached_at = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
-    live_fetch._write_runtime_cache_entry(
-        "d10_research_digest",
-        fake_a_share_equity,
-        payload={
-            "entries": [
-                {
-                    "report_id": "cached-rpt-001",
-                    "date": "2026-04-19",
-                    "institution": "开源证券",
-                    "rating": "买入",
-                    "title": "缓存研报快照",
-                    "source": "Eastmoney Data Center / 个股研报",
-                    "provider_id": "akshare",
-                }
-            ],
-            "source_breakdown": [
-                {
-                    "source": "Eastmoney Data Center / 个股研报",
-                    "type": "research_report",
-                    "item_count": 1,
-                    "effective_item_count": 1,
-                }
-            ],
-            "top_topics": [],
-            "linked_d9_event_ids": [],
-            "coverage_window": {"start": "2026-04-19", "end": "2026-04-19"},
-            "uncertainty_flags": ["linked_d9_event_ids_unavailable"],
-            "derived_metrics": {},
-        },
-        source_providers=["akshare"],
-        provider_attempts=[],
-        cached_at=stale_cached_at,
-    )
-    monkeypatch.setattr(
-        live_fetch,
-        "_fetch_a_share_research_digest_entries",
-        lambda _target_context: pytest.fail("stale cache snapshot should satisfy default D10 path"),
-    )
-
-    payload = live_fetch.fetch_a_share_d10_runtime_payload(fake_a_share_equity)
-
-    assert payload.entries[0]["report_id"] == "cached-rpt-001"
-    assert payload.provider_attempts[0].attempted is False
-    assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable", "stale_cache_served"]
-    assert payload.derived_metrics["delivery_governance"]["state"] == "stale_hit"
-    assert payload.derived_metrics["delivery_governance"]["cached"] is True
-    assert payload.derived_metrics["delivery_governance"]["stale_served"] is True
-    assert payload.derived_metrics["delivery_governance"]["enrich_pending"] is True

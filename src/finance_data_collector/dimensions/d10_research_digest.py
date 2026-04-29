@@ -26,6 +26,7 @@ from finance_data_collector.enums import AssetType, CoverageStatus, RuntimeMode
 from finance_data_collector.models.common import ContractModel, ProviderAttempt
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import FallbackContext
+from finance_data_collector.providers.governance import provider_governance_details
 from finance_data_collector.providers.jin10 import clean_jin10_text
 
 
@@ -45,7 +46,7 @@ class D10SidecarEntry(ContractModel):
     rating_action: str | None = None
     summary: str | None = None
     evidence_refs: list[str] = Field(default_factory=list)
-    target_price_cny: float | None = None
+    target_price: float | None = None
     eps_fy1: float | None = None
     eps_fy2: float | None = None
     forecast_revision_direction: str | None = None
@@ -86,6 +87,8 @@ class D10ResearchDigestSidecar(ContractModel):
     linked_d9_event_ids: list[str] = Field(default_factory=list)
     coverage_window: dict[str, str] | None = None
     derived_metrics: dict[str, Any] = Field(default_factory=dict)
+    fallback_used: bool = False
+    provider_governance: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_alignment(self) -> "D10ResearchDigestSidecar":
@@ -223,8 +226,8 @@ def _render_research_entry_markdown(entry: D10SidecarEntry) -> list[str]:
         details.append(f"Rating: {entry.rating}")
     if entry.rating_action:
         details.append(f"Rating action: {entry.rating_action}")
-    if entry.target_price_cny is not None:
-        details.append(f"Target price (CNY): {entry.target_price_cny}")
+    if entry.target_price is not None:
+        details.append(f"Target price: {entry.target_price}")
     if entry.eps_fy1 is not None:
         details.append(f"EPS FY1: {entry.eps_fy1}")
     if entry.eps_fy2 is not None:
@@ -331,7 +334,7 @@ def build_d10(
                 rating_action=_string_or_none(item.get("rating_action")),
                 summary=_string_or_none(item.get("summary")),
                 evidence_refs=list_of_non_empty_strings_or_empty(item.get("evidence_refs")),
-                target_price_cny=_float_or_none(item.get("target_price_cny")),
+                target_price=_float_or_none(item.get("target_price") if item.get("target_price") not in (None, "") else item.get("target_price_cny")),
                 eps_fy1=_float_or_none(item.get("eps_fy1")),
                 eps_fy2=_float_or_none(item.get("eps_fy2")),
                 forecast_revision_direction=_string_or_none(item.get("forecast_revision_direction")),
@@ -361,6 +364,10 @@ def build_d10(
         sidecar_filename=CANONICAL_SIDECAR_FILENAME,
     )
     retained_providers = merge_provider_ids(_entry_source_providers(entries), attempted_providers)
+    provider_governance = {
+        provider_id: provider_governance_details(provider_id, allow_unknown=True)
+        for provider_id in retained_providers
+    }
     sidecar = D10ResearchDigestSidecar(
         metadata=DigestSidecarMetadata(
             artifact_id=naming.artifact_id,
@@ -386,6 +393,8 @@ def build_d10(
         linked_d9_event_ids=list_of_non_empty_strings_or_empty(linked_d9_event_ids),
         coverage_window=normalized_coverage_window,
         derived_metrics=top_level_metrics,
+        fallback_used=False,
+        provider_governance=provider_governance,
     )
 
     sections: list[tuple[str, Sequence[str] | str]] = []

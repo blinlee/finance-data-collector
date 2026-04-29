@@ -147,7 +147,7 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
                     "title": "Moutai refresh",
                     "source": "Eastmoney Data Center / 个股研报",
                     "summary": "Research coverage stub for Task 12 CLI smoke tests.",
-                    "target_price_cny": 1920.0,
+                    "target_price": 1920.0,
                     "eps_fy1": 74.2,
                     "eps_fy2": 81.5,
                     "forecast_revision_direction": "up",

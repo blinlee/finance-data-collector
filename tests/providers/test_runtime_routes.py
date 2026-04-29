@@ -130,7 +130,7 @@ def stub_runtime_fetches(monkeypatch):
                     "title": "Moutai refresh",
                     "source": "Eastmoney Data Center / 个股研报",
                     "summary": "Research coverage stub for Task 11 route tests.",
-                    "target_price_cny": 1920.0,
+                    "target_price": 1920.0,
                     "eps_fy1": 74.2,
                     "eps_fy2": 81.5,
                     "forecast_revision_direction": "up",
@@ -247,7 +247,7 @@ def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(
     assert all(attempt["outcome"] == "available" for attempt in status["provider_attempts"])
     assert all(attempt["attempted"] is True for attempt in status["provider_attempts"])
     assert payload["coverage_window"] == {"start": "2026-04-17", "end": "2026-04-17"}
-    assert payload["entries"][0]["target_price_cny"] == 1920.0
+    assert payload["entries"][0]["target_price"] == 1920.0
     assert payload["entries"][0]["eps_fy1"] == 74.2
     assert payload["entries"][0]["eps_fy2"] == 81.5
     assert payload["entries"][0]["forecast_revision_direction"] == "up"
