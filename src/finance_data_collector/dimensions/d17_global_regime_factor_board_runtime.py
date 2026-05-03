@@ -108,6 +108,48 @@ def _fred_history(series_id: str):
 
 
 
+def _history_status_from_frame(frame, *, min_rows: int = 60) -> str | None:
+    if frame is None or getattr(frame, "empty", True):
+        return None
+    row_count = len(frame)
+    if row_count <= 1:
+        return "partial"
+    return "available" if row_count >= min_rows else "partial"
+
+
+
+def _history_as_of_date(frame, column: str = "日期") -> str | None:
+    if frame is None or getattr(frame, "empty", True):
+        return None
+    if column not in getattr(frame, "columns", ()):  # pragma: no cover - defensive
+        return None
+    value = frame.iloc[-1].get(column)
+    if value is None:
+        return None
+    return str(value)
+
+
+
+def _safe_akshare_index_history(symbol: str):
+    import akshare as ak
+
+    try:
+        return ak.index_global_hist_em(symbol=symbol)
+    except Exception:  # pragma: no cover - network/runtime dependent
+        return None
+
+
+
+def _safe_akshare_futures_history(symbol: str):
+    import akshare as ak
+
+    try:
+        return ak.futures_global_hist_em(symbol=symbol)
+    except Exception:  # pragma: no cover - network/runtime dependent
+        return None
+
+
+
 def _fred_equity_entry(spec: dict[str, str]) -> dict[str, Any]:
     df = _fred_history(spec["series"])
     price_like = _price_like_from_series(df["value"])
@@ -597,8 +639,22 @@ def _fetch_akshare_bundle() -> dict[str, Any]:
     dxy_row = _frame_pick(index_df, codes=("UDI",), exact_names=("美元指数",)) if index_df is not None else None
     dxy_last = _to_float(dxy_row.get("最新价")) if dxy_row is not None else None
     dxy_change_pct = _to_float(dxy_row.get("涨跌幅")) if dxy_row is not None else None
+    dxy_history = _safe_akshare_index_history("美元指数") if dxy_last is not None else None
+    dxy_history_status = _history_status_from_frame(dxy_history)
+    dxy_history_as_of_date = _history_as_of_date(dxy_history)
 
-    def futures_entry(*, codes: tuple[str, ...], names: tuple[str, ...], symbol: str, display_name: str, canonical_id: str, category: str | None = None, region: str | None = None, history_status: str | None = None):
+    commodity_history_specs = {
+        "GC=F": "GC00Y",
+        "SI=F": "SI00Y",
+        "CL=F": "CL00Y",
+        "BZ=F": "B00Y",
+    }
+    commodity_history_frames = {
+        symbol: _safe_akshare_futures_history(history_symbol)
+        for symbol, history_symbol in commodity_history_specs.items()
+    }
+
+    def futures_entry(*, codes: tuple[str, ...], names: tuple[str, ...], symbol: str, display_name: str, canonical_id: str, category: str | None = None, region: str | None = None):
         if futures_df is None:
             return None
         row = _frame_pick(
@@ -615,13 +671,28 @@ def _fetch_akshare_bundle() -> dict[str, Any]:
             payload["category"] = category
         if region is not None:
             payload["region"] = region
+        history_frame = commodity_history_frames.get(symbol)
+        history_status = _history_status_from_frame(history_frame)
         if history_status is not None:
             payload["history_status"] = history_status
+        history_as_of_date = _history_as_of_date(history_frame)
+        if history_as_of_date is not None:
+            payload["history_as_of_date"] = history_as_of_date
         return payload
 
     return {
         "equity_indices": equity_indices,
-        "fx": {"dxy": {"canonical_id": "fx.us.dxy", "symbol": "DXY", "display_name": "US Dollar Index", "last": dxy_last, "change_pct": dxy_change_pct, "provider_observed_at": _now_iso(), "provider": "akshare"} if dxy_last is not None else {}},
+        "fx": {"dxy": {
+            "canonical_id": "fx.us.dxy",
+            "symbol": "DXY",
+            "display_name": "US Dollar Index",
+            "last": dxy_last,
+            "change_pct": dxy_change_pct,
+            "provider_observed_at": _now_iso(),
+            "provider": "akshare",
+            "history_status": dxy_history_status,
+            "history_as_of_date": dxy_history_as_of_date,
+        } if dxy_last is not None else {}},
         "index_futures": [item for item in [
             futures_entry(codes=("ES00Y",), names=("E-MINI标普500指数期货连续",), symbol="ES=F", display_name="E-mini S&P 500", canonical_id="futures.us.es_continuous", region="US"),
             futures_entry(codes=("NQ00Y",), names=("E-MINI纳斯达克100指数期货连续",), symbol="NQ=F", display_name="E-mini Nasdaq 100", canonical_id="futures.us.nq_continuous", region="US"),
@@ -630,8 +701,8 @@ def _fetch_akshare_bundle() -> dict[str, Any]:
         "commodities": [item for item in [
             futures_entry(codes=("GC00Y",), names=("COMEX黄金连续",), symbol="GC=F", display_name="Gold", canonical_id="commodity.xauusd.futures", category="precious_metal"),
             futures_entry(codes=("SI00Y",), names=("COMEX白银连续",), symbol="SI=F", display_name="Silver", canonical_id="commodity.xagusd.futures", category="precious_metal"),
-            futures_entry(codes=("CL00Y",), names=("NYMEX原油连续",), symbol="CL=F", display_name="WTI", canonical_id="commodity.wti.futures", category="energy", history_status="partial"),
-            futures_entry(codes=(), names=("布伦特原油",), symbol="BZ=F", display_name="Brent", canonical_id="commodity.brent.futures", category="energy", history_status="partial"),
+            futures_entry(codes=("CL00Y",), names=("NYMEX原油连续",), symbol="CL=F", display_name="WTI", canonical_id="commodity.wti.futures", category="energy"),
+            futures_entry(codes=(), names=("布伦特原油",), symbol="BZ=F", display_name="Brent", canonical_id="commodity.brent.futures", category="energy"),
         ] if item is not None],
     }
 

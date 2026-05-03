@@ -33,10 +33,11 @@ BOARD_DERIVED_METRIC_KEYS = (
     "asia_open_pressure",
     "commodity_shock_signal",
 )
-BASE_UNCERTAINTY_FLAGS = (
-    "exact_dxy_history_partial",
-    "vix_backup_partial",
-)
+UNRESOLVED_ITEM_FLAG_MAP = {
+    "exact_dxy_history": "exact_dxy_history_partial",
+    "vix_backup_depth": "vix_backup_partial",
+    "wti_history_stability": "wti_history_partial",
+}
 
 
 class GlobalRegimeBoard(ContractModel):
@@ -335,13 +336,13 @@ def _normalize_volatility_block(block: Any) -> dict[str, Any]:
     if payload.get("vix"):
         normalized["vix"] = _normalize_single_entry(
             payload["vix"],
-            metric_fields=("last", "change_pct", "provider_observed_at"),
+            metric_fields=("last", "change_pct", "provider_observed_at", "as_of_date"),
             required_metric_fields=("last",),
         )
     if payload.get("vix_backup"):
         normalized["vix_backup"] = _normalize_single_entry(
             payload["vix_backup"],
-            metric_fields=("last", "change_pct", "provider_observed_at"),
+            metric_fields=("last", "change_pct", "provider_observed_at", "as_of_date"),
             required_metric_fields=("last",),
         )
     source_resolution = _normalize_volatility_source_resolution(payload, normalized)
@@ -360,7 +361,7 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
     if dxy_payload:
         dxy = _normalize_single_entry(
             dxy_payload,
-            metric_fields=("last", "change_pct", "provider_observed_at"),
+            metric_fields=("last", "change_pct", "provider_observed_at", "history_status", "history_as_of_date"),
             required_metric_fields=("last",),
         )
         if dxy:
@@ -493,16 +494,6 @@ def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
             _collect_provider_ids(item, sink, seen)
 
 
-def collect_global_regime_provider_ids(*values: Any, include_local_derived: bool = False) -> list[str]:
-    providers: list[str] = []
-    seen: set[str] = set()
-    for value in values:
-        _collect_provider_ids(value, providers, seen)
-    if include_local_derived and "local_derived" not in seen:
-        providers.append("local_derived")
-    return providers
-
-
 def _block_has_payload(value: Any, *, ignored_keys: Sequence[str] = ()) -> bool:
     if isinstance(value, Mapping):
         ignored = set(ignored_keys)
@@ -544,29 +535,35 @@ def _equity_index_window_profile(entries: Sequence[Mapping[str, Any]]) -> tuple[
     return latest_count, window_any_count, window_complete_count
 
 
-def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    unresolved = {
-        "exact_dxy_history": {
+def _build_unresolved_items(
+    *,
+    volatility: Mapping[str, Any],
+    fx: Mapping[str, Any],
+    commodities: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    unresolved: dict[str, Any] = {}
+
+    dxy = _mapping_or_empty(fx.get("dxy"))
+    if _string_or_none(dxy.get("history_status")) != "available":
+        unresolved["exact_dxy_history"] = {
             "status": "partial",
             "activation_policy": ActivationPolicy.DEFAULT_PARTIAL.value,
-            "primary_provider": "akshare",
+            "primary_provider": _string_or_none(dxy.get("provider")) or "akshare",
             "fallback_provider": "fred",
             "note": "Exact DXY history remains unresolved; broad USD proxy must stay labeled as proxy.",
-        },
-        "vix_backup_depth": {
+        }
+
+    vix = _mapping_or_empty(volatility.get("vix"))
+    vix_backup = _mapping_or_empty(volatility.get("vix_backup"))
+    selected_provider = _string_or_none(_mapping_or_empty(volatility.get("source_resolution")).get("selected_provider"))
+    if vix and selected_provider == "yfinance" and not vix_backup:
+        unresolved["vix_backup_depth"] = {
             "status": "partial",
             "activation_policy": ActivationPolicy.DEFAULT_PARTIAL.value,
             "primary_provider": "yfinance",
-            "fallback_provider": "finance_data_reader",
-            "note": "VIX backup remains weaker than the primary Yahoo-family path.",
-        },
-        "jin10_etf_formal_enablement": {
-            "status": "gated",
-            "activation_policy": ActivationPolicy.GATED_BEFORE_ENABLEMENT.value,
-            "provider": "jin10_etf_flows",
-            "note": "Jin10 ETF flows remain governance-gated enrichment in phase 1 and must not be flattened into default-enabled coverage.",
-        },
-    }
+            "fallback_provider": "fred",
+            "note": "VIX fallback depth remains thinner than the preferred Yahoo-family path when only the primary quote is present.",
+        }
 
     wti = _find_entry(commodities, names=("wti", "cl=f"))
     if _string_or_none(wti.get("history_status")) == "partial":
@@ -603,7 +600,7 @@ def _block_coverage_status(block_name: str, payload: Any, *, unresolved_items: M
         vix = _mapping_or_empty(payload.get("vix") if isinstance(payload, Mapping) else None)
         if not vix:
             return CoverageStatus.SOURCE_GAP.value
-        if _mapping_or_empty(payload.get("vix_backup")):
+        if vix.get("last") is not None and vix.get("change_pct") is not None:
             return CoverageStatus.AVAILABLE.value
         return CoverageStatus.PARTIAL.value
 
@@ -725,7 +722,11 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
         provider_id: provider_governance_details(provider_id, allow_unknown=True)
         for provider_id in provider_stack
     }
-    unresolved_items = _build_unresolved_items(commodities)
+    unresolved_items = _build_unresolved_items(
+        volatility=volatility,
+        fx=fx,
+        commodities=commodities,
+    )
     block_coverage = {
         block_name: _block_coverage_status(block_name, data[block_name], unresolved_items=unresolved_items)
         for block_name in REQUIRED_BLOCKS
@@ -738,28 +739,44 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
         _mapping_or_empty(global_inputs.get("derived_metrics")),
         reserve_keys=BOARD_DERIVED_METRIC_KEYS,
     )
+    sync_deferred_blocks = {
+        block_name
+        for block_name in derived_metrics.get("sync_deferred_blocks", [])
+        if isinstance(block_name, str) and block_name
+    }
 
     coverage_status = _overall_coverage_status(block_coverage)
     missing_reasons: list[str] = []
     if coverage_status is CoverageStatus.SOURCE_GAP:
         missing_reasons = ["global regime board did not return usable payload"]
+        missing_reasons.extend(
+            f"sync_deferred_block:{block_name}"
+            for block_name in sorted(sync_deferred_blocks)
+        )
     elif coverage_status is CoverageStatus.PARTIAL:
         missing_reasons = [
-            f"{block_name} remains {status} against the frozen D17 floor"
+            (
+                f"sync_deferred_block:{block_name}"
+                if block_name in sync_deferred_blocks
+                else f"{block_name} remains {status} against the frozen D17 floor"
+            )
             for block_name, status in block_coverage.items()
             if status != CoverageStatus.AVAILABLE.value
         ]
 
     uncertainty_flags: list[str] = []
     seen_flags: set[str] = set()
-    for flag in [*BASE_UNCERTAINTY_FLAGS, *global_inputs.get("uncertainty_flags", [])]:
+    dynamic_flags = [
+        UNRESOLVED_ITEM_FLAG_MAP[key]
+        for key in UNRESOLVED_ITEM_FLAG_MAP
+        if key in unresolved_items
+    ]
+    for flag in [*dynamic_flags, *global_inputs.get("uncertainty_flags", [])]:
         normalized_flag = _string_or_none(flag)
         if normalized_flag is None or normalized_flag in seen_flags:
             continue
         seen_flags.add(normalized_flag)
         uncertainty_flags.append(normalized_flag)
-    if "wti_history_stability" in unresolved_items and "wti_history_partial" not in seen_flags:
-        uncertainty_flags.append("wti_history_partial")
 
     return GlobalRegimeBoard(
         coverage_status=coverage_status,

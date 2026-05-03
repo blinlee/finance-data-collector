@@ -94,17 +94,26 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
     jin10_etf_bundle = jin10_etf_bundle or {"etf_flows": []}
 
     fx_payload = {**(fred_bundle.get("fx") or {}), **(akshare_bundle.get("fx") or {})}
+    exact_history_available = False
     if fx_payload:
+        dxy_payload = fx_payload.get("dxy") or {}
+        exact_history_available = (dxy_payload.get("history_status") == "available")
+        selected_provider = (
+            runtime_surface._provider_id(dxy_payload.get("provider"))
+            or runtime_surface._provider_id((fx_payload.get("broad_usd_proxy") or {}).get("provider"))
+        )
+        fallback_provider = runtime_surface._provider_id(((fred_bundle.get("fx") or {}).get("broad_usd_proxy") or {}).get("provider"))
         fx_payload["source_resolution"] = {
             "primary_provider": "akshare",
-            "fallback_provider": runtime_surface._provider_id(((fred_bundle.get("fx") or {}).get("broad_usd_proxy") or {}).get("provider")),
-            "selected_provider": (
-                runtime_surface._provider_id((fx_payload.get("dxy") or {}).get("provider"))
-                or runtime_surface._provider_id((fx_payload.get("broad_usd_proxy") or {}).get("provider"))
-            ),
-            "fallback_used": bool(fx_payload.get("broad_usd_proxy")),
-            "uses_proxy_history": bool(fx_payload.get("broad_usd_proxy")),
+            "fallback_provider": fallback_provider,
+            "selected_provider": selected_provider,
+            "fallback_used": bool(selected_provider and selected_provider != "akshare"),
+            "uses_proxy_history": bool(fx_payload.get("broad_usd_proxy")) and not exact_history_available,
         }
+
+    uncertainty_flags = ["sync_deferred_block:etf_flows"]
+    if not exact_history_available:
+        uncertainty_flags.append("exact_dxy_history_partial")
 
     global_inputs = {
         "target_context": target_context,
@@ -124,7 +133,7 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
         "etf_flows": list(jin10_etf_bundle.get("etf_flows") or []),
         "provider_stack": ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"],
         "derived_metrics": {},
-        "uncertainty_flags": ["exact_dxy_history_partial", "sync_deferred_block:etf_flows"],
+        "uncertainty_flags": uncertainty_flags,
     }
     if not (global_inputs["volatility"].get("vix") or {}).get("last"):
         global_inputs["uncertainty_flags"].append("vix_primary_unavailable")

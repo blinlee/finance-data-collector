@@ -258,6 +258,57 @@ def test_d17_flags_exact_dxy_history_as_partial(fake_global_inputs: dict[str, ob
     assert artifact.data["fx"]["dxy"]["provider_observed_at"] == "2026-04-19T09:30:00+00:00"
 
 
+def test_d17_clears_exact_history_and_vix_partial_flags_when_runtime_supplies_real_history(
+    fake_global_inputs: dict[str, object],
+    as_of: datetime,
+):
+    fake_global_inputs["fx"] = {
+        "dxy": {
+            **dict(fake_global_inputs["fx"]["dxy"]),
+            "history_status": "available",
+            "history_as_of_date": "2026-04-19",
+        },
+        "broad_usd_proxy": dict(fake_global_inputs["fx"]["broad_usd_proxy"]),
+        "source_resolution": {
+            "primary_provider": "akshare",
+            "fallback_provider": "fred",
+            "selected_provider": "akshare",
+            "fallback_used": False,
+            "uses_proxy_history": False,
+        },
+    }
+    fake_global_inputs["volatility"] = {
+        "vix": {
+            **dict(fake_global_inputs["volatility"]["vix"]),
+            "as_of_date": "2026-04-19",
+        },
+        "vix_backup": {},
+        "source_resolution": {
+            "primary_provider": "yfinance",
+            "fallback_provider": "fred",
+            "selected_provider": "fred",
+            "fallback_used": True,
+        },
+    }
+    fake_global_inputs["commodities"] = [
+        {
+            **dict(entry),
+            "history_status": "available" if entry.get("display_name") in {"WTI", "Brent"} else entry.get("history_status"),
+            "history_as_of_date": "2026-04-19" if entry.get("display_name") in {"WTI", "Brent"} else entry.get("history_as_of_date"),
+        }
+        for entry in fake_global_inputs["commodities"]
+    ]
+
+    artifact = build_d17(fake_global_inputs, run_id="run_demo_001", as_of=as_of)
+
+    assert artifact.data["block_coverage"]["volatility"] == CoverageStatus.AVAILABLE.value
+    assert "exact_dxy_history" not in artifact.data["unresolved_items"]
+    assert "wti_history_stability" not in artifact.data["unresolved_items"]
+    assert "exact_dxy_history_partial" not in artifact.state.uncertainty_flags
+    assert "vix_backup_partial" not in artifact.state.uncertainty_flags
+    assert "wti_history_partial" not in artifact.state.uncertainty_flags
+
+
 def test_d17_surfaces_sync_deferred_etf_block_in_uncertainty_and_metrics(
     fake_global_inputs: dict[str, object],
     as_of: datetime,
@@ -733,6 +784,46 @@ def test_d17_dimension_owned_fetch_entrypoint_preserves_deferred_etf_visibility(
     assert payload.provider_attempts[-1].provider == "jin10_etf_flows"
     assert payload.provider_attempts[-1].attempted is False
     assert payload.provider_attempts[-1].outcome == "not_attempted"
+
+
+def test_d17_dimension_owned_fetch_marks_exact_dxy_history_as_resolved_when_akshare_supplies_it(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_target_context: TargetContext,
+) -> None:
+    from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
+
+    reset_runtime_route_failure_memory()
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_yfinance_bundle",
+        lambda: {"equity_indices": [], "volatility": {"vix": {"last": 18.2, "change_pct": 1.2, "provider": "yfinance"}, "vix_backup": {}}},
+    )
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_fred_bundle",
+        lambda: {"equity_indices": [], "rates": {}, "fx": {"broad_usd_proxy": {"last": 123.4, "provider": "fred"}}, "volatility": {"vix": {}, "vix_backup": {}}},
+    )
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_akshare_bundle",
+        lambda: {
+            "equity_indices": [],
+            "fx": {"dxy": {"last": 104.6, "change_pct": 0.21, "provider": "akshare", "history_status": "available", "history_as_of_date": "2026-04-19"}},
+            "index_futures": [],
+            "commodities": [{"display_name": "WTI", "last": 81.3, "provider": "akshare", "history_status": "available"}],
+        },
+    )
+
+    payload = fetch_d17_global_core(fake_target_context)
+
+    assert payload.global_inputs["fx"]["source_resolution"] == {
+        "primary_provider": "akshare",
+        "fallback_provider": "fred",
+        "selected_provider": "akshare",
+        "fallback_used": False,
+        "uses_proxy_history": False,
+    }
+    assert "exact_dxy_history_partial" not in payload.global_inputs["uncertainty_flags"]
 
 
 def test_d17_dimension_owned_rehydrate_entrypoint_restores_global_inputs(
