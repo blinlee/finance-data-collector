@@ -458,6 +458,12 @@ def _fetch_a_share_share_unlocks_bundle(target_context: TargetContext) -> dict[s
 
 
 
+def _is_margin_ratio_empty_columns_error(exc: Exception) -> bool:
+    message = str(exc)
+    return all(token in message for token in ("证券代码", "证券简称", "融资比例", "融券比例", "columns"))
+
+
+
 def _fetch_a_share_trading_rules_bundle(target_context: TargetContext) -> dict[str, Any]:
     rules = _a_share_trading_rules(target_context)
     if not rules:
@@ -471,12 +477,17 @@ def _fetch_a_share_trading_rules_bundle(target_context: TargetContext) -> dict[s
     ratio_fetcher = getattr(ak, "stock_margin_ratio_pa", None)
     if ratio_fetcher is not None:
         for trade_date in _candidate_trade_dates():
-            ratio_df = _run_silently(
-                lambda current_date=trade_date: ratio_fetcher(
-                    symbol=_market_label_for_margin_ratio(target_context),
-                    date=current_date,
+            try:
+                ratio_df = _run_silently(
+                    lambda current_date=trade_date: ratio_fetcher(
+                        symbol=_market_label_for_margin_ratio(target_context),
+                        date=current_date,
+                    )
                 )
-            )
+            except Exception as exc:
+                if _is_margin_ratio_empty_columns_error(exc):
+                    continue
+                raise
             if ratio_df is None or getattr(ratio_df, "empty", True):
                 continue
             rows = _dataframe_symbol_rows(ratio_df, symbol)

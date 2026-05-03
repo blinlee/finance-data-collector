@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+import pandas as pd
 import pytest
 
 from finance_data_collector.dimensions.d12_event_rule_metadata import (
@@ -204,6 +205,41 @@ def test_d12_equity_trading_rules_only_does_not_claim_provider_backed_coverage(
         "trading_rules": ["local_market_rules"],
     }
     assert artifact.derived_metrics["provider_governance"]["akshare"]["activation_policy"] == "default_enabled"
+
+
+def test_d12_trading_rules_skip_empty_holiday_margin_ratio_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    from finance_data_collector.dimensions import d12_event_rule_metadata_runtime as runtime_surface
+
+    class FakeAk:
+        @staticmethod
+        def stock_margin_ratio_pa(*, symbol: str, date: str):
+            assert symbol == "沪市"
+            if date == "20260501":
+                raise KeyError("None of [Index(['证券代码', '证券简称', '融资比例', '融券比例'], dtype='object')] are in the [columns]")
+            return pd.DataFrame(
+                [
+                    {
+                        "证券代码": "600519",
+                        "证券简称": "贵州茅台",
+                        "融资比例": 1.0,
+                        "融券比例": 1.0,
+                    }
+                ]
+            )
+
+    monkeypatch.setattr(runtime_surface, "_akshare_module", lambda: FakeAk())
+    monkeypatch.setattr(runtime_surface, "_candidate_trade_dates", lambda: ["20260501", "20260430"])
+
+    rules = runtime_surface._fetch_a_share_trading_rules_bundle(fake_a_share_equity)
+
+    assert rules["marginable"] is True
+    assert rules["short_selling_allowed"] is True
+    assert rules["margin_rule_trade_date"] == "2026-04-30"
+    assert rules["provider_backed_fields"] == ["marginable", "short_selling_allowed"]
+
 
 
 def test_d12_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
