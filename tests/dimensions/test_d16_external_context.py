@@ -207,6 +207,56 @@ def test_d16_enforces_coverage_window_on_entries_section_honesty_and_breakdown(
 
 
 
+def test_d16_keeps_key_upcoming_holiday_context_within_lookahead_window(
+    fake_target_context: TargetContext,
+    as_of: datetime,
+    tmp_path,
+):
+    digest_path, sidecar = build_d16(
+        {
+            "target_context": fake_target_context,
+            "events": [
+                {
+                    "event_id": "holiday-near",
+                    "event_time": "2026-04-20",
+                    "region": "CN",
+                    "category": "holiday",
+                    "title": "中国 沪深及北交所 劳动节 | 休市",
+                    "source": "jin10_holiday",
+                },
+                {
+                    "event_id": "holiday-far",
+                    "event_time": "2026-04-23",
+                    "region": "US",
+                    "category": "holiday",
+                    "title": "美国 市场假日 | should stay out",
+                    "source": "jin10_holiday",
+                },
+            ],
+            "holiday_context": [
+                {"text": "中国 沪深及北交所 劳动节 | 休市", "event_time": "2026-04-20"},
+                {"text": "美国 市场假日 | should stay out", "event_time": "2026-04-23"},
+            ],
+            "coverage_window": {
+                "start": "2026-04-16T09:30:00+00:00",
+                "end": "2026-04-19T09:30:00+00:00",
+            },
+        },
+        run_id="run_demo_001",
+        output_dir=tmp_path,
+        as_of=as_of,
+    )
+
+    assert sidecar.coverage_status is CoverageStatus.PARTIAL
+    assert [entry.event_id for entry in sidecar.entries] == ["holiday-near"]
+    assert sidecar.derived_metrics["section_coverage"]["holiday_time_context"] == "available"
+
+    digest_text = digest_path.read_text(encoding="utf-8")
+    assert "中国 沪深及北交所 劳动节 | 休市" in digest_text
+    assert "should stay out" not in digest_text
+
+
+
 def test_d16_surfaces_explicit_d9_linkage_unavailability_without_faking_links(
     fake_target_context: TargetContext,
     as_of: datetime,
@@ -731,6 +781,49 @@ def test_d16_dimension_owned_enrich_entrypoint_preserves_pending_semantics(
     assert "jin10_xnews_detail_enrich_pending" not in payload.macro_bundle["uncertainty_flags"]
     assert "jin10_xnews_detail_source_gap" in payload.macro_bundle["uncertainty_flags"]
     assert [attempt.outcome for attempt in payload.provider_attempts] == ["insufficient"]
+
+
+def test_d16_runtime_surface_keeps_local_holiday_closure_context_for_a_share_targets(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_target_context: TargetContext,
+) -> None:
+    monkeypatch.setattr(runtime_surface, "_jin10_window_dates", lambda **_: ["2026-04-19"])
+    monkeypatch.setattr(runtime_surface, "fetch_jin10_calendar", lambda _date: [])
+    monkeypatch.setattr(runtime_surface, "fetch_jin10_events", lambda _date: [])
+    monkeypatch.setattr(runtime_surface, "fetch_jin10_flash", lambda page=1: [])
+    monkeypatch.setattr(
+        runtime_surface,
+        "fetch_jin10_holidays",
+        lambda: {
+            "data": [
+                {
+                    "id": 1,
+                    "country": "中国",
+                    "exchange_name": "沪深及北交所",
+                    "name": "劳动节",
+                    "rest_note": "5月1日至5月5日休市，5月6日起照常开市。",
+                    "date": "2026-04-20",
+                },
+                {
+                    "id": 2,
+                    "country": "英国",
+                    "exchange_name": "伦敦证券交易所",
+                    "name": "银行假日",
+                    "rest_note": "休市一日。",
+                    "date": "2026-04-20",
+                },
+            ]
+        },
+    )
+    monkeypatch.setattr(runtime_surface, "fetch_jin10_xnews_listing", lambda section_id=53, page=1: [])
+
+    bundle = runtime_surface._fetch_jin10_macro_bundle(fake_target_context)
+
+    assert any("沪深及北交所" in item["text"] for item in bundle["holiday_context"])
+    holiday_events = [event for event in bundle["events"] if event.get("category") == "holiday"]
+    assert any("沪深及北交所" in str(event.get("title")) for event in holiday_events)
+    assert any("休市" in str(event.get("summary") or "") for event in holiday_events)
+
 
 
 def test_d16_runtime_surface_keeps_xnews_enrich_pending_when_listing_already_has_metadata(

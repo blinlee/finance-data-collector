@@ -37,6 +37,7 @@ SCHEMA_VERSION = "2026-04-19.shared-runtime-v1"
 CANONICAL_DIGEST_FILENAME = "D16_external_macro_geopolitical_context.md"
 CANONICAL_SIDECAR_FILENAME = "D16_external_macro_events_index.json"
 D16_DERIVED_KEYS = ["global_risk_bias", "urgency_score"]
+D16_KEY_UPCOMING_LOOKAHEAD = timedelta(hours=72)
 
 
 class D16SidecarEntry(ContractModel):
@@ -216,14 +217,23 @@ def _coverage_bounds(coverage_window: Mapping[str, Any] | None) -> tuple[datetim
     return start, end
 
 
-def _is_within_coverage_window(event_time: Any, coverage_window: Mapping[str, Any] | None) -> bool:
+def _is_within_coverage_window(
+    event_time: Any,
+    coverage_window: Mapping[str, Any] | None,
+    *,
+    lookahead: timedelta | None = None,
+) -> bool:
     bounds = _coverage_bounds(coverage_window)
     if bounds is None:
         return True
     observed_at = _parse_datetime_like(event_time)
     if observed_at is None:
         return False
-    return bounds[0] <= observed_at <= bounds[1]
+    if bounds[0] <= observed_at <= bounds[1]:
+        return True
+    if lookahead is not None and observed_at > bounds[1]:
+        return observed_at <= bounds[1] + lookahead
+    return False
 
 
 def _section_entry_counts(entries: Sequence[D16SidecarEntry]) -> dict[str, int]:
@@ -275,11 +285,13 @@ def _filter_section_items(
     items: Sequence[Mapping[str, str | None]],
     *,
     coverage_window: Mapping[str, Any] | None,
+    include_key_upcoming: bool = False,
 ) -> list[dict[str, str | None]]:
+    lookahead = D16_KEY_UPCOMING_LOOKAHEAD if include_key_upcoming else None
     return [
         {"text": item.get("text"), "event_time": item.get("event_time")}
         for item in items
-        if _is_within_coverage_window(item.get("event_time"), coverage_window)
+        if _is_within_coverage_window(item.get("event_time"), coverage_window, lookahead=lookahead)
     ]
 
 
@@ -321,7 +333,15 @@ def _filter_event_entries(
     *,
     coverage_window: Mapping[str, Any] | None,
 ) -> list[D16SidecarEntry]:
-    return [entry for entry in entries if _is_within_coverage_window(entry.event_time, coverage_window)]
+    return [
+        entry
+        for entry in entries
+        if _is_within_coverage_window(
+            entry.event_time,
+            coverage_window,
+            lookahead=D16_KEY_UPCOMING_LOOKAHEAD if entry.category == "holiday" else None,
+        )
+    ]
 
 
 
@@ -491,6 +511,7 @@ def build_d16(
     holiday_context = _filter_section_items(
         _normalize_section_items(macro_bundle.get("holiday_context")),
         coverage_window=coverage_window,
+        include_key_upcoming=True,
     )
     background_explainers = _filter_section_items(
         _normalize_section_items(macro_bundle.get("background_explainers")),

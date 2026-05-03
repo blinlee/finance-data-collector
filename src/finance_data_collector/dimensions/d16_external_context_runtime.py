@@ -541,14 +541,24 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         holiday_payload = task_results.get("holidays") or {}
         holiday_rows = holiday_payload.get("data") or holiday_payload.get("holiday") or holiday_payload.get("list") or []
         for row in holiday_rows[:10]:
-            if target_context.market.value in {"cn_a", "hk"} and row.get("country") in {"中国", "香港"}:
-                continue
-            title = _text_blob(row.get("country") or row.get("region"), row.get("name") or row.get("holiday_name"), row.get("description"))
+            summary = next(
+                (
+                    value
+                    for value in (row.get("rest_note"), row.get("description"), row.get("remark"))
+                    if isinstance(value, str) and value.strip()
+                ),
+                None,
+            )
+            title = _text_blob(
+                row.get("country") or row.get("region"),
+                row.get("exchange_name"),
+                row.get("name") or row.get("holiday_name"),
+            )
             if not title:
                 continue
             holiday_context.append(
                 {
-                    "text": title,
+                    "text": title if not summary else f"{title} | {summary}",
                     "event_time": row.get("date") or row.get("day"),
                 }
             )
@@ -560,7 +570,7 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
                     event_time=row.get("date") or row.get("day"),
                     region=_region_from_text(title),
                     category="holiday",
-                    summary=row.get("description") if isinstance(row.get("description"), str) else None,
+                    summary=summary,
                     evidence_refs=[f"jin10://holiday/{row.get('id')}"] if row.get("id") else [],
                 )
             )
