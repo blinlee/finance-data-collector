@@ -187,6 +187,50 @@ The cleanup is complete only if all are true:
 4. No support module has silently become a new dimension-truth monolith.
 5. Tests no longer encode assumptions about a fallback-to-legacy runtime path.
 6. Retirement artifacts and audit docs reflect the new final state.
+7. The 2026-05-01 runtime rebuild capability surface remains intact; file deletion does not count as success if required capability/output contracts are lost.
+
+## 5.1 Capability-preservation acceptance gates
+
+Legacy runtime retirement must be accepted at **two layers simultaneously**:
+
+### A. Structural acceptance
+- legacy compatibility shell is deleted;
+- no fallback-to-legacy runtime path remains;
+- no dual-truth path remains;
+- support-layer ownership is narrower and cleaner than before.
+
+### B. Capability acceptance
+The following live-wave runtime rebuild capability must remain intact after retirement:
+- `D1`
+- `D2`
+- `D7`
+- `D10`
+- `D12`
+- `D16`
+- `D17`
+
+For each of these dimensions, retirement must not introduce:
+- fetch-path disappearance,
+- fallback semantic loss,
+- output schema drift,
+- artifact/sidecar contract drift,
+- enrich-path breakage,
+- authority-test regression.
+
+### Required acceptance evidence
+Before declaring retirement complete, evidence must show:
+1. scoped architecture review for the 2026-05-01 PRD / SPEC still passes;
+2. live-wave owner authority tests still pass;
+3. dimension contract/output tests for affected dimensions still pass;
+4. runtime orchestration/final-audit/topology-freeze checks still pass where they are in-scope;
+5. replacement call paths are explicit and reviewable in source.
+
+### Mandatory rule
+Success is **not** “the legacy file is gone”.
+Success is:
+- the legacy file is gone,
+- the new call path is explicit,
+- and the 2026-05-01 PRD / SPEC runtime rebuild capability remains intact.
 
 ---
 
