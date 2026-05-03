@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from pydantic import Field, field_validator, model_validator
 
@@ -28,6 +28,9 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import FallbackContext
 from finance_data_collector.providers.governance import provider_governance_details
 from finance_data_collector.providers.jin10 import clean_jin10_text
+
+if TYPE_CHECKING:
+    from finance_data_collector.runtime.live_fetch import D10RuntimePayload
 
 
 CANONICAL_DIGEST_FILENAME = "D10_research_digest.md"
@@ -446,3 +449,69 @@ def build_d10(
     write_digest_sidecar(output_dir, sidecar=sidecar)
 
     return digest_path, sidecar
+
+
+def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> "D10RuntimePayload":
+    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.dimensions import d10_research_digest_runtime as runtime_surface
+
+    if target_context.market is not runtime_live_fetch.Market.CN_A or target_context.asset_type is not runtime_live_fetch.AssetType.EQUITY:
+        return runtime_live_fetch.D10RuntimePayload(
+            entries=[],
+            source_breakdown=[],
+            top_topics=[],
+            linked_d9_event_ids=[],
+            coverage_window=None,
+            uncertainty_flags=[],
+            provider_attempts=[],
+            source_providers=[],
+        )
+
+    research_entries, d10_attempt = runtime_live_fetch._attempt(
+        "akshare",
+        lambda: runtime_surface._fetch_a_share_research_digest_entries(target_context),
+        detail="AKShare Eastmoney research digest route executed",
+        route="_fetch_a_share_research_digest_entries",
+        memory_scope=target_context.canonical_id,
+    )
+    research_entries = research_entries or []
+    source_breakdown, top_topics, coverage_window = runtime_surface._d10_sync_summary(research_entries)
+    uncertainty_flags = ["linked_d9_event_ids_unavailable"] if research_entries else []
+    return runtime_live_fetch.D10RuntimePayload(
+        entries=research_entries,
+        source_breakdown=source_breakdown,
+        top_topics=top_topics,
+        linked_d9_event_ids=[],
+        coverage_window=coverage_window,
+        uncertainty_flags=uncertainty_flags,
+        provider_attempts=[d10_attempt],
+        source_providers=["akshare"] if research_entries else [],
+    )
+
+def execute_d10_owner(context):
+    from finance_data_collector.dimensions.contracts import DimensionExecutionTruth, DimensionOwnerResult
+    from finance_data_collector.enums import RuntimeMode
+
+    payload = fetch_a_share_d10_runtime_payload(context.target_context)
+    _, sidecar = build_d10(
+        context.target_context,
+        run_id=context.run_id,
+        output_dir=context.output_dir,
+        as_of=context.as_of,
+        entries=payload.entries,
+        source_breakdown=payload.source_breakdown,
+        top_topics=payload.top_topics,
+        linked_d9_event_ids=payload.linked_d9_event_ids,
+        coverage_window=payload.coverage_window,
+        attempted_providers=[attempt.provider for attempt in payload.provider_attempts if getattr(attempt, 'provider', None)],
+        uncertainty_flags=payload.uncertainty_flags,
+    )
+    return DimensionOwnerResult(
+        artifact=sidecar,
+        execution_truth=DimensionExecutionTruth(
+            source_providers=list(payload.source_providers),
+            provider_attempts=list(payload.provider_attempts),
+            runtime_mode=RuntimeMode.REAL_FETCH,
+        ),
+    )
+

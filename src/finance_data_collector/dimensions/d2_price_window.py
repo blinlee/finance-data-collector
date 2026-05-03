@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
@@ -12,6 +12,9 @@ from finance_data_collector.dimensions.base import (
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping, clean_public_mapping_list, clean_public_scalar
+
+if TYPE_CHECKING:
+    from finance_data_collector.runtime.live_fetch import D2RuntimePayload
 
 
 D2_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -153,3 +156,67 @@ def build_d2(
         derived_metrics=projected_metrics,
         missing_reasons=missing_reasons,
     )
+
+
+def fetch_d2_runtime_payload(target_context: TargetContext) -> "D2RuntimePayload":
+    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.dimensions import d2_price_window_runtime as runtime_surface
+
+    if target_context.market is not runtime_live_fetch.Market.CN_A or target_context.asset_type is not runtime_live_fetch.AssetType.EQUITY:
+        return runtime_live_fetch.D2RuntimePayload(
+            recent_bars={},
+            intraday_window={},
+            derived_metrics={},
+            provider_attempts=[],
+            source_providers=[],
+        )
+
+    recent_bars, daily_attempt = runtime_live_fetch._attempt(
+        "akshare",
+        lambda: runtime_surface._fetch_akshare_cn_a_daily_price_window(target_context),
+        detail="AKShare D2 daily price-window route executed",
+        route="_fetch_akshare_cn_a_daily_price_window",
+    )
+    intraday_window, intraday_attempt = runtime_live_fetch._attempt(
+        "akshare",
+        lambda: runtime_surface._fetch_akshare_cn_a_intraday_price_window(target_context),
+        detail="AKShare D2 intraday price-window route executed",
+        route="_fetch_akshare_cn_a_intraday_price_window",
+    )
+
+    recent_bars = recent_bars or {}
+    intraday_window = intraday_window or {}
+    bars = recent_bars.get("bars") or []
+    source_providers = ["akshare"] if bars or (intraday_window.get("bars") or []) else []
+
+    return runtime_live_fetch.D2RuntimePayload(
+        recent_bars=recent_bars,
+        intraday_window=intraday_window,
+        derived_metrics=runtime_surface._price_window_metrics(bars) if bars else {},
+        provider_attempts=[daily_attempt, intraday_attempt],
+        source_providers=source_providers,
+    )
+
+def execute_d2_owner(context):
+    from finance_data_collector.dimensions.contracts import DimensionExecutionTruth, DimensionOwnerResult
+    from finance_data_collector.enums import RuntimeMode
+
+    payload = fetch_d2_runtime_payload(context.target_context)
+    artifact = build_d2(
+        context.target_context,
+        run_id=context.run_id,
+        as_of=context.as_of,
+        recent_bars=payload.recent_bars,
+        intraday_window=payload.intraday_window,
+        derived_metrics=payload.derived_metrics,
+        source_providers=payload.source_providers,
+    )
+    return DimensionOwnerResult(
+        artifact=artifact,
+        execution_truth=DimensionExecutionTruth(
+            source_providers=list(payload.source_providers),
+            provider_attempts=list(payload.provider_attempts),
+            runtime_mode=RuntimeMode.REAL_FETCH,
+        ),
+    )
+

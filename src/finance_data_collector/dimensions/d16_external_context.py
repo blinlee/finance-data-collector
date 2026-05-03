@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from pydantic import Field, field_validator, model_validator
 
@@ -26,7 +27,11 @@ from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.common import ContractModel
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import FallbackContext
+from finance_data_collector.providers.governance import provider_governance_details
 from finance_data_collector.providers.jin10 import clean_jin10_string_list, clean_jin10_text
+
+if TYPE_CHECKING:
+    from finance_data_collector.runtime.live_fetch import D16RuntimePayload
 
 SCHEMA_VERSION = "2026-04-19.shared-runtime-v1"
 CANONICAL_DIGEST_FILENAME = "D16_external_macro_geopolitical_context.md"
@@ -80,6 +85,9 @@ class D16ExternalContextSidecar(ContractModel):
     derived_metrics: dict[str, Any] = Field(default_factory=dict)
     missing_reasons: list[str] = Field(default_factory=list)
     uncertainty_flags: list[str] = Field(default_factory=list)
+    enrich_pending: list[str] = Field(default_factory=list)
+    fallback_used: bool = False
+    provider_governance: dict[str, dict[str, Any]] = Field(default_factory=dict)
     fallback: FallbackContext | None = None
 
     @model_validator(mode="after")
@@ -157,6 +165,17 @@ def _normalize_top_topics(value: Any) -> list[DigestTopTopic]:
                 llm_digest=_string_or_none(item.get("llm_digest")),
             )
         )
+    return normalized
+
+
+def _normalize_provider_governance(value: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(value, Mapping):
+        return {}
+    normalized: dict[str, dict[str, Any]] = {}
+    for provider_id, payload in value.items():
+        if not isinstance(provider_id, str) or not provider_id.strip() or not isinstance(payload, Mapping):
+            continue
+        normalized[provider_id.strip()] = dict(payload)
     return normalized
 
 
@@ -546,6 +565,13 @@ def build_d16(
         macro_bundle.get("source_providers"),
         macro_bundle.get("attempted_providers"),
     )
+    provider_governance = _normalize_provider_governance(macro_bundle.get("provider_governance"))
+    if not provider_governance:
+        provider_governance = {
+            provider_id: provider_governance_details(provider_id, allow_unknown=True)
+            for provider_id in source_provider_ids
+        }
+    enrich_pending = list_of_non_empty_strings_or_empty(macro_bundle.get("enrich_pending"))
     sidecar = D16ExternalContextSidecar(
         run_id=run_id,
         artifact_id=naming.artifact_id,
@@ -560,6 +586,9 @@ def build_d16(
         derived_metrics=top_level_metrics,
         missing_reasons=missing_reasons,
         uncertainty_flags=uncertainty_flags,
+        enrich_pending=enrich_pending,
+        fallback_used=bool(macro_bundle.get("fallback_used")),
+        provider_governance=provider_governance,
     )
 
     grouped = {
@@ -579,6 +608,8 @@ def build_d16(
         )
     if sidecar.uncertainty_flags:
         overview_lines.append(f"- uncertainty_flags: {', '.join(sidecar.uncertainty_flags)}")
+    if sidecar.enrich_pending:
+        overview_lines.append(f"- enrich_pending: {', '.join(sidecar.enrich_pending)}")
 
     sections = []
     for bucket, text_items, fallback in [
@@ -616,3 +647,208 @@ def build_d16(
     )
     write_digest_sidecar(output_dir, sidecar=sidecar)
     return digest_path, sidecar
+
+
+def representative_d16_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
+    return {
+        "target_context": target_context,
+        "events": [],
+        "macro_releases": [],
+        "policy_risk_events": [],
+        "holiday_context": [],
+        "background_explainers": [],
+        "source_breakdown": [],
+        "top_topics": [],
+        "linked_d9_event_ids": [],
+        "coverage_window": None,
+        "derived_metrics": {},
+        "enrich_pending": [],
+        "fallback_used": False,
+        "provider_governance": {},
+    }
+
+
+def rehydrate_d16_macro_bundle(payload: Mapping[str, Any]) -> dict[str, Any]:
+    target_context = TargetContext.model_validate(payload["metadata"]["target_context"])
+    entries = deepcopy(payload.get("entries") or [])
+
+    def section_items(category: str | None) -> list[dict[str, Any]]:
+        normalized: list[dict[str, Any]] = []
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            entry_category = entry.get("category")
+            if category is None:
+                if entry_category in {"macro_release", "holiday", "background_explainer"}:
+                    continue
+            elif entry_category != category:
+                continue
+            text = entry.get("title")
+            summary = entry.get("summary")
+            if isinstance(summary, str) and summary:
+                text = f"{text} | {summary}" if isinstance(text, str) and text else summary
+            if not isinstance(text, str) or not text:
+                continue
+            normalized.append({"text": text, "event_time": entry.get("event_time")})
+        return normalized
+
+    return {
+        "target_context": target_context,
+        "overview": "Digest-first external context captures macro releases, policy / geopolitical shocks, holiday timing, and background explainers for A/H runtime interpretation.",
+        "events": entries,
+        "macro_releases": section_items("macro_release"),
+        "policy_risk_events": section_items(None),
+        "holiday_context": section_items("holiday"),
+        "background_explainers": section_items("background_explainer"),
+        "source_breakdown": deepcopy(payload.get("source_breakdown") or []),
+        "top_topics": deepcopy(payload.get("top_topics") or []),
+        "linked_d9_event_ids": list(payload.get("linked_d9_event_ids") or []),
+        "coverage_window": deepcopy(payload.get("coverage_window")),
+        "derived_metrics": deepcopy(payload.get("derived_metrics") or {}),
+        "uncertainty_flags": list(payload.get("uncertainty_flags") or []),
+        "enrich_pending": list(payload.get("enrich_pending") or []),
+        "fallback_used": bool(payload.get("fallback_used")),
+        "provider_governance": deepcopy(payload.get("provider_governance") or {}),
+        "source_providers": [
+            source.get("provider_id")
+            for source in payload.get("sources") or []
+            if isinstance(source, Mapping) and source.get("provider_id")
+        ] or list(payload.get("source_providers") or []),
+        "attempted_providers": list(payload.get("attempted_providers") or []),
+    }
+
+
+def fetch_d16_fast_context(target_context: TargetContext) -> "D16RuntimePayload":
+    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.dimensions import d16_external_context_runtime as runtime_surface
+
+    macro_bundle, d16_attempt = runtime_live_fetch._attempt(
+        "jin10_public_macro",
+        lambda: runtime_surface._fetch_jin10_macro_bundle(target_context),
+        detail="Jin10 public-only macro context route executed",
+        route="_fetch_jin10_macro_bundle",
+        memory_scope=target_context.canonical_id,
+    )
+    macro_bundle = macro_bundle or {
+        **representative_d16_macro_bundle(target_context),
+        "coverage_window": {
+            "start": (datetime.now(timezone.utc) - timedelta(hours=72)).isoformat(),
+            "end": datetime.now(timezone.utc).isoformat(),
+        },
+        "provider_governance": {"jin10_public_macro": provider_governance_details("jin10_public_macro")},
+        "attempted_providers": ["jin10_public_macro"],
+    }
+    source_providers = list(macro_bundle.get("source_providers") or [])
+    if not source_providers and (
+        macro_bundle.get("events")
+        or macro_bundle.get("macro_releases")
+        or macro_bundle.get("policy_risk_events")
+        or macro_bundle.get("holiday_context")
+        or macro_bundle.get("background_explainers")
+    ):
+        source_providers = ["jin10_public_macro"]
+    return runtime_live_fetch.D16RuntimePayload(
+        macro_bundle=macro_bundle,
+        provider_attempts=[d16_attempt],
+        source_providers=source_providers,
+    )
+
+
+def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[str, Any]) -> "D16RuntimePayload":
+    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.dimensions import d16_external_context_runtime as runtime_surface
+
+    enriched_bundle = deepcopy(macro_bundle)
+    pending = runtime_live_fetch._unique_non_empty_strings(enriched_bundle.get("enrich_pending"))
+    uncertainty_flags = runtime_live_fetch._unique_non_empty_strings(enriched_bundle.get("uncertainty_flags"))
+    provider_attempts: list[Any] = []
+
+    if "jin10_jiedu" in pending:
+        _, jiedu_attempt = runtime_live_fetch._attempt(
+            "jin10_public_macro",
+            lambda: runtime_surface._apply_d16_jiedu_enrich(enriched_bundle),
+            detail="Jin10 jiedu staged enrich route executed",
+            route="_fetch_d16_jiedu_enrich",
+            memory_scope=target_context.canonical_id,
+        )
+        provider_attempts.append(jiedu_attempt)
+        if runtime_live_fetch._provider_attempt_outcome_value(jiedu_attempt) in {
+            runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE.value,
+            runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT.value,
+        }:
+            pending = runtime_live_fetch._remove_string_flag(pending, "jin10_jiedu")
+            uncertainty_flags = runtime_live_fetch._remove_string_flag(uncertainty_flags, "jin10_jiedu_enrich_pending")
+            if runtime_live_fetch._provider_attempt_outcome_value(jiedu_attempt) == runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT.value:
+                uncertainty_flags = runtime_live_fetch._unique_non_empty_strings(uncertainty_flags, ["jin10_jiedu_source_gap"])
+
+    if "jin10_xnews_detail" in pending:
+        _, xnews_attempt = runtime_live_fetch._attempt(
+            "jin10_public_macro",
+            lambda: runtime_surface._apply_d16_xnews_detail_enrich(enriched_bundle),
+            detail="Jin10 xnews-detail staged enrich route executed",
+            route="_fetch_d16_xnews_detail_enrich",
+            memory_scope=target_context.canonical_id,
+        )
+        provider_attempts.append(xnews_attempt)
+        if runtime_live_fetch._provider_attempt_outcome_value(xnews_attempt) in {
+            runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE.value,
+            runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT.value,
+        }:
+            pending = runtime_live_fetch._remove_string_flag(pending, "jin10_xnews_detail")
+            uncertainty_flags = runtime_live_fetch._remove_string_flag(uncertainty_flags, "jin10_xnews_detail_enrich_pending")
+            if runtime_live_fetch._provider_attempt_outcome_value(xnews_attempt) == runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT.value:
+                uncertainty_flags = runtime_live_fetch._unique_non_empty_strings(uncertainty_flags, ["jin10_xnews_detail_source_gap"])
+
+    enriched_bundle["target_context"] = target_context
+    enriched_bundle["enrich_pending"] = pending
+    enriched_bundle["uncertainty_flags"] = uncertainty_flags
+    enriched_bundle["provider_governance"] = {
+        "jin10_public_macro": provider_governance_details("jin10_public_macro")
+    }
+    enriched_bundle["source_providers"] = runtime_live_fetch._unique_non_empty_strings(
+        enriched_bundle.get("source_providers"),
+        ["jin10_public_macro"],
+    )
+    enriched_bundle["attempted_providers"] = runtime_live_fetch._unique_non_empty_strings(
+        enriched_bundle.get("attempted_providers"),
+        ["jin10_public_macro"],
+    )
+
+    return runtime_live_fetch.D16RuntimePayload(
+        macro_bundle=enriched_bundle,
+        provider_attempts=provider_attempts,
+        source_providers=list(enriched_bundle.get("source_providers") or []),
+    )
+
+def execute_d16_owner(context):
+    from finance_data_collector.dimensions.contracts import DimensionExecutionTruth, DimensionOwnerResult
+    from finance_data_collector.enums import CoverageStatus, RuntimeMode
+
+    payload = fetch_d16_fast_context(context.target_context)
+    macro_bundle = dict(payload.macro_bundle)
+    macro_bundle.setdefault('source_providers', list(payload.source_providers))
+    macro_bundle.setdefault(
+        'attempted_providers',
+        [attempt.provider for attempt in payload.provider_attempts if getattr(attempt, 'provider', None)],
+    )
+    if not macro_bundle.get('linked_d9_event_ids') and not macro_bundle.get('linked_d9_event_ids_status'):
+        macro_bundle['linked_d9_event_ids_status'] = (
+            'd9_digest_unavailable'
+            if context.upstream_dimension_status.get('D9') is not CoverageStatus.AVAILABLE
+            else 'linker_not_implemented'
+        )
+    _, sidecar = build_d16(
+        macro_bundle,
+        run_id=context.run_id,
+        output_dir=context.output_dir,
+        as_of=context.as_of,
+    )
+    return DimensionOwnerResult(
+        artifact=sidecar,
+        execution_truth=DimensionExecutionTruth(
+            source_providers=list(payload.source_providers),
+            provider_attempts=list(payload.provider_attempts),
+            runtime_mode=RuntimeMode.REAL_FETCH,
+        ),
+    )
+

@@ -103,3 +103,9 @@ def build_d15(
             )
         ],
     )
+
+def execute_d15_owner(context):
+    from finance_data_collector.dimensions.contracts import DimensionOwnerResult
+
+    return DimensionOwnerResult(artifact=build_d15(context.target_context, run_id=context.run_id, as_of=context.as_of))
+

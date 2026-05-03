@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from finance_data_collector.dimensions.base import (
     PublicDimensionAdapterStub,
     StructuredDimensionArtifact,
     build_structured_artifact,
 )
-from finance_data_collector.enums import CoverageStatus
+from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping, clean_public_mapping_list
 from finance_data_collector.providers.governance import provider_governance_details
+
+if TYPE_CHECKING:
+    from finance_data_collector.runtime.live_fetch import D12RuntimePayload
 
 
 D12_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -282,3 +287,181 @@ def build_d12(
         derived_metrics=governance_metrics,
         missing_reasons=missing_reasons,
     )
+
+
+def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12RuntimePayload":
+    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.dimensions import d12_event_rule_metadata_runtime as runtime_surface
+
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return runtime_live_fetch.D12RuntimePayload(
+            actions=[],
+            buybacks=[],
+            share_unlocks=[],
+            other_corporate_actions=[],
+            earnings_calendar={},
+            contract_specs={},
+            rolling_schedule={},
+            delivery_rules={},
+            trading_rules={},
+            derived_metrics={},
+            provider_attempts=[],
+            source_providers=[],
+        )
+
+    def submit_with_context(executor: ThreadPoolExecutor, fetcher):
+        context = copy_context()
+        return executor.submit(context.run, fetcher)
+
+    with ThreadPoolExecutor(max_workers=5, thread_name_prefix="fdc-d12") as executor:
+        actions_future = submit_with_context(
+            executor,
+            lambda: runtime_live_fetch._attempt(
+                "akshare",
+                lambda: runtime_surface._fetch_a_share_actions(target_context),
+                detail="AKShare A-share corporate actions route executed",
+                route="_fetch_a_share_actions",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        earnings_future = submit_with_context(
+            executor,
+            lambda: runtime_live_fetch._attempt(
+                "akshare",
+                lambda: runtime_surface._fetch_a_share_earnings_calendar(target_context),
+                detail="AKShare A-share earnings calendar route executed",
+                route="_fetch_a_share_earnings_calendar",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        notice_future = submit_with_context(
+            executor,
+            lambda: runtime_live_fetch._attempt(
+                "akshare",
+                lambda: runtime_surface._fetch_a_share_notice_corporate_actions_bundle(target_context),
+                detail="AKShare A-share corporate notice route executed",
+                route="_fetch_a_share_notice_corporate_actions_bundle",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        share_unlocks_future = submit_with_context(
+            executor,
+            lambda: runtime_live_fetch._attempt(
+                "akshare",
+                lambda: runtime_surface._fetch_a_share_share_unlocks_bundle(target_context),
+                detail="AKShare A-share share-unlock route executed",
+                route="_fetch_a_share_share_unlocks_bundle",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+        trading_rules_future = submit_with_context(
+            executor,
+            lambda: runtime_live_fetch._attempt(
+                "akshare",
+                lambda: runtime_surface._fetch_a_share_trading_rules_bundle(target_context),
+                detail="AKShare A-share trading-rules route executed",
+                route="_fetch_a_share_trading_rules_bundle",
+                memory_scope=target_context.canonical_id,
+            ),
+        )
+
+        actions, actions_attempt = actions_future.result()
+        earnings_calendar, earnings_attempt = earnings_future.result()
+        notice_bundle, notice_attempt = notice_future.result()
+        share_unlocks_bundle, share_unlocks_attempt = share_unlocks_future.result()
+        trading_rules, trading_rules_attempt = trading_rules_future.result()
+
+    notice_bundle = notice_bundle or {}
+    share_unlocks_bundle = share_unlocks_bundle or {}
+    trading_rules = trading_rules or {}
+    buybacks = notice_bundle.get("buybacks") or []
+    other_corporate_actions = notice_bundle.get("other_corporate_actions") or []
+    share_unlocks = share_unlocks_bundle.get("events") or []
+    trading_rule_sources = ["local_market_rules"] if trading_rules else []
+    provider_backed_fields = trading_rules.get("provider_backed_fields") or []
+    if provider_backed_fields:
+        trading_rule_sources = ["akshare", "local_market_rules"]
+
+    block_coverage = {
+        "actions": "available" if actions else "source_gap",
+        "buybacks": "available"
+        if notice_attempt.outcome in {runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE, runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT}
+        else "source_gap",
+        "share_unlocks": "available"
+        if share_unlocks_attempt.outcome in {runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE, runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT}
+        else "source_gap",
+        "other_corporate_actions": "available"
+        if notice_attempt.outcome in {runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE, runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT}
+        else "source_gap",
+        "earnings_calendar": "available" if earnings_calendar else "source_gap",
+        "trading_rules": "available" if trading_rules else "source_gap",
+    }
+    derived_metrics = {
+        "next_report_date": (earnings_calendar or {}).get("next_disclosure_date"),
+        "block_coverage": block_coverage,
+        "block_sources": {
+            "actions": ["akshare"] if actions else [],
+            "buybacks": ["akshare"] if block_coverage["buybacks"] == "available" else [],
+            "share_unlocks": ["akshare"] if block_coverage["share_unlocks"] == "available" else [],
+            "other_corporate_actions": ["akshare"] if block_coverage["other_corporate_actions"] == "available" else [],
+            "earnings_calendar": ["akshare"] if earnings_calendar else [],
+            "trading_rules": trading_rule_sources,
+        },
+        "fallback_used": False,
+        "provider_governance": {"akshare": provider_governance_details("akshare")},
+        "notice_window": notice_bundle.get("notice_window"),
+    }
+    derived_metrics = {key: value for key, value in derived_metrics.items() if value is not None}
+
+    has_provider_payload = any(
+        block_coverage[block] == "available"
+        for block in ("actions", "buybacks", "share_unlocks", "other_corporate_actions", "earnings_calendar", "trading_rules")
+    )
+    return runtime_live_fetch.D12RuntimePayload(
+        actions=actions or [],
+        buybacks=buybacks,
+        share_unlocks=share_unlocks,
+        other_corporate_actions=other_corporate_actions,
+        earnings_calendar=earnings_calendar or {},
+        contract_specs={},
+        rolling_schedule={},
+        delivery_rules={},
+        trading_rules=trading_rules,
+        derived_metrics=derived_metrics,
+        provider_attempts=[
+            actions_attempt,
+            earnings_attempt,
+            notice_attempt,
+            share_unlocks_attempt,
+            trading_rules_attempt,
+        ],
+        source_providers=["akshare"] if has_provider_payload else [],
+    )
+
+def execute_d12_owner(context):
+    from finance_data_collector.dimensions.contracts import DimensionExecutionTruth, DimensionOwnerResult
+    from finance_data_collector.enums import RuntimeMode
+
+    payload = fetch_a_share_d12_runtime_payload(context.target_context)
+    artifact = build_d12(
+        context.target_context,
+        run_id=context.run_id,
+        as_of=context.as_of,
+        actions=payload.actions,
+        buybacks=payload.buybacks,
+        share_unlocks=payload.share_unlocks,
+        other_corporate_actions=payload.other_corporate_actions,
+        earnings_calendar=payload.earnings_calendar,
+        trading_rules=payload.trading_rules,
+        derived_metrics=payload.derived_metrics,
+        source_providers=payload.source_providers,
+    )
+    return DimensionOwnerResult(
+        artifact=artifact,
+        execution_truth=DimensionExecutionTruth(
+            source_providers=list(payload.source_providers),
+            provider_attempts=list(payload.provider_attempts),
+            runtime_mode=RuntimeMode.REAL_FETCH,
+        ),
+    )
+

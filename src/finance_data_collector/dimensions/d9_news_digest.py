@@ -38,3 +38,15 @@ def build_d9(
         ],
         overview=overview,
     )
+
+def execute_d9_owner(context):
+    from finance_data_collector.dimensions.contracts import DimensionOwnerResult
+
+    _, sidecar = build_d9(
+        context.target_context,
+        run_id=context.run_id,
+        output_dir=context.output_dir,
+        as_of=context.as_of,
+    )
+    return DimensionOwnerResult(artifact=sidecar)
+

@@ -56,3 +56,9 @@ def build_d5(
             )
         ],
     )
+
+def execute_d5_owner(context):
+    from finance_data_collector.dimensions.contracts import DimensionOwnerResult
+
+    return DimensionOwnerResult(artifact=build_d5(context.target_context, run_id=context.run_id, as_of=context.as_of))
+

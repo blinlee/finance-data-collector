@@ -1,0 +1,103 @@
+{
+  "task": "task-15",
+  "updated_at": "2026-05-03T10:45:00+08:00",
+  "summary": "Live-wave runtime authority moved out of central monolith hot path and into dimension-owned owner/runtime surfaces.",
+  "findings": {
+    "registry_dispatch": {
+      "authoritative_surface": "src/finance_data_collector/dimensions/registry.py",
+      "orchestrator_path": "src/finance_data_collector/runtime/orchestrator.py::_build_dimension_records",
+      "status": "canonical_new"
+    },
+    "live_wave_dimensions": [
+      {
+        "dimension": "D1",
+        "owner_entrypoint": "src/finance_data_collector/dimensions/d1_quote_snapshot.py::execute_d1_owner",
+        "runtime_surface": "src/finance_data_collector/dimensions/d1_quote_snapshot.py",
+        "legacy_runtime_forwarders": [
+          "src/finance_data_collector/runtime/live_fetch.py::fetch_d1_runtime_payload",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_akshare_bid_ask_snapshot",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_eastmoney_quote",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_tencent_quote",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_cn_a_halt_rows"
+        ],
+        "authority_status": "migrated"
+      },
+      {
+        "dimension": "D2",
+        "owner_entrypoint": "src/finance_data_collector/dimensions/d2_price_window.py::execute_d2_owner",
+        "runtime_surface": "src/finance_data_collector/dimensions/d2_price_window_runtime.py",
+        "legacy_runtime_forwarders": [
+          "src/finance_data_collector/runtime/live_fetch.py::fetch_d2_runtime_payload",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_akshare_cn_a_daily_price_window",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_akshare_cn_a_intraday_price_window"
+        ],
+        "authority_status": "migrated"
+      },
+      {
+        "dimension": "D7",
+        "owner_entrypoint": "src/finance_data_collector/dimensions/d7_market_structure.py::execute_d7_owner",
+        "runtime_surface": "src/finance_data_collector/dimensions/d7_market_structure_runtime.py",
+        "legacy_runtime_forwarders": [
+          "src/finance_data_collector/runtime/live_fetch.py::fetch_a_share_d7_runtime_payload",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_northbound",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_margin",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_dragon_tiger",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_shareholder_changes",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_pledge"
+        ],
+        "authority_status": "migrated"
+      },
+      {
+        "dimension": "D10",
+        "owner_entrypoint": "src/finance_data_collector/dimensions/d10_research_digest.py::execute_d10_owner",
+        "runtime_surface": "src/finance_data_collector/dimensions/d10_research_digest_runtime.py",
+        "legacy_runtime_forwarders": [
+          "src/finance_data_collector/runtime/live_fetch.py::fetch_a_share_d10_runtime_payload",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_research_digest_entries"
+        ],
+        "authority_status": "migrated"
+      },
+      {
+        "dimension": "D12",
+        "owner_entrypoint": "src/finance_data_collector/dimensions/d12_event_rule_metadata.py::execute_d12_owner",
+        "runtime_surface": "src/finance_data_collector/dimensions/d12_event_rule_metadata_runtime.py",
+        "legacy_runtime_forwarders": [
+          "src/finance_data_collector/runtime/live_fetch.py::fetch_a_share_d12_runtime_payload",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_actions",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_earnings_calendar",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_notice_corporate_actions_bundle",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_share_unlocks_bundle",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_a_share_trading_rules_bundle"
+        ],
+        "authority_status": "migrated"
+      },
+      {
+        "dimension": "D16",
+        "owner_entrypoint": "src/finance_data_collector/dimensions/d16_external_context.py::execute_d16_owner",
+        "runtime_surface": "src/finance_data_collector/dimensions/d16_external_context_runtime.py",
+        "legacy_runtime_forwarders": [
+          "src/finance_data_collector/runtime/live_fetch.py::fetch_d16_fast_context",
+          "src/finance_data_collector/runtime/live_fetch.py::enrich_d16_fast_context",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_jin10_macro_bundle",
+          "src/finance_data_collector/runtime/live_fetch.py::_apply_d16_jiedu_enrich",
+          "src/finance_data_collector/runtime/live_fetch.py::_apply_d16_xnews_detail_enrich"
+        ],
+        "authority_status": "migrated"
+      },
+      {
+        "dimension": "D17",
+        "owner_entrypoint": "src/finance_data_collector/dimensions/d17_global_regime_factor_board.py::execute_d17_owner",
+        "runtime_surface": "src/finance_data_collector/dimensions/d17_global_regime_factor_board_runtime.py",
+        "legacy_runtime_forwarders": [
+          "src/finance_data_collector/runtime/live_fetch.py::fetch_d17_global_core",
+          "src/finance_data_collector/runtime/live_fetch.py::enrich_d17_global_core",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_yfinance_bundle",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_fred_bundle",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_akshare_bundle",
+          "src/finance_data_collector/runtime/live_fetch.py::_fetch_jin10_etf_bundle"
+        ],
+        "authority_status": "migrated"
+      }
+    ]
+  }
+}

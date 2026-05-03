@@ -1,0 +1,47 @@
+{
+  "task": "task-15",
+  "updated_at": "2026-05-03T10:45:00+08:00",
+  "summary": "Legacy runtime monolith suites were either retired or shrunk into thin control-plane coverage.",
+  "findings": {
+    "retired": [
+      {
+        "path": "tests/runtime/test_live_fetch_d4_d12.py",
+        "status": "deleted",
+        "replacement": [
+          "tests/dimensions/test_live_wave_owner_authority.py",
+          "tests/runtime/test_runtime_remediation.py"
+        ],
+        "reason": "Old mixed D1/D4/D12 semantic truth no longer belongs in central runtime monolith coverage."
+      }
+    ],
+    "shrunk": [
+      {
+        "path": "tests/runtime/test_runtime_remediation.py",
+        "status": "thin_forwarder_suite",
+        "retained_scope": [
+          "live_fetch compatibility forwarders delegate to dimension runtime surfaces"
+        ]
+      },
+      {
+        "path": "tests/runtime/test_orchestrator.py",
+        "status": "thin_integration_suite",
+        "retained_scope": [
+          "registry dispatch",
+          "D11 owner slot integration",
+          "D16/D17 staged enrich integration"
+        ]
+      }
+    ],
+    "dimension_semantic_replacements": [
+      {
+        "path": "tests/dimensions/test_live_wave_owner_authority.py",
+        "covers": [
+          "D1 local route helpers",
+          "D7 dimension runtime surface",
+          "D12 dimension runtime surface",
+          "D17 dimension runtime surface"
+        ]
+      }
+    ]
+  }
+}
