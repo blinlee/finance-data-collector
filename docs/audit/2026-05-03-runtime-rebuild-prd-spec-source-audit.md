@@ -99,10 +99,10 @@ Evidence:
 - `docs/execution-artifacts/runtime-rebuild/task-15/task-15-legacy-runtime-test-retirement-matrix.json`
 
 Observed source behavior:
-- `tests/runtime/test_live_fetch_d4_d12.py` retired;
-- `tests/runtime/test_runtime_remediation.py` reduced to compatibility-forwarder checks;
+- `tests/runtime/test_live_fetch_d10.py`, `tests/runtime/test_live_fetch_d17.py`, `tests/runtime/test_live_fetch_d7.py`, `tests/runtime/test_d16_runtime_remediation.py`, and `tests/runtime/test_d1_authority_remediation.py` retired;
+- `tests/runtime/test_runtime_remediation.py` reduced to compatibility-forwarder checks only;
 - `tests/runtime/test_orchestrator.py` reduced to registry / integration / enrich control-plane checks;
-- live-wave route semantics now validated under `tests/dimensions`.
+- live-wave route semantics now validate under `tests/dimensions/test_d1_quote_snapshot.py`, `test_d7_market_structure.py`, `test_d10_research_digest.py`, `test_d16_external_context.py`, and `test_d17_global_regime_factor_board.py`.
 
 ---
 
@@ -112,14 +112,16 @@ Targeted source-first verification executed:
 
 ```bash
 pytest -q \
-  tests/dimensions/test_registry_authority_surface.py \
-  tests/dimensions/test_live_wave_owner_authority.py \
-  tests/runtime/test_orchestrator.py \
+  tests/dimensions/test_d1_quote_snapshot.py \
+  tests/dimensions/test_d7_market_structure.py \
+  tests/dimensions/test_d10_research_digest.py \
+  tests/dimensions/test_d16_external_context.py \
+  tests/dimensions/test_d17_global_regime_factor_board.py \
   tests/runtime/test_runtime_remediation.py \
   tests/runtime/test_runtime_rebuild_final_audit.py
 ```
 
-Result: **19 passed**
+Result: **74 passed**
 
 ---
 
@@ -132,4 +134,5 @@ Closure conditions satisfied for this runtime rebuild pass:
 - registry is real runtime dispatch authority;
 - orchestrator build hot path is coordinator-only;
 - compatibility shims remain bounded and non-authoritative;
-- legacy runtime monolith tests no longer default to business-truth ownership.
+- new runtime modules no longer bulk-import private `live_fetch.py` helper authority;
+- legacy runtime semantic suites no longer default to business-truth ownership.

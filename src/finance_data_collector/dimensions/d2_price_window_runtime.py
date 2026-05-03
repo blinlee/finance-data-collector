@@ -1,13 +1,26 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as _shared
+from finance_data_collector.runtime.live_fetch import (
+    _akshare_module,
+    _clean_text,
+    _format_date_text,
+    _is_known_public_data_route_error,
+    _moving_average_gap,
+    _now_iso,
+    _numeric_code,
+    _observed_at_local,
+    _run_silently,
+    _tencent_symbol,
+    _to_float,
+    _to_int,
+    _trade_date_from_observed_at,
+    _trailing_return,
+)
 
-globals().update({name: getattr(_shared, name) for name in dir(_shared) if name.startswith("_")})
-AssetType = _shared.AssetType
-Market = _shared.Market
 
 def _price_window_metrics(bars: list[dict[str, Any]]) -> dict[str, Any]:
     return {
@@ -17,6 +30,7 @@ def _price_window_metrics(bars: list[dict[str, Any]]) -> dict[str, Any]:
         "vs_ma5_pct": _moving_average_gap(bars, 5),
         "vs_ma20_pct": _moving_average_gap(bars, 20),
     }
+
 
 def _fetch_akshare_cn_a_daily_price_window(target_context: TargetContext) -> dict[str, Any]:
     ak = _akshare_module()
@@ -92,6 +106,7 @@ def _fetch_akshare_cn_a_daily_price_window(target_context: TargetContext) -> dic
         return {}
     return {"frequency": "1d", "adjustment": "forward", "bars": bars}
 
+
 def _fetch_akshare_cn_a_intraday_price_window(target_context: TargetContext) -> dict[str, Any]:
     ak = _akshare_module()
     observed_local = _observed_at_local(_now_iso())
@@ -147,4 +162,3 @@ def _fetch_akshare_cn_a_intraday_price_window(target_context: TargetContext) -> 
         "bars": session_rows,
         "coverage_note": "latest trading session intraday bars",
     }
-

@@ -1,13 +1,252 @@
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as _shared
+from finance_data_collector.runtime.live_fetch import (
+    _akshare_module,
+    _candidate_trade_dates,
+    _clean_metric,
+    _clean_text,
+    _dataframe_records,
+    _dataframe_symbol_rows,
+    _format_date_text,
+    _market_label_for_margin_ratio,
+    _now_iso,
+    _numeric_code,
+    _row_number,
+    _row_text,
+    _run_silently,
+)
 
-globals().update({name: getattr(_shared, name) for name in dir(_shared) if name.startswith("_")})
-AssetType = _shared.AssetType
-Market = _shared.Market
+_D12_EARNINGS_DISCLOSURE_COLUMNS = (
+    "股票代码",
+    "实际披露",
+    "三次变更",
+    "二次变更",
+    "初次变更",
+    "首次预约",
+)
+
+_D12_ACTION_COLUMNS = (
+    "股票代码",
+    "最新公告日期",
+    "预案公告日",
+    "除权除息日",
+    "股权登记日",
+    "报告期",
+    "现金分红-现金分红比例描述",
+    "方案进度",
+    "现金分红-现金分红比例",
+    "送转股份-送股比例",
+    "送转股份-转股比例",
+)
+
+_D12_NOTICE_COLUMNS = (
+    "代码",
+    "名称",
+    "公告标题",
+    "公告类型",
+    "公告日期",
+    "网址",
+)
+
+
+def _sort_key_desc(*values: Any) -> tuple[str, ...]:
+    return tuple(_format_date_text(value) or "" for value in values)
+
+
+
+def _a_share_price_limit_pct(target_context: TargetContext) -> float | None:
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return None
+
+    code = _numeric_code(target_context.symbol)
+    if code.startswith(("300", "301", "688", "689")):
+        return 0.2
+    if code.startswith(("430", "440", "830", "831", "832", "833", "834", "835", "836", "837", "838", "839", "870", "871", "872", "873", "874", "875", "876", "877", "878", "879")):
+        return 0.3
+    return 0.1
+
+
+
+def _a_share_trading_rules(target_context: TargetContext) -> dict[str, Any]:
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return {}
+
+    rules = {
+        "lot_size": 100,
+        "currency": target_context.currency,
+        "market": target_context.market.value,
+        "price_limit_pct": _a_share_price_limit_pct(target_context),
+        "governance_basis": "local_market_rules",
+    }
+    return {key: value for key, value in rules.items() if value is not None}
+
+
+
+def _report_period_to_date(period: str) -> str | None:
+    year = period[:4]
+    if not year.isdigit():
+        return None
+    if period.endswith("一季"):
+        return f"{year}-03-31"
+    if period.endswith("半年报"):
+        return f"{year}-06-30"
+    if period.endswith("三季"):
+        return f"{year}-09-30"
+    if period.endswith("年报"):
+        return f"{year}-12-31"
+    return None
+
+
+
+def _current_report_period_candidates() -> list[str]:
+    now = datetime.now(timezone.utc)
+    current_year = now.year
+    previous_year = current_year - 1
+    return [
+        f"{current_year}一季",
+        f"{previous_year}年报",
+        f"{previous_year}三季",
+        f"{previous_year}半年报",
+    ]
+
+
+
+def _target_local_today(target_context: TargetContext) -> date:
+    timezone_name = _clean_text(getattr(target_context, "timezone", None))
+    if timezone_name is not None:
+        try:
+            return datetime.now(ZoneInfo(timezone_name)).date()
+        except Exception:
+            pass
+    return datetime.now(timezone.utc).date()
+
+
+
+def _target_recent_window(target_context: TargetContext, *, lookback_days: int) -> tuple[str, str]:
+    market_today = _target_local_today(target_context)
+    start_date = market_today - timedelta(days=lookback_days)
+    return start_date.strftime("%Y%m%d"), market_today.strftime("%Y%m%d")
+
+
+
+def _date_is_today_or_future(value: str | None, *, today: date | None = None) -> bool:
+    date_text = _format_date_text(value)
+    if date_text is None:
+        return False
+    baseline = today.isoformat() if today is not None else datetime.now(timezone.utc).date().isoformat()
+    return date_text >= baseline
+
+
+
+def _fetch_a_share_notice_rows(target_context: TargetContext, *, lookback_days: int = 130) -> list[dict[str, Any]]:
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return []
+
+    ak = _akshare_module()
+    fetcher = getattr(ak, "stock_individual_notice_report", None)
+    if fetcher is None:
+        return []
+
+    symbol = _numeric_code(target_context.symbol)
+    candidate_windows = []
+    for days in (lookback_days, min(lookback_days, 160), 120):
+        if days > 0 and days not in candidate_windows:
+            candidate_windows.append(days)
+
+    for candidate_days in candidate_windows:
+        begin_date, end_date = _target_recent_window(target_context, lookback_days=candidate_days)
+        try:
+            notice_df = _run_silently(
+                lambda: fetcher(
+                    security=symbol,
+                    symbol="全部",
+                    begin_date=begin_date,
+                    end_date=end_date,
+                )
+            )
+        except Exception:
+            continue
+        if notice_df is None or getattr(notice_df, "empty", True):
+            continue
+
+        trimmed_df = notice_df
+        columns = list(getattr(trimmed_df, "columns", ()))
+        retained_columns = [column for column in _D12_NOTICE_COLUMNS if column in columns]
+        if retained_columns and hasattr(trimmed_df, "loc"):
+            trimmed_df = trimmed_df.loc[:, retained_columns]
+
+        rows = _dataframe_symbol_rows(trimmed_df, symbol)
+        if not rows:
+            rows = _dataframe_records(trimmed_df)
+
+        return sorted(
+            rows,
+            key=lambda row: _sort_key_desc(row.get("公告日期"), row.get("公告标题")),
+            reverse=True,
+        )
+
+    return []
+
+
+
+def _d12_buyback_action_type(*, title: str | None, notice_type: str | None) -> str | None:
+    text = " ".join(part for part in (_clean_text(notice_type), _clean_text(title)) if part)
+    if "回购" not in text:
+        return None
+    if "回购报告书" in text:
+        return "repurchase_report"
+    if "回购预案" in text or "回购方案" in text:
+        return "repurchase_plan"
+    if "首次回购" in text:
+        return "initial_repurchase_progress"
+    if "实施结果" in text or "注销完成" in text:
+        return "repurchase_completion"
+    if "价格上限" in text or "方案修订" in text or "调整" in text:
+        return "repurchase_plan_adjustment"
+    if "通知债权人" in text:
+        return "creditor_notification"
+    if "前十大股东" in text:
+        return "shareholder_snapshot_for_repurchase"
+    return "repurchase_progress"
+
+
+
+def _d12_other_corporate_action_type(*, title: str | None, notice_type: str | None) -> str | None:
+    title_text = _clean_text(title) or ""
+    notice_text = _clean_text(notice_type) or ""
+    text = f"{notice_text} {title_text}"
+
+    if "回购" in text or "分红" in text or "权益分派" in text or "利润分配" in text:
+        return None
+    if "停牌" in text or "复牌" in text:
+        return "halt_resume"
+    if "风险提示" in text:
+        return "risk_warning"
+    if "股东/实际控制人股份增持" in notice_text or ("增持" in text and "股东" in text):
+        return "shareholder_increase"
+    if "股东/实际控制人股份减持" in notice_text or ("减持" in text and "股东" in text):
+        return "shareholder_decrease"
+    if "召开股东大会通知" in notice_text:
+        return "shareholder_meeting_notice"
+    if "股东大会决议公告" in notice_text:
+        return "shareholder_meeting_resolution"
+    if "资产重组" in notice_text or "重组" in title_text:
+        return "asset_restructuring"
+    if "信息变更" in notice_text or "简称变更" in text or "更名" in text:
+        return "information_change"
+    if "议事规则" in text or "实施细则" in notice_text:
+        return "governance_rule_change"
+    if "股权激励" in text:
+        return "equity_incentive"
+    return None
+
+
 
 def _fetch_a_share_actions(target_context: TargetContext) -> list[dict[str, Any]]:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
@@ -25,10 +264,7 @@ def _fetch_a_share_actions(target_context: TargetContext) -> list[dict[str, Any]
     if retained_columns and hasattr(trimmed_df, "loc"):
         trimmed_df = trimmed_df.loc[:, retained_columns]
     symbol_rows = _dataframe_symbol_rows(trimmed_df, symbol)
-    if symbol_rows:
-        rows = symbol_rows
-    else:
-        rows = _dataframe_records(trimmed_df)
+    rows = symbol_rows if symbol_rows else _dataframe_records(trimmed_df)
 
     entries: list[dict[str, Any]] = []
     rows = sorted(
@@ -84,6 +320,8 @@ def _fetch_a_share_actions(target_context: TargetContext) -> list[dict[str, Any]
             break
 
     return entries
+
+
 
 def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str, Any]:
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
@@ -158,6 +396,8 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
     }
     return {key: value for key, value in payload.items() if value not in (None, [])}
 
+
+
 def _fetch_a_share_notice_corporate_actions_bundle(target_context: TargetContext) -> dict[str, Any]:
     lookback_days = 130
     rows = _fetch_a_share_notice_rows(target_context, lookback_days=lookback_days)
@@ -205,12 +445,18 @@ def _fetch_a_share_notice_corporate_actions_bundle(target_context: TargetContext
         "provider_variant": "stock_individual_notice_report",
     }
 
+
+
 def _fetch_a_share_share_unlocks_bundle(target_context: TargetContext) -> dict[str, Any]:
+    from finance_data_collector.dimensions.d7_market_structure_runtime import _fetch_a_share_restricted_unlock_calendar
+
     return {
         "events": _fetch_a_share_restricted_unlock_calendar(target_context),
         "provider_variant": "stock_restricted_release_queue_em",
         "checked_at": _now_iso(),
     }
+
+
 
 def _fetch_a_share_trading_rules_bundle(target_context: TargetContext) -> dict[str, Any]:
     rules = _a_share_trading_rules(target_context)
@@ -264,4 +510,3 @@ def _fetch_a_share_trading_rules_bundle(target_context: TargetContext) -> dict[s
     if margin_trade_date is not None:
         rules["margin_rule_trade_date"] = margin_trade_date
     return rules
-

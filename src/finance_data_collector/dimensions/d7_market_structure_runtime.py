@@ -3,11 +3,77 @@ from __future__ import annotations
 from typing import Any
 
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as _shared
+from finance_data_collector.runtime.live_fetch import (
+    _EASTMONEY_HEADERS,
+    _akshare_module,
+    _candidate_trade_dates,
+    _clean_text,
+    _dataframe_records,
+    _dataframe_symbol_rows,
+    _eastmoney_quote_payload,
+    _extract_date_text,
+    _fetch_eastmoney_quote,
+    _first_dataframe_record,
+    _format_date_compact,
+    _format_date_text,
+    _http_get_json,
+    _is_known_empty_result_error,
+    _is_known_public_data_route_error,
+    _market_label_for_margin_ratio,
+    _match_symbol_rows,
+    _mx_api_key,
+    _mx_rows_for_query,
+    _now_iso,
+    _numeric_code,
+    _parse_text_number,
+    _recent_date_window,
+    _row_int,
+    _row_number,
+    _row_text,
+    _run_silently,
+    _to_float,
+    _to_int,
+    _trade_date_within_days,
+)
 
-globals().update({name: getattr(_shared, name) for name in dir(_shared) if name.startswith("_")})
-AssetType = _shared.AssetType
-Market = _shared.Market
+_D7_SHAREHOLDER_CHANGE_COLUMNS = (
+    "股东名称",
+    "股东",
+    "变动人",
+    "变动股东",
+    "变动方向",
+    "增减",
+    "变动类型",
+    "变动途径",
+    "变动日期",
+    "公告日期",
+    "变动期间",
+    "变动数量",
+    "变动股数",
+    "增减数量",
+    "变动比例",
+    "占总股本比例",
+    "交易均价",
+    "均价",
+    "变动后持股数",
+    "剩余股数",
+    "剩余股份总数",
+    "变动后占总股本比例",
+    "剩余占总股本比例",
+    "变动原因",
+    "原因",
+)
+
+
+def _pledge_mx_rows(query: str) -> tuple[list[dict[str, str]], bool]:
+    if _mx_api_key() is None:
+        return [], False
+    try:
+        return _mx_rows_for_query(query), True
+    except Exception as exc:
+        if _is_known_public_data_route_error(exc):
+            return [], False
+        raise
 
 def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
     query_target = _numeric_code(target_context.symbol)

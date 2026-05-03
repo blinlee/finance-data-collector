@@ -1,24 +1,208 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as _shared
+from finance_data_collector.providers.governance import provider_governance_details
+from finance_data_collector.providers.jin10 import (
+    fetch_jin10_calendar,
+    fetch_jin10_events,
+    fetch_jin10_flash,
+    fetch_jin10_holidays,
+    fetch_jin10_jiedu,
+    fetch_jin10_xnews_detail,
+    fetch_jin10_xnews_listing,
+)
+from finance_data_collector.runtime.live_fetch import _parse_iso_like_date, _to_float
 
-globals().update({name: getattr(_shared, name) for name in dir(_shared) if name.startswith("_")})
-AssetType = _shared.AssetType
-Market = _shared.Market
-Event = _shared.Event
-ThreadPoolExecutor = _shared.ThreadPoolExecutor
-contextmanager = _shared.contextmanager
-copy_context = _shared.copy_context
-fetch_jin10_calendar = _shared.fetch_jin10_calendar
-fetch_jin10_events = _shared.fetch_jin10_events
-fetch_jin10_flash = _shared.fetch_jin10_flash
-fetch_jin10_holidays = _shared.fetch_jin10_holidays
-fetch_jin10_jiedu = _shared.fetch_jin10_jiedu
-fetch_jin10_xnews_detail = _shared.fetch_jin10_xnews_detail
-fetch_jin10_xnews_listing = _shared.fetch_jin10_xnews_listing
+_JIN10_FLASH_KEYWORDS = (
+    "fed",
+    "ecb",
+    "boj",
+    "tariff",
+    "sanction",
+    "opec",
+    "oil",
+    "cpi",
+    "ppi",
+    "pmi",
+    "payroll",
+    "usd",
+    "dollar",
+    "treasury",
+    "yield",
+    "geopolit",
+    "conflict",
+    "war",
+    "关税",
+    "制裁",
+    "原油",
+    "油价",
+    "地缘",
+    "美联储",
+    "欧洲央行",
+    "日本央行",
+    "美元",
+    "收益率",
+)
+
+_REGION_HINTS = {
+    "us": "US",
+    "united states": "US",
+    "美国": "US",
+    "euro": "EU",
+    "ecb": "EU",
+    "europe": "EU",
+    "欧元区": "EU",
+    "uk": "UK",
+    "britain": "UK",
+    "england": "UK",
+    "英国": "UK",
+    "japan": "JP",
+    "boj": "JP",
+    "日本": "JP",
+    "hong kong": "HK",
+    "香港": "HK",
+    "china": "CN",
+    "中国": "CN",
+}
+
+
+def _text_blob(*values: Any) -> str:
+    return " ".join(str(value) for value in values if isinstance(value, str) and value.strip())
+
+
+
+def _region_from_text(*values: Any) -> str:
+    blob = _text_blob(*values).lower()
+    for needle, region in _REGION_HINTS.items():
+        if needle in blob:
+            return region
+    return "Global"
+
+
+
+def _impact_channels(text: str) -> list[str]:
+    lowered = text.lower()
+    channels: list[str] = []
+    for channel, needles in {
+        "rates": ("yield", "treasury", "cpi", "ppi", "pmi", "payroll", "利率", "收益率"),
+        "fx": ("usd", "dollar", "fx", "汇率", "美元"),
+        "commodities": ("oil", "opec", "gold", "silver", "原油", "油价", "黄金", "白银"),
+        "equities": ("tariff", "sanction", "export", "关税", "制裁", "股"),
+    }.items():
+        if any(needle in lowered for needle in needles):
+            channels.append(channel)
+    return channels or ["equities"]
+
+
+
+def _risk_bias(text: str) -> str:
+    lowered = text.lower()
+    if any(token in lowered for token in ("tariff", "sanction", "conflict", "war", "opec", "关税", "制裁", "冲突", "战争")):
+        return "risk_off"
+    if any(token in lowered for token in ("cool", "de-escalat", "ceasefire", "回落", "缓和", "停火")):
+        return "risk_on"
+    return "mixed"
+
+
+
+def _urgency(text: str, *, weight: float = 0.5, star: Any = None) -> float:
+    score = weight
+    if isinstance(star, (int, float, str)) and _to_float(star) is not None:
+        score = max(score, min(1.0, (_to_float(star) or 0) / 5))
+    if any(token in text.lower() for token in ("tariff", "sanction", "conflict", "war", "关税", "制裁", "冲突")):
+        score = max(score, 0.82)
+    return round(min(score, 1.0), 2)
+
+
+
+def _d16_event(
+    *,
+    event_id: str,
+    title: str,
+    source: str,
+    event_time: str | None,
+    region: str,
+    category: str,
+    summary: str | None = None,
+    evidence_refs: list[str] | None = None,
+    uncertainty_flags: list[str] | None = None,
+) -> dict[str, Any]:
+    text = _text_blob(title, summary)
+    return {
+        "event_id": event_id,
+        "event_time": event_time,
+        "region": region,
+        "category": category,
+        "title": title,
+        "source": source,
+        "summary": summary,
+        "impact_channels": _impact_channels(text),
+        "affected_markets": ["cn_a", "hk"],
+        "derived_metrics": {
+            "global_risk_bias": _risk_bias(text),
+            "urgency_score": _urgency(text),
+        },
+        "evidence_refs": evidence_refs or [],
+        "uncertainty_flags": uncertainty_flags or [],
+    }
+
+
+
+def _d16_breakdown_type(category: str) -> str:
+    if category == "macro_release":
+        return "macro_release"
+    if category == "holiday":
+        return "holiday_time_context"
+    if category == "background_explainer":
+        return "background_explainer"
+    return "policy_or_geopolitical"
+
+
+
+def _d16_source_breakdown(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for event in events:
+        source = event.get("source")
+        if not isinstance(source, str) or not source:
+            continue
+        entry_type = _d16_breakdown_type(str(event.get("category") or ""))
+        key = (source, entry_type)
+        bucket = grouped.setdefault(
+            key,
+            {"source": source, "type": entry_type, "item_count": 0, "effective_item_count": 0},
+        )
+        bucket["item_count"] += 1
+        bucket["effective_item_count"] += 1
+    return sorted(grouped.values(), key=lambda item: (-item["effective_item_count"], item["source"], item["type"]))
+
+
+
+def _d16_top_topics(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for event in events:
+        category = str(event.get("category") or "")
+        topic = {
+            "macro_release": "Macro releases",
+            "holiday": "Holiday timing",
+            "background_explainer": "Background explainers",
+        }.get(category, "Policy / geopolitical shocks")
+        bucket = grouped.setdefault(
+            topic,
+            {
+                "topic": topic,
+                "topic_scope": "market_wide",
+                "stance": event.get("derived_metrics", {}).get("global_risk_bias") or "neutral_or_mixed",
+                "mention_count": 0,
+            },
+        )
+        bucket["mention_count"] += 1
+    return sorted(grouped.values(), key=lambda item: (-item["mention_count"], item["topic"]))[:4]
+
+
 
 def _jin10_window_dates(*, observed_at: datetime, lookback_hours: int = 72) -> list[str]:
     start_at = observed_at - timedelta(hours=lookback_hours)
@@ -29,6 +213,191 @@ def _jin10_window_dates(*, observed_at: datetime, lookback_hours: int = 72) -> l
         dates.append(cursor.isoformat())
         cursor += timedelta(days=1)
     return dates
+
+
+
+def _jin10_row_identity(
+    row: dict[str, Any],
+    *,
+    primary_keys: tuple[str, ...],
+    fallback_keys: tuple[str, ...],
+) -> str | None:
+    for key in primary_keys:
+        value = row.get(key)
+        if value not in (None, ""):
+            return f"{key}:{value}"
+
+    fallback_values = [str(row.get(key)).strip() for key in fallback_keys if row.get(key) not in (None, "")]
+    if fallback_values:
+        return "fallback:" + "|".join(fallback_values)
+    return None
+
+
+
+def _dedupe_jin10_rows(
+    rows: list[dict[str, Any]],
+    *,
+    primary_keys: tuple[str, ...],
+    fallback_keys: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        identity = _jin10_row_identity(row, primary_keys=primary_keys, fallback_keys=fallback_keys)
+        if identity is not None:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        deduped.append(row)
+    return deduped
+
+
+
+def _submit_with_runtime_context(executor: ThreadPoolExecutor, fetcher):
+    return executor.submit(fetcher)
+
+
+
+def _resolve_parallel_results(task_map: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Exception]]:
+    results: dict[str, Any] = {}
+    errors: dict[str, Exception] = {}
+    for task_name, future in task_map.items():
+        try:
+            results[task_name] = future.result()
+        except Exception as exc:  # pragma: no cover - network/runtime dependent
+            errors[task_name] = exc
+    return results, errors
+
+
+
+def _within_d16_coverage_window(
+    event_time: Any,
+    *,
+    coverage_window_start: datetime,
+    coverage_window_end: datetime,
+) -> bool:
+    parsed = _parse_iso_like_date(event_time)
+    if parsed is None:
+        return False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone(timedelta(hours=8)))
+    return coverage_window_start <= parsed.astimezone(timezone.utc) <= coverage_window_end
+
+
+
+def _unique_text_values(*values: Any) -> str | None:
+    parts: list[str] = []
+    for value in values:
+        cleaned = _text_blob(value)
+        if cleaned and cleaned not in parts:
+            parts.append(cleaned)
+    return " ".join(parts) if parts else None
+
+
+
+def _jin10_calendar_data_id(event: dict[str, Any]) -> str | None:
+    event_id = str(event.get("event_id") or "")
+    if event_id.startswith("jin10-calendar-"):
+        value = event_id.removeprefix("jin10-calendar-")
+        return value or None
+    return None
+
+
+
+def _jin10_xnews_article_id(event: dict[str, Any]) -> str | None:
+    event_id = str(event.get("event_id") or "")
+    if event_id.startswith("jin10-xnews-"):
+        value = event_id.removeprefix("jin10-xnews-")
+        return value or None
+    return None
+
+
+
+def _load_d16_xnews_sync_explainers(
+    listing: list[dict[str, Any]],
+    *,
+    coverage_window_start: datetime,
+    coverage_window_end: datetime,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+    if not listing:
+        return [], [], False
+
+    candidate_listing = list(listing[:8])
+    detail_required = [
+        item for item in candidate_listing if not _text_blob(item.get("title")) or not item.get("published_at")
+    ]
+    detail_results: dict[str, dict[str, Any]] = {}
+    if detail_required:
+        with ThreadPoolExecutor(
+            max_workers=min(4, len(detail_required)),
+            thread_name_prefix="fdc-d16-xnews-sync",
+        ) as executor:
+            task_map = {
+                str(item.get("article_id")): _submit_with_runtime_context(
+                    executor,
+                    lambda article_id=str(item.get("article_id")): fetch_jin10_xnews_detail(article_id),
+                )
+                for item in detail_required
+                if item.get("article_id") is not None
+            }
+            detail_results, _ = _resolve_parallel_results(task_map)
+
+    background_explainers: list[dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
+    sync_hydrated = False
+    for item in candidate_listing:
+        article_id = str(item.get("article_id") or "").strip()
+        if not article_id:
+            continue
+        detail = detail_results.get(article_id) or {}
+        title = _text_blob(item.get("title"), detail.get("title"))
+        summary = _unique_text_values(
+            item.get("summary") or item.get("content") or item.get("brief"),
+            detail.get("summary") or detail.get("content"),
+        )
+        published_at = item.get("published_at") or item.get("time") or item.get("created_at") or detail.get("published_at")
+        if not title or not published_at:
+            continue
+        if not _within_d16_coverage_window(
+            published_at,
+            coverage_window_start=coverage_window_start,
+            coverage_window_end=coverage_window_end,
+        ):
+            continue
+
+        sync_hydrated = sync_hydrated or bool(detail)
+        background_explainers.append(
+            {
+                "text": title if not summary else f"{title} | {summary[:120]}",
+                "event_time": published_at,
+            }
+        )
+        events.append(
+            _d16_event(
+                event_id=f"jin10-xnews-{article_id}",
+                title=title,
+                source="jin10_xnews",
+                event_time=published_at,
+                region=_region_from_text(title, summary),
+                category="background_explainer",
+                summary=summary[:280] if isinstance(summary, str) else None,
+                evidence_refs=list(
+                    dict.fromkeys(
+                        [
+                            ref
+                            for ref in [item.get("url"), detail.get("url")]
+                            if isinstance(ref, str) and ref
+                        ]
+                    )
+                ),
+            )
+        )
+        if len(background_explainers) >= 3:
+            break
+
+    return background_explainers, events, sync_hydrated
+
+
 
 def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
     observed_at = datetime.now(timezone.utc)
@@ -249,6 +618,8 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
         "attempted_providers": ["jin10_public_macro"],
     }
 
+
+
 def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> dict[str, int]:
     events = list(macro_bundle.get("events") or [])
     macro_releases = list(macro_bundle.get("macro_releases") or [])
@@ -306,9 +677,7 @@ def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> dict[str, int]:
             release_entry = dict(macro_releases[release_idx])
             release_text = _text_blob(release_entry.get("text"))
             if detail_text not in (release_text or ""):
-                release_entry["text"] = (
-                    detail_text if release_text is None else _text_blob(release_text, f"jiedu={detail_text}")
-                )
+                release_entry["text"] = detail_text if release_text is None else _text_blob(release_text, f"jiedu={detail_text}")
             macro_releases[release_idx] = release_entry
 
         enriched_count += 1
@@ -316,6 +685,8 @@ def _apply_d16_jiedu_enrich(macro_bundle: dict[str, Any]) -> dict[str, int]:
     macro_bundle["events"] = events
     macro_bundle["macro_releases"] = macro_releases
     return {"enriched": enriched_count > 0}
+
+
 
 def _apply_d16_xnews_detail_enrich(macro_bundle: dict[str, Any]) -> dict[str, int]:
     events = list(macro_bundle.get("events") or [])
@@ -386,4 +757,3 @@ def _apply_d16_xnews_detail_enrich(macro_bundle: dict[str, Any]) -> dict[str, in
     macro_bundle["events"] = events
     macro_bundle["background_explainers"] = explainers
     return {"enriched": enriched_count > 0}
-

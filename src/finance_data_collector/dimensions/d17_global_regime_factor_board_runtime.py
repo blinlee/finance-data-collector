@@ -1,19 +1,129 @@
 from __future__ import annotations
 
+import io
+from contextlib import redirect_stderr, redirect_stdout
 from typing import Any
 
-from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as _shared
+from finance_data_collector.providers.jin10 import fetch_jin10_etf_dates, fetch_jin10_etf_report
+from finance_data_collector.runtime.live_fetch import _EASTMONEY_HEADERS, LiveFetchError, _now_iso, _to_float
 
-globals().update({name: getattr(_shared, name) for name in dir(_shared) if name.startswith("_")})
-AssetType = _shared.AssetType
-Market = _shared.Market
+_D17_YFINANCE_EQUITY_SPECS = (
+    {"canonical_id": "index.us.gspc", "symbol": "^GSPC", "display_name": "S&P 500", "target_market": "us", "region": "US"},
+    {"canonical_id": "index.us.ixic", "symbol": "^IXIC", "display_name": "Nasdaq Composite", "target_market": "us", "region": "US"},
+    {"canonical_id": "index.us.dji", "symbol": "^DJI", "display_name": "Dow Jones Industrial Average", "target_market": "us", "region": "US"},
+    {"canonical_id": "index.global.n225", "symbol": "^N225", "display_name": "Nikkei 225", "target_market": "global", "region": "JP"},
+    {"canonical_id": "index.hk.hsi", "symbol": "^HSI", "display_name": "Hang Seng Index", "target_market": "hk", "region": "HK"},
+    {"canonical_id": "index.cn.000300_ss", "symbol": "000300.SS", "display_name": "CSI 300", "target_market": "cn", "region": "CN"},
+    {"canonical_id": "index.global.ks11", "symbol": "^KS11", "display_name": "KOSPI", "target_market": "global", "region": "KR"},
+)
+
+_D17_FRED_EQUITY_SPECS = (
+    {"canonical_id": "index.us.gspc", "symbol": "^GSPC", "display_name": "S&P 500", "target_market": "us", "region": "US", "series": "SP500"},
+    {"canonical_id": "index.us.ixic", "symbol": "^IXIC", "display_name": "Nasdaq Composite", "target_market": "us", "region": "US", "series": "NASDAQCOM"},
+    {"canonical_id": "index.us.dji", "symbol": "^DJI", "display_name": "Dow Jones Industrial Average", "target_market": "us", "region": "US", "series": "DJIA"},
+    {"canonical_id": "index.global.n225", "symbol": "^N225", "display_name": "Nikkei 225", "target_market": "global", "region": "JP", "series": "NIKKEI225"},
+)
+
+_D17_AKSHARE_EQUITY_SPECS = (
+    {"canonical_id": "index.us.gspc", "symbol": "^GSPC", "display_name": "S&P 500", "target_market": "us", "region": "US", "codes": ("SPX",), "exact_names": ("标普500",)},
+    {"canonical_id": "index.us.ixic", "symbol": "^IXIC", "display_name": "Nasdaq Composite", "target_market": "us", "region": "US", "codes": ("NDX",), "exact_names": ("纳斯达克",)},
+    {"canonical_id": "index.us.dji", "symbol": "^DJI", "display_name": "Dow Jones Industrial Average", "target_market": "us", "region": "US", "codes": ("DJIA",), "exact_names": ("道琼斯",)},
+    {"canonical_id": "index.global.n225", "symbol": "^N225", "display_name": "Nikkei 225", "target_market": "global", "region": "JP", "codes": ("N225",), "exact_names": ("日经225",)},
+    {"canonical_id": "index.cn.000300_ss", "symbol": "000300.SS", "display_name": "CSI 300", "target_market": "cn", "region": "CN", "codes": ("000300",), "exact_names": ("沪深300",)},
+    {"canonical_id": "index.hk.hsi", "symbol": "^HSI", "display_name": "Hang Seng Index", "target_market": "hk", "region": "HK", "codes": ("HSI",), "exact_names": ("恒生指数",)},
+)
+
+_JIN10_ETF_SPECS = (
+    {"attr_id": 1, "canonical_id": "etf.gold.spdr", "symbol": "GLD", "display_name": "SPDR Gold Shares"},
+    {"attr_id": 2, "canonical_id": "etf.silver.ishares", "symbol": "SLV", "display_name": "iShares Silver Trust"},
+)
+
+
+def _series_last_change_pct(close) -> float | None:
+    if len(close) < 2:
+        return None
+    latest = float(close.iloc[-1])
+    prev = float(close.iloc[-2])
+    if prev == 0:
+        return None
+    return round((latest - prev) / prev * 100, 4)
+
+
+
+def _price_like_from_series(close) -> dict[str, Any]:
+    if close is None or close.empty:
+        return {}
+
+    latest = float(close.iloc[-1])
+
+    def trailing(days: int) -> float | None:
+        if len(close) <= days:
+            return None
+        base = float(close.iloc[-days - 1])
+        if base == 0:
+            return None
+        return round((latest - base) / base * 100, 4)
+
+    def gap(window: int) -> float | None:
+        if len(close) < window:
+            return None
+        ma = float(close.tail(window).mean())
+        if ma == 0:
+            return None
+        return round((latest - ma) / ma * 100, 4)
+
+    return {
+        "latest_value": latest,
+        "change_5d": trailing(5),
+        "change_20d": trailing(20),
+        "change_60d": trailing(60),
+        "vs_ma20_pct": gap(20),
+        "vs_ma60_pct": gap(60),
+        "provider_observed_at": _now_iso(),
+    }
+
+
 
 def _provider_id(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     normalized = value.strip()
     return normalized or None
+
+
+
+def _fred_history(series_id: str):
+    import pandas as pd
+
+    df = pd.read_csv(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}")
+    date_col = "DATE" if "DATE" in df.columns else ("observation_date" if "observation_date" in df.columns else df.columns[0])
+    value_col = [column for column in df.columns if column != date_col][0]
+    df = df.rename(columns={date_col: "date", value_col: "value"})
+    df["value"] = pd.to_numeric(df["value"], errors="coerce")
+    df = df.dropna(subset=["value"])
+    if df.empty:
+        raise LiveFetchError(f"fred series {series_id} returned no usable rows")
+    return df[["date", "value"]]
+
+
+
+def _fred_equity_entry(spec: dict[str, str]) -> dict[str, Any]:
+    df = _fred_history(spec["series"])
+    price_like = _price_like_from_series(df["value"])
+    if not price_like:
+        return {}
+    price_like["as_of_date"] = str(df.iloc[-1]["date"])
+    return {
+        "canonical_id": spec["canonical_id"],
+        "symbol": spec["symbol"],
+        "display_name": spec["display_name"],
+        "target_market": spec["target_market"],
+        "region": spec["region"],
+        "provider": "fred",
+        "price_like": price_like,
+    }
+
+
 
 def _fetch_fred_bundle() -> dict[str, Any]:
     us2y_df = _fred_history("DGS2")
@@ -52,6 +162,67 @@ def _fetch_fred_bundle() -> dict[str, Any]:
         },
     }
 
+
+
+def _yf_download_batch(symbols: list[str]):
+    import yfinance as yf
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        hist = yf.download(
+            " ".join(symbols),
+            period="3mo",
+            interval="1d",
+            auto_adjust=False,
+            progress=False,
+            threads=False,
+            group_by="ticker",
+        )
+    logs = f"{stdout.getvalue()}\n{stderr.getvalue()}"
+    if hist is None or hist.empty:
+        if "Too Many Requests" in logs or "YFRateLimitError" in logs:
+            raise LiveFetchError("yfinance rate limited")
+        raise LiveFetchError("yfinance returned no usable history")
+    return hist
+
+
+
+def _yf_close_from_history(hist, symbol: str):
+    import pandas as pd
+
+    if hist is None or hist.empty:
+        return pd.Series(dtype=float)
+    frame = None
+    if isinstance(hist.columns, pd.MultiIndex):
+        if symbol not in hist.columns.get_level_values(0):
+            return pd.Series(dtype=float)
+        frame = hist[symbol]
+    else:
+        frame = hist
+    if frame is None or "Close" not in frame:
+        return pd.Series(dtype=float)
+    close = pd.to_numeric(frame["Close"], errors="coerce").dropna()
+    return close if not close.empty else pd.Series(dtype=float)
+
+
+
+def _yf_equity_entry(spec: dict[str, str], close) -> dict[str, Any]:
+    price_like = _price_like_from_series(close)
+    if not price_like:
+        return {}
+    return {
+        "canonical_id": spec["canonical_id"],
+        "symbol": spec["symbol"],
+        "display_name": spec["display_name"],
+        "target_market": spec["target_market"],
+        "region": spec["region"],
+        "provider": "yfinance",
+        "price_like": price_like,
+    }
+
+
+
 def _fetch_yfinance_bundle() -> dict[str, Any]:
     symbols = [spec["symbol"] for spec in _D17_YFINANCE_EQUITY_SPECS] + ["^VIX"]
     hist = _yf_download_batch(symbols)
@@ -82,6 +253,69 @@ def _fetch_yfinance_bundle() -> dict[str, Any]:
     if not equity_indices and not volatility.get("vix"):
         raise LiveFetchError("yfinance primary family unavailable")
     return {"equity_indices": equity_indices, "volatility": volatility}
+
+
+
+def _entry_identity_key(entry: dict[str, Any]) -> str:
+    for key in ("canonical_id", "display_name", "symbol"):
+        value = entry.get(key)
+        if isinstance(value, str) and value:
+            return value
+    raise LiveFetchError("global equity entry missing identity fields")
+
+
+
+def _field_provenance_for_price_like(price_like: dict[str, Any], *, provider: str | None) -> dict[str, str]:
+    if provider is None:
+        return {}
+    return {
+        field: provider
+        for field, value in price_like.items()
+        if field != "field_provenance" and value is not None
+    }
+
+
+
+def _append_provider_id(value: Any, sink: list[str], seen: set[str]) -> None:
+    provider = _provider_id(value)
+    if provider is None or provider in seen:
+        return
+    seen.add(provider)
+    sink.append(provider)
+
+
+
+def _append_provider_ids_from_metadata(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, dict):
+        for key in ("primary_provider", "selected_provider", "fallback_provider"):
+            _append_provider_id(value.get(key), sink, seen)
+        fallback_providers = value.get("fallback_providers")
+        if isinstance(fallback_providers, list):
+            for provider in fallback_providers:
+                _append_provider_id(provider, sink, seen)
+        for provider in value.values():
+            _append_provider_id(provider, sink, seen)
+        return
+    if isinstance(value, list):
+        for provider in value:
+            _append_provider_id(provider, sink, seen)
+
+
+
+def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, dict):
+        _append_provider_id(value.get("provider"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("field_provenance"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("provider_resolution"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("source_resolution"), sink, seen)
+        for child in value.values():
+            _collect_provider_ids(child, sink, seen)
+        return
+    if isinstance(value, list):
+        for item in value:
+            _collect_provider_ids(item, sink, seen)
+
+
 
 def _merge_equity_indices(*collections: list[dict[str, Any]]) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
@@ -151,6 +385,8 @@ def _merge_equity_indices(*collections: list[dict[str, Any]]) -> list[dict[str, 
             }
     return list(merged.values())
 
+
+
 def _merge_volatility_blocks(primary: dict[str, Any] | None, backup: dict[str, Any] | None) -> dict[str, Any]:
     primary = primary or {}
     backup = backup or {}
@@ -170,6 +406,155 @@ def _merge_volatility_blocks(primary: dict[str, Any] | None, backup: dict[str, A
             "fallback_used": bool(selected_vix) and _provider_id(selected_vix.get("provider")) != "yfinance",
         },
     }
+
+
+
+def _prepare_frame_pick_frame(frame):
+    if frame is None or getattr(frame, "empty", True):
+        return frame
+
+    prepared = frame.copy()
+    columns = list(getattr(prepared, "columns", ()))
+    if "代码" in columns and "_code_text" not in columns:
+        prepared["_code_text"] = prepared["代码"].astype(str)
+    if "名称" in columns and "_name_text" not in columns:
+        prepared["_name_text"] = prepared["名称"].astype(str)
+    if "最新价" in columns and "_latest_num" not in columns:
+        prepared["_latest_num"] = prepared["最新价"].apply(_to_float)
+
+    prev_col = "昨结" if "昨结" in columns else ("昨收价" if "昨收价" in columns else None)
+    if prev_col is not None and "_prev_num" not in columns:
+        prepared["_prev_num"] = prepared[prev_col].apply(_to_float)
+    elif "_prev_num" not in columns:
+        prepared["_prev_num"] = None
+
+    if "持仓量" in columns and "_open_interest_num" not in columns:
+        prepared["_open_interest_num"] = prepared["持仓量"].apply(_to_float)
+    elif "_open_interest_num" not in columns:
+        prepared["_open_interest_num"] = 0
+
+    return prepared
+
+
+
+def _frame_pick(
+    frame,
+    *,
+    codes: tuple[str, ...] = (),
+    exact_names: tuple[str, ...] = (),
+    name_tokens: tuple[str, ...] = (),
+    prefer_liquidity: bool = False,
+):
+    code_series = frame["_code_text"] if "_code_text" in getattr(frame, "columns", ()) else frame["代码"].astype(str)
+    name_series = frame["_name_text"] if "_name_text" in getattr(frame, "columns", ()) else frame["名称"].astype(str)
+
+    subset = frame[code_series.isin(codes)] if codes else frame.iloc[0:0]
+    if subset.empty and exact_names:
+        subset = frame[name_series.isin(exact_names)]
+    if subset.empty and name_tokens:
+        mask = name_series.str.contains("|".join(name_tokens), case=False, na=False)
+        subset = frame[mask]
+    if subset.empty:
+        return None
+    subset = subset.copy()
+    if "_latest_num" not in subset.columns:
+        subset["_latest_num"] = subset["最新价"].apply(_to_float)
+    if "_prev_num" not in subset.columns:
+        prev_col = "昨结" if "昨结" in subset.columns else ("昨收价" if "昨收价" in subset.columns else None)
+        subset["_prev_num"] = subset[prev_col].apply(_to_float) if prev_col else None
+    if "_open_interest_num" not in subset.columns:
+        subset["_open_interest_num"] = subset.get("持仓量", 0).apply(_to_float) if "持仓量" in subset.columns else 0
+    sort_columns = ["_latest_num", "_prev_num", "_open_interest_num"]
+    if prefer_liquidity:
+        sort_columns = ["_open_interest_num", "_latest_num", "_prev_num"]
+    subset = subset.sort_values(by=sort_columns, ascending=False, na_position="last")
+    return subset.iloc[0]
+
+
+
+def _last_with_fallback(row) -> tuple[float | None, str]:
+    latest = _to_float(row.get("最新价"))
+    if latest is not None:
+        return latest, "latest"
+    return _to_float(row.get("昨结") if row.get("昨结") is not None else row.get("昨收价")), "latest_close"
+
+
+
+def _fetch_akshare_global_index_frame():
+    import akshare as ak
+
+    return _prepare_frame_pick_frame(ak.index_global_spot_em())
+
+
+
+def _fetch_akshare_global_futures_frame():
+    import pandas as pd
+    import requests
+
+    url = "https://futsseapi.eastmoney.com/list/COMEX,NYMEX,COBOT,SGX,NYBOT,LME,MDEX,TOCOM,IPE"
+    params = {
+        "orderBy": "dm",
+        "sort": "desc",
+        "pageSize": "1000",
+        "pageIndex": "0",
+        "token": "58b2fa8f54638b60b87d69b31969089c",
+        "field": "dm,sc,name,p,zsjd,zde,zdf,f152,o,h,l,zjsj,vol,wp,np,ccl",
+        "blockName": "callback",
+    }
+    response = requests.get(url, params=params, headers=_EASTMONEY_HEADERS, timeout=20)
+    response.raise_for_status()
+    data_json = response.json()
+    rows = data_json.get("list") or []
+    if not rows:
+        raise LiveFetchError("akshare futures global route returned no usable rows")
+
+    frame = pd.DataFrame(rows)
+    frame.reset_index(inplace=True)
+    frame["index"] = frame["index"] + 1
+    frame.rename(
+        columns={
+            "index": "序号",
+            "np": "卖盘",
+            "h": "最高",
+            "dm": "代码",
+            "zsjd": "-",
+            "l": "最低",
+            "ccl": "持仓量",
+            "o": "今开",
+            "p": "最新价",
+            "sc": "-",
+            "vol": "成交量",
+            "name": "名称",
+            "wp": "买盘",
+            "zde": "涨跌额",
+            "zdf": "涨跌幅",
+            "zjsj": "昨结",
+        },
+        inplace=True,
+    )
+    frame = frame[
+        [
+            "序号",
+            "代码",
+            "名称",
+            "最新价",
+            "涨跌额",
+            "涨跌幅",
+            "今开",
+            "最高",
+            "最低",
+            "昨结",
+            "成交量",
+            "买盘",
+            "卖盘",
+            "持仓量",
+        ]
+    ]
+    for column in ["最新价", "涨跌额", "涨跌幅", "今开", "最高", "最低", "昨结", "成交量", "买盘", "卖盘", "持仓量"]:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    return _prepare_frame_pick_frame(frame)
+
+
 
 def _fetch_akshare_bundle() -> dict[str, Any]:
     index_df = None
@@ -249,6 +634,42 @@ def _fetch_akshare_bundle() -> dict[str, Any]:
         ] if item is not None],
     }
 
+
+
+def _jin10_etf_entry(spec: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+    keys = payload.get("keys") or []
+    values = payload.get("values") or []
+    if not keys or not values:
+        return None
+
+    latest_row = values[0]
+    if not isinstance(latest_row, list):
+        return None
+
+    headers = [item.get("name") if isinstance(item, dict) else None for item in keys]
+    row_map = {
+        str(header): latest_row[idx]
+        for idx, header in enumerate(headers)
+        if isinstance(header, str) and idx < len(latest_row)
+    }
+    latest_value = _to_float(row_map.get("总库存"))
+    if latest_value is None:
+        return None
+
+    return {
+        "canonical_id": spec["canonical_id"],
+        "symbol": spec["symbol"],
+        "display_name": spec["display_name"],
+        "metric": "holdings_ton",
+        "latest_value": latest_value,
+        "change_1d": _to_float(row_map.get("增持/减持")),
+        "as_of_date": str(row_map.get("日期")) if row_map.get("日期") is not None else None,
+        "total_value_usd": _to_float(row_map.get("总价值")),
+        "provider": "jin10_etf_flows",
+    }
+
+
+
 def _fetch_jin10_etf_bundle() -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
     last_exc: Exception | None = None
@@ -271,6 +692,8 @@ def _fetch_jin10_etf_bundle() -> dict[str, Any]:
     if last_exc is not None:
         raise LiveFetchError(f"jin10 etf flow fetch failed: {type(last_exc).__name__}: {last_exc}")
     return {"etf_flows": []}
+
+
 
 def _derive_global_metrics(global_inputs: dict[str, Any]) -> dict[str, Any]:
     equities = global_inputs.get("equity_indices") or []
@@ -299,6 +722,8 @@ def _derive_global_metrics(global_inputs: dict[str, Any]) -> dict[str, Any]:
         "curve_10y_2y_bps": round(((us10y - us2y) * 100), 4) if us10y is not None and us2y is not None else None,
     }
 
+
+
 def _global_input_providers(global_inputs: dict[str, Any]) -> list[str]:
     providers: list[str] = []
     seen: set[str] = set()
@@ -308,4 +733,3 @@ def _global_input_providers(global_inputs: dict[str, Any]) -> list[str]:
 
     _append_provider_id("local_derived", providers, seen)
     return providers
-
