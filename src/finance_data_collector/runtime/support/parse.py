@@ -184,9 +184,11 @@ def _is_known_public_data_route_error(exc: Exception) -> bool:
         return True
     exc_name = type(exc).__name__
     if exc_name in {
+        "ChunkedEncodingError",
         "ConnectError",
         "ConnectionError",
         "ConnectTimeout",
+        "ProtocolError",
         "ReadTimeout",
         "Timeout",
         "ProxyError",
@@ -203,6 +205,7 @@ def _is_known_public_data_route_error(exc: Exception) -> bool:
             "Max retries exceeded",
             "HTTPSConnectionPool(",
             "Read timed out",
+            "Response ended prematurely",
             "timed out",
             "[Errno -2]",
             "[Errno -3]",

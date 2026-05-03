@@ -99,17 +99,20 @@ def _d7_governance_metrics(
     sync_partial_blocks = list_of_non_empty_strings_or_empty(normalized.get("sync_partial_blocks"))
     normalized["enrich_pending"] = list(dict.fromkeys(sync_deferred_blocks + sync_partial_blocks))
     normalized["block_coverage"] = {
-        "northbound": CoverageStatus.AVAILABLE.value if projected["northbound"] else CoverageStatus.SOURCE_GAP.value,
-        "southbound": CoverageStatus.AVAILABLE.value if projected["southbound"] else CoverageStatus.SOURCE_GAP.value,
-        "margin": CoverageStatus.AVAILABLE.value if projected["margin"] else CoverageStatus.SOURCE_GAP.value,
-        "dragon_tiger": CoverageStatus.AVAILABLE.value if projected["dragon_tiger"] else CoverageStatus.SOURCE_GAP.value,
-        "shareholder_changes": CoverageStatus.AVAILABLE.value if projected["shareholder_changes"] else CoverageStatus.SOURCE_GAP.value,
-        "pledge": CoverageStatus.AVAILABLE.value if projected["pledge"] else CoverageStatus.SOURCE_GAP.value,
-        "seat_or_structure_meta": (
+        block_name: (
             CoverageStatus.PARTIAL.value
-            if projected["seat_or_structure_meta"] and "seat_or_structure_meta" in sync_partial_blocks
-            else (CoverageStatus.AVAILABLE.value if projected["seat_or_structure_meta"] else CoverageStatus.SOURCE_GAP.value)
-        ),
+            if projected[block_name] and block_name in sync_partial_blocks
+            else (CoverageStatus.AVAILABLE.value if projected[block_name] else CoverageStatus.SOURCE_GAP.value)
+        )
+        for block_name in (
+            "northbound",
+            "southbound",
+            "margin",
+            "dragon_tiger",
+            "shareholder_changes",
+            "pledge",
+            "seat_or_structure_meta",
+        )
     }
     normalized["block_sources"] = {
         "northbound": ["akshare"] if projected["northbound"] else [],
@@ -353,15 +356,17 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
     )
     block_count = provider_backed_block_count + (1 if southbound else 0)
 
+    northbound_partial = bool(northbound) and (northbound or {}).get("data_basis") == "latest_disclosed_holder_anchor"
+
     derived_metrics = {
         "populated_block_count": block_count,
         "expected_block_count": 7,
         "provider_backed_block_count": provider_backed_block_count,
         "sync_deferred_blocks": [],
-        "sync_partial_blocks": [],
-        "enrich_pending": [],
+        "sync_partial_blocks": ["northbound"] if northbound_partial else [],
+        "enrich_pending": ["northbound"] if northbound_partial else [],
         "block_coverage": {
-            "northbound": "available" if northbound else "source_gap",
+            "northbound": "partial" if northbound_partial else ("available" if northbound else "source_gap"),
             "southbound": "available" if southbound else "source_gap",
             "margin": "available" if margin else "source_gap",
             "dragon_tiger": "available" if dragon_tiger else "source_gap",
