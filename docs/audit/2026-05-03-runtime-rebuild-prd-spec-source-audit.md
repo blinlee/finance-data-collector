@@ -6,6 +6,7 @@
   2. `docs/superpowers/specs/test-spec-2026-05-01-runtime-rebuild.md`
 - Audit method: **source-first audit**
 - Audit stance: **source code is the truth source for this report**; checked-in test artifacts / final-audit artifacts are treated as evidence to inspect, not as authority that can override contradictory source reality.
+- Revision note: **updated after independent architect source review**
 - Verdict: **FAIL**
 
 ---
@@ -83,6 +84,21 @@ The following source-level inspections were executed with `cx`:
 ### Direct file-context reads used to confirm cx findings
 - `src/finance_data_collector/runtime/orchestrator.py` around `_build_dimension_records`
 
+### Independent architect review incorporated in this revision
+An independent architect source review was requested after the initial audit to reduce the chance of reviewer drift.
+That review:
+- re-read the same PRD / SPEC;
+- re-inspected `runtime/live_fetch.py` and `runtime/orchestrator.py` directly from source;
+- re-traced at least `D1 / D7 / D12 / D17` through the live-wave call chain;
+- reached the same top-level verdict: **FAIL**.
+
+The architect review also sharpened two points that are now treated as part of this unified truth-source report:
+
+1. **`registry.py` is currently closer to an audit/description surface than a runtime execution authority surface.**
+   The registry exists, but the runtime hot path is not yet driven by registry-dispatched owner resolution.
+2. **Calling the remaining `runtime/live_fetch.py` surface a “bounded compatibility shim” is too soft for the actual code state.**
+   Some public `fetch_*` symbols are forwarders, but the dimension modules immediately depend back on the same file's core fetch/governance/normalization logic, so the old monolith still retains substantive authority.
+
 ---
 
 ## PRD / SPEC requirement judgment
@@ -91,6 +107,9 @@ The following source-level inspections were executed with `cx`:
 
 ### 1.1 17-dimension authority surface exists
 The repository does expose a formal registry surface for all 17 dimensions.
+However, after architect re-review, this report distinguishes between:
+- **registry presence** as a positive audit surface, and
+- **registry-driven runtime authority** as a stricter execution criterion that is not yet met.
 
 Evidence:
 - `src/finance_data_collector/dimensions/registry.py`
