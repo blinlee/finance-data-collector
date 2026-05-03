@@ -66,11 +66,14 @@ Evidence:
 - absence of `src/finance_data_collector/runtime/live_fetch.py`
 - `src/finance_data_collector/runtime/support/payloads.py`
 - `src/finance_data_collector/runtime/support/governance.py`
+- `src/finance_data_collector/runtime/support/http.py`
+- `src/finance_data_collector/runtime/support/parse.py`
+- `src/finance_data_collector/runtime/support/market.py`
 - `tests/runtime/test_runtime_rebuild_final_audit.py`
 
 Observed source behavior:
-- payload contracts and route-governance reset surfaces now have explicit support-module paths;
-- helper-hook tests patch canonical dimension runtime modules directly;
+- payload contracts, route-governance state, HTTP/source helpers, parse/normalize helpers, and low-semantic market utilities now resolve through explicit support modules instead of accumulating in `runtime/live_support.py`;
+- helper-hook tests patch canonical dimension/runtime modules directly rather than dual-patching orchestrator aliases;
 - no source/test/bootstrap path imports `finance_data_collector.runtime.live_fetch`.
 
 ### 4. Orchestrator is still coordinator-only
@@ -95,12 +98,14 @@ Evidence:
 - `tests/dimensions/test_d1_quote_snapshot.py`
 - `tests/dimensions/test_d7_market_structure.py`
 - `tests/dimensions/test_d10_research_digest.py`
+- `tests/dimensions/test_d13_commodity_special.py`
 - `tests/dimensions/test_d16_external_context.py`
 - `tests/dimensions/test_d17_global_regime_factor_board.py`
 
 Observed source behavior:
 - `tests/runtime/test_runtime_remediation.py` retired with the deleted legacy file;
 - runtime-level coverage now checks topology / control-plane closure rather than forwarder survival;
+- D13 no longer relies on a private orchestrator helper in tests and is exercised through its registry-owned owner binding;
 - live-wave route semantics remain validated under dimension-owned suites.
 
 ---
@@ -116,6 +121,7 @@ pytest -q \
   tests/dimensions/test_d7_market_structure.py \
   tests/dimensions/test_d10_research_digest.py \
   tests/dimensions/test_d12_event_rule_metadata.py \
+  tests/dimensions/test_d13_commodity_special.py \
   tests/dimensions/test_d16_external_context.py \
   tests/dimensions/test_d17_global_regime_factor_board.py \
   tests/providers/test_runtime_routes.py \

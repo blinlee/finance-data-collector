@@ -14,7 +14,7 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import clean_public_mapping, clean_public_mapping_list, clean_public_scalar
 
 if TYPE_CHECKING:
-    from finance_data_collector.runtime.live_support import D2RuntimePayload
+    from finance_data_collector.runtime.support.payloads import D2RuntimePayload
 
 
 D2_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -159,11 +159,12 @@ def build_d2(
 
 
 def fetch_d2_runtime_payload(target_context: TargetContext) -> "D2RuntimePayload":
-    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d2_price_window_runtime as runtime_surface
+    from finance_data_collector.runtime.support.governance import _attempt
+    from finance_data_collector.runtime.support.payloads import D2RuntimePayload
 
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-        return runtime_live_support.D2RuntimePayload(
+        return D2RuntimePayload(
             recent_bars={},
             intraday_window={},
             derived_metrics={},
@@ -171,13 +172,13 @@ def fetch_d2_runtime_payload(target_context: TargetContext) -> "D2RuntimePayload
             source_providers=[],
         )
 
-    recent_bars, daily_attempt = runtime_live_support._attempt(
+    recent_bars, daily_attempt = _attempt(
         "akshare",
         lambda: runtime_surface._fetch_akshare_cn_a_daily_price_window(target_context),
         detail="AKShare D2 daily price-window route executed",
         route="_fetch_akshare_cn_a_daily_price_window",
     )
-    intraday_window, intraday_attempt = runtime_live_support._attempt(
+    intraday_window, intraday_attempt = _attempt(
         "akshare",
         lambda: runtime_surface._fetch_akshare_cn_a_intraday_price_window(target_context),
         detail="AKShare D2 intraday price-window route executed",
@@ -189,7 +190,7 @@ def fetch_d2_runtime_payload(target_context: TargetContext) -> "D2RuntimePayload
     bars = recent_bars.get("bars") or []
     source_providers = ["akshare"] if bars or (intraday_window.get("bars") or []) else []
 
-    return runtime_live_support.D2RuntimePayload(
+    return D2RuntimePayload(
         recent_bars=recent_bars,
         intraday_window=intraday_window,
         derived_metrics=runtime_surface._price_window_metrics(bars) if bars else {},

@@ -7,15 +7,8 @@ from typing import Any, Sequence
 
 from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime.live_support import (
-    _EASTMONEY_HEADERS,
-    _clean_metric,
-    _clean_text,
-    _format_date_text,
-    _http_get_json,
-    _numeric_code,
-    _to_float,
-)
+from finance_data_collector.runtime.support.http import _EASTMONEY_HEADERS, _http_get_json
+from finance_data_collector.runtime.support.parse import _clean_metric, _clean_text, _format_date_text, _numeric_code, _to_float
 
 _D10_RATING_ACTION_BY_CODE = {0: "upgrade", 1: "downgrade", 2: "initiate", 3: "maintain"}
 _D10_RATING_LEVELS = {

@@ -38,8 +38,7 @@ def test_task1_owner_slot_matrix_covers_all_17_dimensions(tmp_path: Path) -> Non
     ids = [row["dimension"] for row in payload["findings"]["dimensions"]]
     assert ids == EXPECTED_DIMENSIONS
     gaps = {row["dimension"]: row["owner_kind"] for row in payload["findings"]["dimensions"] if row["status"] == "gap"}
-    assert gaps["D11"] == "missing_dimension_module"
-    assert gaps["D13"] == "orchestrator_only"
+    assert gaps == {"D11": "missing_dimension_module"}
 
 
 def test_task1_live_wave_inventory_tracks_canonical_dimension_owned_fetch_surfaces(tmp_path: Path) -> None:

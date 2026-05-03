@@ -1,12 +1,12 @@
 {
-  "schema_version": "task13.runtime-topology-freeze.v2",
+  "schema_version": "task16.runtime-topology-freeze.v3",
   "retained_legacy_runtime_test_files": [
     {
       "path": "tests/runtime/test_orchestrator.py",
       "owner": "runtime-orchestration",
       "reason": "Retained as a thin registry/orchestration integration suite after live-wave business semantics moved into dimension-owned tests and legacy runtime retirement completed.",
       "deletion_trigger": "Delete or rename once orchestration integration coverage is split into narrower runtime control-plane files.",
-      "target_removal_milestone": "post-task-16",
+      "target_removal_milestone": "post-task-16-hygiene",
       "allowed_change_classes": [
         "remove_existing_assertions",
         "relocate_existing_assertions",

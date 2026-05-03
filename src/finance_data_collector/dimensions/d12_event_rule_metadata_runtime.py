@@ -6,7 +6,8 @@ from zoneinfo import ZoneInfo
 
 from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime.live_support import (
+from finance_data_collector.runtime.support.market import _market_label_for_margin_ratio
+from finance_data_collector.runtime.support.parse import (
     _akshare_module,
     _candidate_trade_dates,
     _clean_metric,
@@ -14,7 +15,6 @@ from finance_data_collector.runtime.live_support import (
     _dataframe_records,
     _dataframe_symbol_rows,
     _format_date_text,
-    _market_label_for_margin_ratio,
     _now_iso,
     _numeric_code,
     _row_number,

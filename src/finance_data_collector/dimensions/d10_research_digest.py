@@ -30,7 +30,7 @@ from finance_data_collector.providers.governance import provider_governance_deta
 from finance_data_collector.providers.jin10 import clean_jin10_text
 
 if TYPE_CHECKING:
-    from finance_data_collector.runtime.live_support import D10RuntimePayload
+    from finance_data_collector.runtime.support.payloads import D10RuntimePayload
 
 
 CANONICAL_DIGEST_FILENAME = "D10_research_digest.md"
@@ -452,11 +452,12 @@ def build_d10(
 
 
 def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> "D10RuntimePayload":
-    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d10_research_digest_runtime as runtime_surface
+    from finance_data_collector.runtime.support.governance import _attempt
+    from finance_data_collector.runtime.support.payloads import D10RuntimePayload
 
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-        return runtime_live_support.D10RuntimePayload(
+        return D10RuntimePayload(
             entries=[],
             source_breakdown=[],
             top_topics=[],
@@ -467,7 +468,7 @@ def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> "D10Runt
             source_providers=[],
         )
 
-    research_entries, d10_attempt = runtime_live_support._attempt(
+    research_entries, d10_attempt = _attempt(
         "akshare",
         lambda: runtime_surface._fetch_a_share_research_digest_entries(target_context),
         detail="AKShare Eastmoney research digest route executed",
@@ -477,7 +478,7 @@ def fetch_a_share_d10_runtime_payload(target_context: TargetContext) -> "D10Runt
     research_entries = research_entries or []
     source_breakdown, top_topics, coverage_window = runtime_surface._d10_sync_summary(research_entries)
     uncertainty_flags = ["linked_d9_event_ids_unavailable"] if research_entries else []
-    return runtime_live_support.D10RuntimePayload(
+    return D10RuntimePayload(
         entries=research_entries,
         source_breakdown=source_breakdown,
         top_topics=top_topics,

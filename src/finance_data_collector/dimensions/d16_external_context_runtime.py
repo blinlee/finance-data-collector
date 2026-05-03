@@ -15,7 +15,7 @@ from finance_data_collector.providers.jin10 import (
     fetch_jin10_xnews_detail,
     fetch_jin10_xnews_listing,
 )
-from finance_data_collector.runtime.live_support import _parse_iso_like_date, _to_float
+from finance_data_collector.runtime.support.parse import _parse_iso_like_date, _to_float
 
 _JIN10_FLASH_KEYWORDS = (
     "fed",

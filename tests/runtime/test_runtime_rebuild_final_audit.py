@@ -56,10 +56,13 @@ def test_final_audit_source_and_test_code_no_longer_import_live_fetch() -> None:
 
 
 def test_final_audit_runtime_files_shrank_below_monolith_failure_thresholds() -> None:
-    assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/live_support.py").open("r", encoding="utf-8")) < 1400
+    assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/live_support.py").open("r", encoding="utf-8")) < 200
     assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/orchestrator.py").open("r", encoding="utf-8")) < 3000
     assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/support/payloads.py").open("r", encoding="utf-8")) < 200
-    assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/support/governance.py").open("r", encoding="utf-8")) < 200
+    assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/support/governance.py").open("r", encoding="utf-8")) < 500
+    assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/support/http.py").open("r", encoding="utf-8")) < 250
+    assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/support/parse.py").open("r", encoding="utf-8")) < 450
+    assert sum(1 for _ in (ROOT / "src/finance_data_collector/runtime/support/market.py").open("r", encoding="utf-8")) < 150
 
 
 def test_final_audit_registry_bindings_are_callable_owner_entrypoints() -> None:

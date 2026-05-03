@@ -245,14 +245,6 @@ def stub_runtime_fetches(monkeypatch):
             source_providers=["akshare"],
         )
 
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", fake_d2_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d16_fast_context", fake_d16_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d17_global_core", fake_d17_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
-
     monkeypatch.setattr(d1_quote_snapshot, "fetch_d1_runtime_payload", fake_d1_payload)
     monkeypatch.setattr(d2_price_window, "fetch_d2_runtime_payload", fake_d2_payload)
     monkeypatch.setattr(d7_market_structure, "fetch_a_share_d7_runtime_payload", fake_d7_payload)

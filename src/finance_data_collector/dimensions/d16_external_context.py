@@ -31,7 +31,7 @@ from finance_data_collector.providers.governance import provider_governance_deta
 from finance_data_collector.providers.jin10 import clean_jin10_string_list, clean_jin10_text
 
 if TYPE_CHECKING:
-    from finance_data_collector.runtime.live_support import D16RuntimePayload
+    from finance_data_collector.runtime.support.payloads import D16RuntimePayload
 
 SCHEMA_VERSION = "2026-04-19.shared-runtime-v1"
 CANONICAL_DIGEST_FILENAME = "D16_external_macro_geopolitical_context.md"
@@ -719,10 +719,11 @@ def rehydrate_d16_macro_bundle(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def fetch_d16_fast_context(target_context: TargetContext) -> "D16RuntimePayload":
-    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d16_external_context_runtime as runtime_surface
+    from finance_data_collector.runtime.support.governance import _attempt
+    from finance_data_collector.runtime.support.payloads import D16RuntimePayload
 
-    macro_bundle, d16_attempt = runtime_live_support._attempt(
+    macro_bundle, d16_attempt = _attempt(
         "jin10_public_macro",
         lambda: runtime_surface._fetch_jin10_macro_bundle(target_context),
         detail="Jin10 public-only macro context route executed",
@@ -747,7 +748,7 @@ def fetch_d16_fast_context(target_context: TargetContext) -> "D16RuntimePayload"
         or macro_bundle.get("background_explainers")
     ):
         source_providers = ["jin10_public_macro"]
-    return runtime_live_support.D16RuntimePayload(
+    return D16RuntimePayload(
         macro_bundle=macro_bundle,
         provider_attempts=[d16_attempt],
         source_providers=source_providers,
@@ -755,16 +756,23 @@ def fetch_d16_fast_context(target_context: TargetContext) -> "D16RuntimePayload"
 
 
 def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[str, Any]) -> "D16RuntimePayload":
-    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d16_external_context_runtime as runtime_surface
+    from finance_data_collector.models.common import ProviderAttemptOutcome
+    from finance_data_collector.runtime.support.governance import _attempt
+    from finance_data_collector.runtime.support.parse import (
+        _provider_attempt_outcome_value,
+        _remove_string_flag,
+        _unique_non_empty_strings,
+    )
+    from finance_data_collector.runtime.support.payloads import D16RuntimePayload
 
     enriched_bundle = deepcopy(macro_bundle)
-    pending = runtime_live_support._unique_non_empty_strings(enriched_bundle.get("enrich_pending"))
-    uncertainty_flags = runtime_live_support._unique_non_empty_strings(enriched_bundle.get("uncertainty_flags"))
+    pending = _unique_non_empty_strings(enriched_bundle.get("enrich_pending"))
+    uncertainty_flags = _unique_non_empty_strings(enriched_bundle.get("uncertainty_flags"))
     provider_attempts: list[Any] = []
 
     if "jin10_jiedu" in pending:
-        _, jiedu_attempt = runtime_live_support._attempt(
+        _, jiedu_attempt = _attempt(
             "jin10_public_macro",
             lambda: runtime_surface._apply_d16_jiedu_enrich(enriched_bundle),
             detail="Jin10 jiedu staged enrich route executed",
@@ -772,17 +780,17 @@ def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[st
             memory_scope=target_context.canonical_id,
         )
         provider_attempts.append(jiedu_attempt)
-        if runtime_live_support._provider_attempt_outcome_value(jiedu_attempt) in {
-            runtime_live_support.ProviderAttemptOutcome.AVAILABLE.value,
-            runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT.value,
+        if _provider_attempt_outcome_value(jiedu_attempt) in {
+            ProviderAttemptOutcome.AVAILABLE.value,
+            ProviderAttemptOutcome.INSUFFICIENT.value,
         }:
-            pending = runtime_live_support._remove_string_flag(pending, "jin10_jiedu")
-            uncertainty_flags = runtime_live_support._remove_string_flag(uncertainty_flags, "jin10_jiedu_enrich_pending")
-            if runtime_live_support._provider_attempt_outcome_value(jiedu_attempt) == runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT.value:
-                uncertainty_flags = runtime_live_support._unique_non_empty_strings(uncertainty_flags, ["jin10_jiedu_source_gap"])
+            pending = _remove_string_flag(pending, "jin10_jiedu")
+            uncertainty_flags = _remove_string_flag(uncertainty_flags, "jin10_jiedu_enrich_pending")
+            if _provider_attempt_outcome_value(jiedu_attempt) == ProviderAttemptOutcome.INSUFFICIENT.value:
+                uncertainty_flags = _unique_non_empty_strings(uncertainty_flags, ["jin10_jiedu_source_gap"])
 
     if "jin10_xnews_detail" in pending:
-        _, xnews_attempt = runtime_live_support._attempt(
+        _, xnews_attempt = _attempt(
             "jin10_public_macro",
             lambda: runtime_surface._apply_d16_xnews_detail_enrich(enriched_bundle),
             detail="Jin10 xnews-detail staged enrich route executed",
@@ -790,14 +798,14 @@ def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[st
             memory_scope=target_context.canonical_id,
         )
         provider_attempts.append(xnews_attempt)
-        if runtime_live_support._provider_attempt_outcome_value(xnews_attempt) in {
-            runtime_live_support.ProviderAttemptOutcome.AVAILABLE.value,
-            runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT.value,
+        if _provider_attempt_outcome_value(xnews_attempt) in {
+            ProviderAttemptOutcome.AVAILABLE.value,
+            ProviderAttemptOutcome.INSUFFICIENT.value,
         }:
-            pending = runtime_live_support._remove_string_flag(pending, "jin10_xnews_detail")
-            uncertainty_flags = runtime_live_support._remove_string_flag(uncertainty_flags, "jin10_xnews_detail_enrich_pending")
-            if runtime_live_support._provider_attempt_outcome_value(xnews_attempt) == runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT.value:
-                uncertainty_flags = runtime_live_support._unique_non_empty_strings(uncertainty_flags, ["jin10_xnews_detail_source_gap"])
+            pending = _remove_string_flag(pending, "jin10_xnews_detail")
+            uncertainty_flags = _remove_string_flag(uncertainty_flags, "jin10_xnews_detail_enrich_pending")
+            if _provider_attempt_outcome_value(xnews_attempt) == ProviderAttemptOutcome.INSUFFICIENT.value:
+                uncertainty_flags = _unique_non_empty_strings(uncertainty_flags, ["jin10_xnews_detail_source_gap"])
 
     enriched_bundle["target_context"] = target_context
     enriched_bundle["enrich_pending"] = pending
@@ -805,16 +813,16 @@ def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[st
     enriched_bundle["provider_governance"] = {
         "jin10_public_macro": provider_governance_details("jin10_public_macro")
     }
-    enriched_bundle["source_providers"] = runtime_live_support._unique_non_empty_strings(
+    enriched_bundle["source_providers"] = _unique_non_empty_strings(
         enriched_bundle.get("source_providers"),
         ["jin10_public_macro"],
     )
-    enriched_bundle["attempted_providers"] = runtime_live_support._unique_non_empty_strings(
+    enriched_bundle["attempted_providers"] = _unique_non_empty_strings(
         enriched_bundle.get("attempted_providers"),
         ["jin10_public_macro"],
     )
 
-    return runtime_live_support.D16RuntimePayload(
+    return D16RuntimePayload(
         macro_bundle=enriched_bundle,
         provider_attempts=provider_attempts,
         source_providers=list(enriched_bundle.get("source_providers") or []),

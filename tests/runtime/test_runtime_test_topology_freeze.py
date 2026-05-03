@@ -46,7 +46,4 @@ def test_runtime_test_topology_freeze_rules_are_current() -> None:
             f"{path} gained non-frozen tests: {sorted(actual_names - frozen_names)}"
         )
 
-    assert seen_paths == {
-        "tests/runtime/test_orchestrator.py",
-        "tests/runtime/test_runtime_remediation.py",
-    }
+    assert seen_paths == {"tests/runtime/test_orchestrator.py"}

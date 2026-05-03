@@ -9,7 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from finance_data_collector.cli import app
-from finance_data_collector.dimensions import d16_external_context_runtime as d16_runtime_surface
+from finance_data_collector.dimensions import d16_external_context, d16_external_context_runtime as d16_runtime_surface
 from finance_data_collector.dimensions.d16_external_context import representative_d16_macro_bundle
 from finance_data_collector.dimensions.d17_global_regime_factor_board import representative_d17_global_inputs
 from finance_data_collector.enums import AssetType, Market
@@ -281,14 +281,6 @@ def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
             provider_attempts=[available_attempt("akshare", "AKShare D12 route executed")],
             source_providers=["akshare"],
         )
-
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", fake_d2_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d16_fast_context", fake_d16_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_d17_global_core", fake_d17_payload)
 
     monkeypatch.setattr(d1_quote_snapshot, "fetch_d1_runtime_payload", fake_d1_payload)
     monkeypatch.setattr(d2_price_window, "fetch_d2_runtime_payload", fake_d2_payload)
@@ -657,7 +649,7 @@ def test_cli_d16_read_and_explain_surface_enrich_pending_and_provider_governance
         )
 
     monkeypatch.setattr(
-        runtime_orchestrator,
+        d16_external_context,
         "fetch_d16_fast_context",
         lambda target_context: runtime_payloads.D16RuntimePayload(
             macro_bundle={
@@ -701,12 +693,12 @@ def test_cli_d16_read_and_explain_surface_enrich_pending_and_provider_governance
     read_payload = json.loads(read_result.stdout)
     explain_payload = json.loads(explain_result.stdout)
 
-    assert read_payload["preview"]["enrich_pending"] == ["jin10_jiedu"]
+    assert read_payload["preview"]["enrich_pending"] == ["jin10_jiedu", "jin10_xnews_detail"]
     assert (
         read_payload["preview"]["provider_governance"]["jin10_public_macro"]["activation_policy"]
         == "default_enabled"
     )
-    assert explain_payload["enrich_pending"] == ["jin10_jiedu"]
+    assert explain_payload["enrich_pending"] == ["jin10_jiedu", "jin10_xnews_detail"]
     assert (
         explain_payload["provider_governance"]["jin10_public_macro"]["activation_policy"]
         == "default_enabled"
@@ -728,7 +720,7 @@ def test_cli_enrich_runs_staged_d16_pass_for_existing_run(
         )
 
     monkeypatch.setattr(
-        runtime_orchestrator,
+        d16_external_context,
         "fetch_d16_fast_context",
         lambda target_context: runtime_payloads.D16RuntimePayload(
             macro_bundle={

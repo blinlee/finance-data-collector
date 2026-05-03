@@ -170,7 +170,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         canonical_output_kind=DimensionOutputKind.DIGEST_MARKDOWN_SIDECAR,
         cutover_state=DimensionCutoverState.LEGACY,
         migration_wave="substrate_only",
-        notes=["Authority surface reserves the slot even though the dedicated module is not yet present in this worktree."],
+        notes=["Registry still reserves the sentiment slot, but this worktree does not yet ship the dedicated D11 owner module."],
     ),
     DimensionRegistryEntry(
         dimension="D12",
@@ -190,7 +190,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         canonical_output_kind=DimensionOutputKind.STRUCTURED_JSON,
         cutover_state=DimensionCutoverState.LEGACY,
         migration_wave="substrate_only",
-        notes=["Authority surface reserves the dimension-owned slot; current runtime still persists D13 from orchestrator."],
+        notes=["Dimension-owned D13 owner now persists the canonical not_applicable artifact through the registry slot."],
     ),
     DimensionRegistryEntry(
         dimension="D14",

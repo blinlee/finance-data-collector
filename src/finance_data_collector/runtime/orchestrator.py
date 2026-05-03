@@ -8,32 +8,29 @@ import re
 import secrets
 from typing import Any
 
-from finance_data_collector.dimensions.d10_research_digest import build_d10, fetch_a_share_d10_runtime_payload
-from finance_data_collector.dimensions.d12_event_rule_metadata import build_d12, fetch_a_share_d12_runtime_payload
-from finance_data_collector.dimensions.d13_commodity_special import build_d13
+from finance_data_collector.dimensions.d10_research_digest import build_d10
+from finance_data_collector.dimensions.d12_event_rule_metadata import build_d12
 from finance_data_collector.dimensions.d14_index_benchmark import build_d14
 from finance_data_collector.dimensions.d15_convertible_linkage import build_d15
 from finance_data_collector.dimensions.d16_external_context import (
     build_d16,
     enrich_d16_fast_context,
-    fetch_d16_fast_context,
     rehydrate_d16_macro_bundle,
     representative_d16_macro_bundle,
 )
 from finance_data_collector.dimensions.d17_global_regime_factor_board import (
     build_d17,
     enrich_d17_global_core,
-    fetch_d17_global_core,
     rehydrate_d17_global_inputs,
     representative_d17_global_inputs,
 )
-from finance_data_collector.dimensions.d1_quote_snapshot import build_d1, fetch_d1_runtime_payload
-from finance_data_collector.dimensions.d2_price_window import build_d2, fetch_d2_runtime_payload
+from finance_data_collector.dimensions.d1_quote_snapshot import build_d1
+from finance_data_collector.dimensions.d2_price_window import build_d2
 from finance_data_collector.dimensions.d3_fundamentals import build_d3
 from finance_data_collector.dimensions.d4_valuation_ratios import build_d4
 from finance_data_collector.dimensions.d5_industry_board_concept import build_d5
 from finance_data_collector.dimensions.d6_fund_flow import build_d6
-from finance_data_collector.dimensions.d7_market_structure import build_d7, fetch_a_share_d7_runtime_payload
+from finance_data_collector.dimensions.d7_market_structure import build_d7
 from finance_data_collector.dimensions.d8_market_heat import build_d8
 from finance_data_collector.dimensions.d9_news_digest import build_d9
 from finance_data_collector.dimensions.contracts import DimensionExecutionTruth, DimensionOwnerContext, DimensionOutputKind
@@ -73,7 +70,7 @@ from finance_data_collector.providers.registry import resolve_runtime_routes
 from finance_data_collector.resolve.catalog import identity_registry_hints_for
 from finance_data_collector.resolve.normalizer import NormalizedTarget, normalize_target
 from finance_data_collector.runtime.explain import explain_identifier_resolution, explain_runtime_state, explain_status
-from finance_data_collector.runtime.live_support import (
+from finance_data_collector.runtime.support.governance import (
     runtime_governance_budget_targets,
     runtime_provider_budget_targets,
     runtime_profile_sink,
@@ -956,19 +953,6 @@ def _digest_dimension_record(
         ),
         locator_run_relative_path=sidecar.metadata.digest_ref,
         locator_format=ArtifactFormat.MARKDOWN,
-    )
-
-
-def _build_d13_artifact(
-    target_context: TargetContext,
-    *,
-    run_id: str,
-    as_of: datetime,
-) -> Any:
-    return build_d13(
-        target_context,
-        run_id=run_id,
-        as_of=as_of,
     )
 
 
