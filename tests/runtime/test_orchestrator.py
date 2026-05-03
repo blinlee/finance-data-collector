@@ -9,8 +9,8 @@ from finance_data_collector.dimensions.d16_external_context import build_d16, re
 from finance_data_collector.dimensions.d17_global_regime_factor_board import build_d17, representative_d17_global_inputs
 from finance_data_collector.enums import CoverageStatus, RuntimeMode
 from finance_data_collector.models.common import ProviderAttempt, ProviderAttemptOutcome, ProviderAttemptRouteRole
-from finance_data_collector.runtime import live_fetch
 from finance_data_collector.runtime.orchestrator import enrich_run, run_collection
+from finance_data_collector.runtime.support import payloads as runtime_payloads
 
 
 def _real_fetch_truth(provider: str) -> DimensionExecutionTruth:
@@ -94,7 +94,7 @@ def test_enrich_run_refreshes_dimension_owned_d16_d17(monkeypatch, tmp_path: Pat
         return DimensionOwnerResult(artifact=artifact, execution_truth=_real_fetch_truth("global_core_test"))
 
     def fake_d16_enrich(target_context, macro_bundle):
-        return live_fetch.D16RuntimePayload(
+        return runtime_payloads.D16RuntimePayload(
             macro_bundle={**macro_bundle, "enrich_pending": [], "source_providers": ["jin10_public_macro"]},
             provider_attempts=_real_fetch_truth("jin10_public_macro").provider_attempts,
             source_providers=["jin10_public_macro"],
@@ -104,7 +104,7 @@ def test_enrich_run_refreshes_dimension_owned_d16_d17(monkeypatch, tmp_path: Pat
         enriched = dict(global_inputs)
         enriched["derived_metrics"] = {"sync_deferred_blocks": []}
         enriched["uncertainty_flags"] = []
-        return live_fetch.D17RuntimePayload(
+        return runtime_payloads.D17RuntimePayload(
             global_inputs=enriched,
             provider_attempts=_real_fetch_truth("jin10_etf_flows").provider_attempts,
             source_providers=["global_core_test", "jin10_etf_flows"],

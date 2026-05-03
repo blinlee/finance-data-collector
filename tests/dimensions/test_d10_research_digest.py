@@ -10,7 +10,7 @@ from finance_data_collector.dimensions.base import DigestSourceBreakdown
 from finance_data_collector.dimensions.d10_research_digest import build_d10, fetch_a_share_d10_runtime_payload
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
 
 def test_d10_index_target_is_not_applicable(fake_index_target: TargetContext, as_of: datetime, tmp_path):
@@ -229,7 +229,7 @@ def test_d10_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     monkeypatch,
     fake_a_share_equity: TargetContext,
 ):
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     entries = [
         {
             "report_id": "rpt-001",
@@ -265,7 +265,7 @@ def test_d10_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     assert payload.uncertainty_flags == ["linked_d9_event_ids_unavailable"]
     assert payload.source_providers == ["akshare"]
     assert [attempt.provider for attempt in payload.provider_attempts] == ["akshare"]
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
 
 
 def test_d10_runtime_surface_maps_real_runtime_fields(

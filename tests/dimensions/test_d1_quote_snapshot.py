@@ -9,7 +9,7 @@ from finance_data_collector.dimensions.d1_quote_snapshot import (
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
 
 FULL_QUOTE = {
@@ -127,7 +127,7 @@ def test_d1_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     monkeypatch,
     fake_a_share_equity: TargetContext,
 ):
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     monkeypatch.setattr(dimension_module, "_now_iso", lambda: "2026-04-27T09:35:00+08:00")
     monkeypatch.setattr(dimension_module, "_resolve_cn_a_snapshot_trade_date", lambda _: "2026-04-27")
     monkeypatch.setattr(dimension_module, "_fetch_xq_individual_snapshot", lambda _: {"货币": "CNY"})
@@ -157,14 +157,14 @@ def test_d1_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     assert payload.meta["quote_source_family"] == "akshare.stock_bid_ask_em"
     assert payload.source_providers == ["akshare"]
     assert [attempt.provider for attempt in payload.provider_attempts] == ["akshare", "akshare"]
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
 
 
 def test_d1_runtime_entry_keeps_resolved_cn_a_trade_date_on_non_trading_day_fallback(
     monkeypatch,
     fake_a_share_equity: TargetContext,
 ):
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     monkeypatch.setattr(dimension_module, "_now_iso", lambda: "2026-05-02T11:05:00+08:00")
     monkeypatch.setattr(dimension_module, "_resolve_cn_a_snapshot_trade_date", lambda _: "2026-04-30")
     monkeypatch.setattr(dimension_module, "_fetch_xq_individual_snapshot", lambda _: {})
@@ -196,4 +196,4 @@ def test_d1_runtime_entry_keeps_resolved_cn_a_trade_date_on_non_trading_day_fall
 
     assert payload.quote["quote_timestamp"] == "2026-05-02T11:05:00+08:00"
     assert payload.quote["trade_date"] == "2026-04-30"
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()

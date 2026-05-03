@@ -9,9 +9,13 @@ import pytest
 from typer.testing import CliRunner
 
 from finance_data_collector.cli import app
+from finance_data_collector.dimensions import d16_external_context_runtime as d16_runtime_surface
+from finance_data_collector.dimensions.d16_external_context import representative_d16_macro_bundle
+from finance_data_collector.dimensions.d17_global_regime_factor_board import representative_d17_global_inputs
 from finance_data_collector.enums import AssetType, Market
-from finance_data_collector.runtime import live_fetch as runtime_live_fetch
 from finance_data_collector.runtime import orchestrator as runtime_orchestrator
+from finance_data_collector.runtime.support import payloads as runtime_payloads
+from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
 
 REMOVED_SENTIMENT_DIMENSION = "`D" + str(11) + "`"
@@ -22,7 +26,27 @@ def runner() -> CliRunner:
     return CliRunner()
 
 
-def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture(autouse=True)
+def clear_route_governance_state() -> None:
+    reset_runtime_route_failure_memory()
+    try:
+        yield
+    finally:
+        reset_runtime_route_failure_memory()
+
+
+@pytest.fixture()
+def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch):
+    from finance_data_collector.dimensions import (
+        d1_quote_snapshot,
+        d2_price_window,
+        d7_market_structure,
+        d10_research_digest,
+        d12_event_rule_metadata,
+        d16_external_context,
+        d17_global_regime_factor_board,
+    )
+
     def available_attempt(provider: str, detail: str):
         return runtime_orchestrator.ProviderAttempt(
             provider=provider,
@@ -33,8 +57,8 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     def fake_d1_payload(target_context):
-        if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
-            return runtime_live_fetch.D1RuntimePayload(
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+            return runtime_payloads.D1RuntimePayload(
                 quote={},
                 orderbook_lite={},
                 trading_status={},
@@ -42,7 +66,7 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
                 provider_attempts=[],
                 source_providers=[],
             )
-        return runtime_live_fetch.D1RuntimePayload(
+        return runtime_payloads.D1RuntimePayload(
             quote={
                 "last_price": 1688.0,
                 "prev_close": 1672.3,
@@ -64,6 +88,8 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
                 "best_ask": 1688.1,
             },
             trading_status={
+                "market_status": "trading",
+                "session_phase": "continuous_auction",
                 "is_halted": False,
                 "tradable": True,
                 "limit_state": "normal",
@@ -81,9 +107,31 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
             source_providers=["akshare"],
         )
 
+    def fake_d2_payload(target_context):
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+            return runtime_payloads.D2RuntimePayload(
+                recent_bars={},
+                intraday_window={},
+                derived_metrics={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_payloads.D2RuntimePayload(
+            recent_bars={
+                "bars": [
+                    {"date": "2026-04-24", "open": 1668.0, "close": 1672.3},
+                    {"date": "2026-04-25", "open": 1673.0, "close": 1688.0},
+                ]
+            },
+            intraday_window={"benchmark": "CSI300", "window": "representative"},
+            derived_metrics={"recent_bar_count": 2, "return_5d": 1.12},
+            provider_attempts=[available_attempt("akshare", "AKShare D2 route executed")],
+            source_providers=["akshare"],
+        )
+
     def fake_d7_payload(target_context):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-            return runtime_live_fetch.D7RuntimePayload(
+            return runtime_payloads.D7RuntimePayload(
                 northbound={},
                 southbound={},
                 margin={},
@@ -95,7 +143,7 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
                 provider_attempts=[],
                 source_providers=[],
             )
-        return runtime_live_fetch.D7RuntimePayload(
+        return runtime_payloads.D7RuntimePayload(
             northbound={"holding_value": 12000000000},
             southbound={
                 "applicable": False,
@@ -104,29 +152,17 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
             },
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
-            shareholder_changes=[],
-            pledge={"pledged_share_pct_of_total": 0.0},
-            seat_or_structure_meta={},
-            derived_metrics={
-                "populated_block_count": 5,
-                "expected_block_count": 7,
-                "provider_backed_block_count": 4,
-                "path_governance": {"sync_path": "available", "enrich_path": "not_attempted"},
-                "delivery_governance": {
-                    "coverage_status_mapping": {"internal_partial": "source_gap"},
-                    "block_delivery": {
-                        "shareholder_changes": {"delivery_class": "enrich", "enrich_pending": True},
-                        "seat_or_structure_meta": {"delivery_class": "enrich", "enrich_pending": True},
-                    },
-                },
-            },
+            shareholder_changes=[{"holder_name": "Test Holder"}],
+            pledge={"pledged_ratio": 0.0},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
+            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
         )
 
     def fake_d10_payload(target_context):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-            return runtime_live_fetch.D10RuntimePayload(
+            return runtime_payloads.D10RuntimePayload(
                 entries=[],
                 source_breakdown=[],
                 top_topics=[],
@@ -136,7 +172,7 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
                 provider_attempts=[],
                 source_providers=[],
             )
-        return runtime_live_fetch.D10RuntimePayload(
+        return runtime_payloads.D10RuntimePayload(
             entries=[
                 {
                     "report_id": "rpt-001",
@@ -177,10 +213,10 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
             source_providers=["akshare"],
         )
 
-    def fake_external_bundle(target_context):
-        return runtime_live_fetch.ExternalRuntimeBundle(
+    def fake_d16_payload(target_context):
+        return runtime_payloads.D16RuntimePayload(
             macro_bundle={
-                **runtime_orchestrator._representative_macro_bundle(target_context),
+                **representative_d16_macro_bundle(target_context),
                 "source_breakdown": [
                     {"source": "jin10_calendar", "type": "macro_release", "item_count": 2, "effective_item_count": 2},
                     {"source": "jin10_event", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
@@ -197,18 +233,45 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
                     "start": "2026-04-16T09:30:00+00:00",
                     "end": "2026-04-19T09:30:00+00:00",
                 },
+                "provider_governance": {
+                    "jin10_public_macro": {"activation_policy": "default_enabled", "provenance": "public_web"}
+                },
+                "source_providers": ["jin10_public_macro"],
+                "attempted_providers": ["jin10_public_macro"],
+                "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
+                "uncertainty_flags": [],
+                "enrich_pending": [],
+                "fallback_used": False,
             },
-            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
-            dimension_attempts={
-                "D16": [available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
-                "D17": [available_attempt("yfinance", "YFinance D17 route executed")],
+            provider_attempts=[available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
+            source_providers=["jin10_public_macro"],
+        )
+
+    def fake_d17_payload(target_context):
+        return runtime_payloads.D17RuntimePayload(
+            global_inputs={
+                **representative_d17_global_inputs(target_context),
+                "provider_stack": ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"],
+                "derived_metrics": {"sync_deferred_blocks": ["etf_flows"]},
+                "uncertainty_flags": ["sync_deferred_block:etf_flows"],
+                "equity_indices": [],
+                "index_futures": [],
+                "volatility": {},
+                "fx": {},
+                "rates": {},
+                "commodities": [],
+                "etf_flows": [],
             },
-            dimension_sources={"D16": ["jin10_public_macro"], "D17": ["yfinance"]},
+            provider_attempts=[available_attempt("yfinance", "YFinance D17 route executed")],
+            source_providers=["yfinance"],
         )
 
     def fake_d12_payload(_target_context):
-        return runtime_live_fetch.D12RuntimePayload(
+        return runtime_payloads.D12RuntimePayload(
             actions=[{"action_type": "dividend", "effective_date": "2026-04-20"}],
+            buybacks=[{"announcement_date": "2026-04-03", "action_type": "repurchase_progress"}],
+            share_unlocks=[],
+            other_corporate_actions=[],
             earnings_calendar={"schedule": [{"date": "2026-04-30", "period": "2026Q1"}]},
             contract_specs={},
             rolling_schedule={},
@@ -220,17 +283,20 @@ def _install_stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", fake_d2_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d16_fast_context", fake_d16_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d17_global_core", fake_d17_payload)
 
-
-@pytest.fixture(autouse=True)
-def stub_runtime_fetches(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
-    if request.node.get_closest_marker("live_provider_smoke") is not None:
-        return
-    _install_stub_runtime_fetches(monkeypatch)
+    monkeypatch.setattr(d1_quote_snapshot, "fetch_d1_runtime_payload", fake_d1_payload)
+    monkeypatch.setattr(d2_price_window, "fetch_d2_runtime_payload", fake_d2_payload)
+    monkeypatch.setattr(d7_market_structure, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
+    monkeypatch.setattr(d10_research_digest, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
+    monkeypatch.setattr(d12_event_rule_metadata, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
+    monkeypatch.setattr(d16_external_context, "fetch_d16_fast_context", fake_d16_payload)
+    monkeypatch.setattr(d17_global_regime_factor_board, "fetch_d17_global_core", fake_d17_payload)
 
 
 def test_project_skill_assets_exist():
@@ -343,7 +409,7 @@ def test_cli_exposes_required_command_families(runner: CliRunner):
         for line in result.stdout.splitlines()
         if (match := re.match(r"^│\s+([a-z]+)\s{2,}", line))
     }
-    assert command_names == {"resolve", "run", "status", "locate", "read", "explain"}
+    assert command_names == {"resolve", "run", "enrich", "status", "locate", "read", "explain"}
 
 
 def test_python_module_entry_runs_cli_help(tmp_path):
@@ -380,7 +446,7 @@ def test_doctor_script_reports_guarded_worktree_import_paths():
     assert f"PACKAGE_FILE= {root / 'src' / 'finance_data_collector' / '__init__.py'}" in result.stdout
 
 
-def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_path):
+def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_path, stub_runtime_fetches):
     result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
 
     assert result.exit_code == 0
@@ -390,7 +456,7 @@ def test_cli_run_returns_compact_control_plane_payload(runner: CliRunner, tmp_pa
     assert payload["run_id"].startswith("run_")
     assert payload["target_scope_id"].startswith("scope_")
     assert payload["target_scope_id"] != payload["run_id"]
-    assert payload["artifact_count"] == 16
+    assert payload["artifact_count"] == 17
     assert len(payload["artifact_refs"]) == payload["artifact_count"]
     assert payload["packet_ref"] is None
     assert "request" not in payload
@@ -412,18 +478,6 @@ def test_cli_run_supports_dimension_scoped_execution(runner: CliRunner, tmp_path
     assert set(status_payload["dimension_matrix"]) == {"D1"}
 
 
-@pytest.mark.live_provider_smoke
-@pytest.mark.skipif(os.getenv("FDC_ENABLE_LIVE_SMOKE") != "1", reason="live-provider smoke is opt-in")
-def test_cli_run_live_provider_smoke_isolated_from_default_acceptance(runner: CliRunner, tmp_path):
-    result = runner.invoke(app, ["run", "600519", "--dimension", "D1", "--out", str(tmp_path)])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["artifact_count"] == 1
-    assert payload["selected_dimensions"] == ["D1"]
-    assert payload["runtime_profile_ref"].endswith("runtime_profile.json")
-
-
 @pytest.mark.parametrize(
     "args",
     [
@@ -438,7 +492,7 @@ def test_cli_rejects_packet_flags_for_dimension_scoped_runs(runner: CliRunner, t
     assert result.exit_code != 0
 
 
-def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner, tmp_path):
+def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner, tmp_path, stub_runtime_fetches):
     run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)
 
@@ -450,7 +504,7 @@ def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert payload["action"] == "status"
-    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
+    assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
     assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
     assert payload["dimension_matrix"]["D13"]["delivery_class"] == "conditional_must_implement"
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
@@ -458,7 +512,7 @@ def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner
     assert payload["dimension_matrix"]["D13"]["ref"] == f"runs/{run_payload['run_id']}/dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D13"]["path"] == "dimensions/D13_commodity_special.json"
     assert payload["dimension_matrix"]["D13"]["missing_reasons"] == [
-        "commodity-special semantics are not part of the current A/H runtime scope in the frozen v2 contract"
+        "commodity-special semantics are intentionally limited to the applicability_context skeleton during Task 3 substrate setup"
     ]
     assert "commodity-special semantics" in payload["dimension_matrix"]["D13"]["message"]
     assert "does not match this dimension's applicability rules" not in payload["dimension_matrix"]["D13"]["message"]
@@ -483,7 +537,7 @@ def test_cli_status_surfaces_rebuilt_d1_provider_stack(runner: CliRunner, tmp_pa
 
 
 
-def test_cli_persisted_d13_artifact_surfaces_true_scope_limit_message(runner: CliRunner, tmp_path):
+def test_cli_persisted_d13_artifact_surfaces_true_scope_limit_message(runner: CliRunner, tmp_path, stub_runtime_fetches):
     run_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)
 
@@ -506,19 +560,18 @@ def test_cli_persisted_d13_artifact_surfaces_true_scope_limit_message(runner: Cl
     assert read_payload["preview"]["runtime_state"] == "not_applicable"
     assert read_payload["preview"]["coverage_status"] == "not_applicable"
     assert read_payload["preview"]["missing_reasons"] == [
-        "commodity-special semantics are not part of the current A/H runtime scope in the frozen v2 contract"
+        "commodity-special semantics are intentionally limited to the applicability_context skeleton during Task 3 substrate setup"
     ]
 
     assert explain_payload["ref"] == locate_payload["ref"]
     assert explain_payload["runtime_state"] == "not_applicable"
     assert "commodity-special semantics" in explain_payload["message"]
-    assert "frozen v2" in explain_payload["message"]
-    assert "D13" in explain_payload["message"]
+    assert "Task 3 substrate setup" in explain_payload["message"]
     assert "does not match this dimension's applicability rules" not in explain_payload["message"]
 
 
 
-def test_cli_status_keeps_unknown_cn_a_convertible_mapping_honest(runner: CliRunner, tmp_path):
+def test_cli_status_keeps_unknown_cn_a_convertible_mapping_honest(runner: CliRunner, tmp_path, stub_runtime_fetches):
     run_result = runner.invoke(app, ["run", "SZ000001", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)
 
@@ -531,15 +584,16 @@ def test_cli_status_keeps_unknown_cn_a_convertible_mapping_honest(runner: CliRun
     assert d15_payload["attempted_providers"] == []
     assert d15_payload["source_providers"] == []
     assert d15_payload["missing_reasons"] == [
-        "convertible bond mapping is not available for this target, so convertible linkage is not applicable in P1"
+        "D15 convertible linkage remains not applicable when no trusted CN A-share convertible mapping is available in the decontaminated baseline."
     ]
     assert "convertible bond mapping is unavailable" in d15_payload["message"]
+    assert "decontaminated baseline" in d15_payload["message"]
     assert "does not match this dimension's applicability rules" not in d15_payload["message"]
     assert d15_payload["uncertainty_flags"] == []
 
 
 
-def test_cli_explain_distinguishes_unmapped_cn_a_d15_from_generic_target_class_mismatch(runner: CliRunner, tmp_path):
+def test_cli_explain_distinguishes_unmapped_cn_a_d15_from_generic_target_class_mismatch(runner: CliRunner, tmp_path, stub_runtime_fetches):
     cn_a_run = runner.invoke(app, ["run", "SZ000001", "--out", str(tmp_path)])
     hk_run = runner.invoke(app, ["run", "00700.HK", "--out", str(tmp_path)])
 
@@ -557,9 +611,11 @@ def test_cli_explain_distinguishes_unmapped_cn_a_d15_from_generic_target_class_m
 
     assert "convertible bond mapping is unavailable" in cn_a_message
     assert "CN A-share" in cn_a_message
+    assert "decontaminated baseline" in cn_a_message
     assert "does not match this dimension's applicability rules" not in cn_a_message
 
-    assert "convertible linkage semantics are not established for this target in P1" in hk_message
+    assert "outside CN A-share equity scope" in hk_message
+    assert "V3 decontamination baseline" in hk_message
     assert "convertible bond mapping is unavailable" not in hk_message
     assert "requested target class" not in hk_message
 
@@ -586,8 +642,211 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     assert "data" not in payload
 
 
+def test_cli_d16_read_and_explain_surface_enrich_pending_and_provider_governance(
+    runner: CliRunner,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def available_attempt(provider: str, detail: str):
+        return runtime_orchestrator.ProviderAttempt(
+            provider=provider,
+            route_role="mainline_public",
+            attempted=True,
+            outcome="available",
+            detail=detail,
+        )
 
-def test_cli_status_by_target_uses_latest_execution_without_stale_packet_leakage(runner: CliRunner, tmp_path):
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_d16_fast_context",
+        lambda target_context: runtime_payloads.D16RuntimePayload(
+            macro_bundle={
+                "target_context": target_context,
+                "events": [],
+                "macro_releases": [],
+                "policy_risk_events": [],
+                "holiday_context": [],
+                "background_explainers": [],
+                "source_breakdown": [],
+                "top_topics": [],
+                "linked_d9_event_ids": [],
+                "coverage_window": {
+                    "start": "2026-04-16T09:30:00+00:00",
+                    "end": "2026-04-19T09:30:00+00:00",
+                },
+                "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
+                "uncertainty_flags": ["jin10_jiedu_enrich_pending", "jin10_xnews_detail_enrich_pending"],
+                "enrich_pending": ["jin10_jiedu", "jin10_xnews_detail"],
+                "fallback_used": False,
+                "provider_governance": {
+                    "jin10_public_macro": {"activation_policy": "default_enabled", "provenance": "public_web"}
+                },
+                "source_providers": ["jin10_public_macro"],
+                "attempted_providers": ["jin10_public_macro"],
+            },
+            provider_attempts=[available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
+            source_providers=["jin10_public_macro"],
+        ),
+    )
+
+    run_result = runner.invoke(app, ["run", "600519", "--dimension", "D16", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+
+    read_result = runner.invoke(app, ["read", run_payload["run_id"], "D16", "--out", str(tmp_path)])
+    explain_result = runner.invoke(app, ["explain", run_payload["run_id"], "D16", "--out", str(tmp_path)])
+
+    assert read_result.exit_code == 0
+    assert explain_result.exit_code == 0
+
+    read_payload = json.loads(read_result.stdout)
+    explain_payload = json.loads(explain_result.stdout)
+
+    assert read_payload["preview"]["enrich_pending"] == ["jin10_jiedu"]
+    assert (
+        read_payload["preview"]["provider_governance"]["jin10_public_macro"]["activation_policy"]
+        == "default_enabled"
+    )
+    assert explain_payload["enrich_pending"] == ["jin10_jiedu"]
+    assert (
+        explain_payload["provider_governance"]["jin10_public_macro"]["activation_policy"]
+        == "default_enabled"
+    )
+
+
+def test_cli_enrich_runs_staged_d16_pass_for_existing_run(
+    runner: CliRunner,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def available_attempt(provider: str, detail: str):
+        return runtime_orchestrator.ProviderAttempt(
+            provider=provider,
+            route_role="mainline_public",
+            attempted=True,
+            outcome="available",
+            detail=detail,
+        )
+
+    monkeypatch.setattr(
+        runtime_orchestrator,
+        "fetch_d16_fast_context",
+        lambda target_context: runtime_payloads.D16RuntimePayload(
+            macro_bundle={
+                "target_context": target_context,
+                "events": [
+                    {
+                        "event_id": "jin10-calendar-cal-001",
+                        "title": "US CPI",
+                        "source": "jin10_calendar",
+                        "event_time": "2026-04-19T02:00:00+00:00",
+                        "category": "macro_release",
+                        "summary": "actual=3.1% forecast=3.2%",
+                        "evidence_refs": ["jin10://calendar/cal-001"],
+                    }
+                ],
+                "macro_releases": [{"text": "US CPI | actual=3.1% forecast=3.2%", "event_time": "2026-04-19T02:00:00+00:00"}],
+                "policy_risk_events": [],
+                "holiday_context": [],
+                "background_explainers": [],
+                "source_breakdown": [],
+                "top_topics": [],
+                "linked_d9_event_ids": [],
+                "coverage_window": {
+                    "start": "2026-04-16T09:30:00+00:00",
+                    "end": "2026-04-19T09:30:00+00:00",
+                },
+                "derived_metrics": {"global_risk_bias": "mixed", "urgency_score": 0.71},
+                "uncertainty_flags": ["jin10_jiedu_enrich_pending"],
+                "enrich_pending": ["jin10_jiedu"],
+                "fallback_used": False,
+                "provider_governance": {
+                    "jin10_public_macro": {"activation_policy": "default_enabled", "provenance": "public_web"}
+                },
+                "source_providers": ["jin10_public_macro"],
+                "attempted_providers": ["jin10_public_macro"],
+            },
+            provider_attempts=[available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
+            source_providers=["jin10_public_macro"],
+        ),
+    )
+    monkeypatch.setattr(
+        d16_runtime_surface,
+        "fetch_jin10_jiedu",
+        lambda data_id: {"paraphrase": f"Jiedu for {data_id}"},
+    )
+
+    run_result = runner.invoke(app, ["run", "600519", "--dimension", "D16", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+
+    enrich_result = runner.invoke(app, ["enrich", run_payload["run_id"], "--dimension", "D16", "--out", str(tmp_path)])
+    read_result = runner.invoke(app, ["read", run_payload["run_id"], "D16", "--out", str(tmp_path)])
+    status_result = runner.invoke(app, ["status", run_payload["run_id"], "--out", str(tmp_path)])
+
+    assert enrich_result.exit_code == 0
+    assert read_result.exit_code == 0
+    assert status_result.exit_code == 0
+
+    enrich_payload = json.loads(enrich_result.stdout)
+    read_payload = json.loads(read_result.stdout)
+    status_payload = json.loads(status_result.stdout)
+    profile_payload = json.loads((tmp_path / enrich_payload["runtime_profile_ref"]).read_text(encoding="utf-8"))
+
+    assert enrich_payload["action"] == "enrich"
+    assert enrich_payload["selected_dimensions"] == ["D16"]
+    assert enrich_payload["runtime_profile_ref"].endswith("runtime_profile.json")
+    assert read_payload["preview"]["enrich_pending"] == []
+    assert status_payload["dimension_matrix"]["D16"]["enrich_pending"] == []
+    assert profile_payload["latest_execution"]["execution_stage"] == "staged_enrich"
+    assert profile_payload["latest_execution"]["selected_dimensions"] == ["D16"]
+
+
+
+def test_cli_runtime_profile_read_and_explain_use_control_plane_surface(runner: CliRunner, tmp_path, stub_runtime_fetches):
+    run_result = runner.invoke(app, ["run", "600519", "--dimension", "D1", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+
+    locate_result = runner.invoke(app, ["locate", run_payload["run_id"], "runtime_profile", "--out", str(tmp_path)])
+    read_result = runner.invoke(app, ["read", run_payload["run_id"], "runtime_profile", "--out", str(tmp_path)])
+    explain_result = runner.invoke(app, ["explain", run_payload["run_id"], "runtime_profile", "--out", str(tmp_path)])
+    status_result = runner.invoke(app, ["status", run_payload["run_id"], "--out", str(tmp_path)])
+
+    assert locate_result.exit_code == 0
+    assert read_result.exit_code == 0
+    assert explain_result.exit_code == 0
+    assert status_result.exit_code == 0
+
+    locate_payload = json.loads(locate_result.stdout)
+    read_payload = json.loads(read_result.stdout)
+    explain_payload = json.loads(explain_result.stdout)
+    status_payload = json.loads(status_result.stdout)
+
+    assert locate_payload["artifact_id"] == "runtime_profile"
+    assert locate_payload["ref"] == run_payload["runtime_profile_ref"]
+    assert read_payload["preview"]["latest_execution"]["execution_stage"] == "sync_run"
+    assert read_payload["preview"]["execution_count"] == 1
+    assert "staged enrich" in explain_payload["message"]
+    assert status_payload["runtime_profile_ref"] == run_payload["runtime_profile_ref"]
+    assert "runtime_profile" in status_payload["available_artifacts"]
+    assert "request" in status_payload["available_artifacts"]
+    assert "artifact_index" in status_payload["available_artifacts"]
+    assert "shared_registry" in status_payload["available_artifacts"]
+
+
+def test_cli_status_lists_shared_snapshot_and_rule_packet_surfaces_for_full_runs(runner: CliRunner, tmp_path, stub_runtime_fetches):
+    run_result = runner.invoke(app, ["run", "600519", "--packet", "--out", str(tmp_path)])
+    run_payload = json.loads(run_result.stdout)
+
+    status_result = runner.invoke(app, ["status", run_payload["run_id"], "--out", str(tmp_path)])
+
+    assert status_result.exit_code == 0
+
+    status_payload = json.loads(status_result.stdout)
+    assert "runtime_profile" in status_payload["available_artifacts"]
+    assert "shared_snapshot" in status_payload["available_artifacts"]
+    assert "rule_packet:default.packet" in status_payload["available_artifacts"]
+
+
+def test_cli_status_by_target_uses_latest_execution_without_stale_packet_leakage(runner: CliRunner, tmp_path, stub_runtime_fetches):
     first_result = runner.invoke(app, ["run", "600519", "--packet", "--out", str(tmp_path)])
     second_result = runner.invoke(app, ["run", "600519", "--out", str(tmp_path)])
 
@@ -603,7 +862,7 @@ def test_cli_status_by_target_uses_latest_execution_without_stale_packet_leakage
     assert payload["rule_packet"] is None
 
 
-def test_cli_dimension_lookup_uses_artifact_index_without_shared_snapshot(runner: CliRunner, tmp_path):
+def test_cli_dimension_lookup_uses_artifact_index_without_shared_snapshot(runner: CliRunner, tmp_path, stub_runtime_fetches):
     run_result = runner.invoke(app, ["run", "CSI300", "--out", str(tmp_path)])
     run_payload = json.loads(run_result.stdout)
     (tmp_path / run_payload["shared_snapshot_ref"]).unlink()

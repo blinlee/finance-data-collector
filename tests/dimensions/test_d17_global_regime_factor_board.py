@@ -680,11 +680,11 @@ def test_d17_dimension_owned_fetch_entrypoint_preserves_deferred_etf_visibility(
     monkeypatch: pytest.MonkeyPatch,
     fake_target_context: TargetContext,
 ) -> None:
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     monkeypatch.setattr(
-        runtime_live_fetch,
+        runtime_surface,
         "_fetch_yfinance_bundle",
         lambda: {
             "equity_indices": [{
@@ -700,7 +700,7 @@ def test_d17_dimension_owned_fetch_entrypoint_preserves_deferred_etf_visibility(
         },
     )
     monkeypatch.setattr(
-        runtime_live_fetch,
+        runtime_surface,
         "_fetch_fred_bundle",
         lambda: {
             "equity_indices": [],
@@ -710,7 +710,7 @@ def test_d17_dimension_owned_fetch_entrypoint_preserves_deferred_etf_visibility(
         },
     )
     monkeypatch.setattr(
-        runtime_live_fetch,
+        runtime_surface,
         "_fetch_akshare_bundle",
         lambda: {
             "equity_indices": [],
@@ -720,7 +720,7 @@ def test_d17_dimension_owned_fetch_entrypoint_preserves_deferred_etf_visibility(
         },
     )
     monkeypatch.setattr(
-        runtime_live_fetch,
+        runtime_surface,
         "_fetch_jin10_etf_bundle",
         lambda: pytest.fail("sync D17 ETF flow fetch should not run"),
     )
@@ -769,9 +769,9 @@ def test_d17_dimension_owned_enrich_entrypoint_executes_staged_etf_flow_fetch(
     monkeypatch: pytest.MonkeyPatch,
     fake_target_context: TargetContext,
 ) -> None:
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     global_inputs = {
         "target_context": fake_target_context,
         "equity_indices": [],
@@ -786,7 +786,7 @@ def test_d17_dimension_owned_enrich_entrypoint_executes_staged_etf_flow_fetch(
         "uncertainty_flags": ["sync_deferred_block:etf_flows"],
     }
     monkeypatch.setattr(
-        runtime_live_fetch,
+        runtime_surface,
         "_fetch_jin10_etf_bundle",
         lambda: {
             "etf_flows": [{

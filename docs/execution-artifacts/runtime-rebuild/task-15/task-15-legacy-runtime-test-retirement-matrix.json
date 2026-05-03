@@ -1,7 +1,7 @@
 {
   "task": "task-15",
-  "updated_at": "2026-05-03T10:58:00+08:00",
-  "summary": "Runtime semantic ownership now lives in dimension-owned suites; runtime retains only thin integration and compatibility coverage.",
+  "updated_at": "2026-05-03T15:40:00+08:00",
+  "summary": "Runtime semantic ownership remains in dimension-owned suites; legacy runtime forwarder coverage is fully retired after physical deletion.",
   "findings": {
     "retired": [
       {
@@ -45,16 +45,19 @@
           "tests/providers/test_governance.py"
         ],
         "reason": "D1 quote-snapshot fallback truth and route contract no longer need a runtime semantic suite."
-      }
-    ],
-    "shrunk": [
+      },
       {
         "path": "tests/runtime/test_runtime_remediation.py",
-        "status": "thin_forwarder_suite",
-        "retained_scope": [
-          "live_fetch compatibility forwarders delegate to dimension runtime surfaces"
-        ]
-      },
+        "status": "deleted",
+        "replacement": [
+          "tests/runtime/test_runtime_rebuild_final_audit.py",
+          "tests/dimensions/test_d16_external_context.py",
+          "tests/dimensions/test_d17_global_regime_factor_board.py"
+        ],
+        "reason": "Forwarder-only coverage retired together with the physical deletion of runtime/live_fetch.py."
+      }
+    ],
+    "retained": [
       {
         "path": "tests/runtime/test_orchestrator.py",
         "status": "thin_integration_suite",

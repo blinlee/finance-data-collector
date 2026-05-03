@@ -17,9 +17,10 @@ from finance_data_collector.dimensions.d7_market_structure import (
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
-from finance_data_collector.runtime import live_fetch as runtime_live_fetch
 from finance_data_collector.runtime import orchestrator as runtime_orchestrator
 from finance_data_collector.runtime.orchestrator import run_collection, status_for_run
+from finance_data_collector.runtime.support import payloads as runtime_payloads
+from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
 
 def test_d7_public_adapter_stub_is_explicit(fake_a_share_equity: TargetContext, as_of: datetime):
@@ -200,7 +201,7 @@ def test_d7_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     monkeypatch,
     fake_a_share_equity: TargetContext,
 ):
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     monkeypatch.setattr(runtime_surface, "_fetch_a_share_northbound", lambda _: {"holding_value": 12000000000})
     monkeypatch.setattr(runtime_surface, "_fetch_a_share_margin", lambda _: {"financing_balance": 2800000000})
     monkeypatch.setattr(
@@ -235,7 +236,7 @@ def test_d7_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     assert payload.derived_metrics["provider_backed_block_count"] == 6
     assert payload.source_providers == ["akshare"]
     assert [attempt.provider for attempt in payload.provider_attempts] == ["akshare"] * 5
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
 
 
 def test_d7_dimension_scoped_run_restores_real_fetch_payload_for_a_share_equity(
@@ -253,7 +254,7 @@ def test_d7_dimension_scoped_run_restores_real_fetch_payload_for_a_share_equity(
     monkeypatch.setattr(
         dimension_module,
         "fetch_a_share_d7_runtime_payload",
-        lambda _target_context: runtime_live_fetch.D7RuntimePayload(
+        lambda _target_context: runtime_payloads.D7RuntimePayload(
             northbound={"holding_value": 12000000000},
             southbound={
                 "applicable": False,

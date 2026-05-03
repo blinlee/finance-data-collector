@@ -8,7 +8,7 @@ from finance_data_collector.dimensions.d2_price_window import (
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
 
 FULL_RECENT_BARS = {
@@ -166,7 +166,7 @@ def test_d2_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
 ):
     from finance_data_collector.dimensions import d2_price_window_runtime as runtime_surface
 
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     monkeypatch.setattr(runtime_surface, "_fetch_akshare_cn_a_daily_price_window", lambda _: FULL_RECENT_BARS)
     monkeypatch.setattr(runtime_surface, "_fetch_akshare_cn_a_intraday_price_window", lambda _: FULL_INTRADAY_WINDOW)
 
@@ -177,4 +177,4 @@ def test_d2_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     assert payload.derived_metrics == runtime_surface._price_window_metrics(FULL_RECENT_BARS["bars"])
     assert payload.source_providers == ["akshare"]
     assert [attempt.provider for attempt in payload.provider_attempts] == ["akshare", "akshare"]
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()

@@ -210,10 +210,10 @@ def test_d12_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
     monkeypatch: pytest.MonkeyPatch,
     fake_a_share_equity: TargetContext,
 ) -> None:
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
     from finance_data_collector.dimensions import d12_event_rule_metadata_runtime as runtime_surface
+    from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     monkeypatch.setattr(
         runtime_surface,
         "_fetch_a_share_actions",

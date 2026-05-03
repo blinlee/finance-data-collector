@@ -18,8 +18,7 @@ import os
 from finance_data_collector.dev_guard import emit_import_guard_report
 emit_import_guard_report(
     "finance_data_collector",
-    os.environ["FDC_PROJECT_ROOT"],
-    extra_modules=("finance_data_collector.runtime.live_fetch",),
+    os.environ["FDC_PROJECT_ROOT"]
 )
 PY
 "$VENV_PY" -m pip show finance-data-collector || true

@@ -16,9 +16,10 @@ from finance_data_collector.dimensions.d16_external_context import (
 )
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime import live_fetch as runtime_live_fetch
 from finance_data_collector.runtime import orchestrator as runtime_orchestrator
 from finance_data_collector.runtime.orchestrator import run_collection
+from finance_data_collector.runtime.support import payloads as runtime_payloads
+from finance_data_collector.runtime.support.governance import reset_runtime_route_failure_memory
 
 
 @pytest.fixture
@@ -429,9 +430,7 @@ def test_d16_dimension_owned_fetch_entrypoint_preserves_macro_bundle_contract(
     monkeypatch: pytest.MonkeyPatch,
     fake_target_context: TargetContext,
 ) -> None:
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
-
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     recent_time = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     macro_bundle = {
         "target_context": fake_target_context,
@@ -552,7 +551,7 @@ def test_d16_dimension_scoped_run_filters_entries_to_coverage_window_before_sect
     monkeypatch.setattr(
         dimension_module,
         "fetch_d16_fast_context",
-        lambda target_context: runtime_live_fetch.D16RuntimePayload(
+        lambda target_context: runtime_payloads.D16RuntimePayload(
             macro_bundle={
                 "target_context": target_context,
                 "events": [
@@ -611,7 +610,7 @@ def test_d16_dimension_scoped_run_persists_route_breakdown_topics_and_window(
     monkeypatch.setattr(
         dimension_module,
         "fetch_d16_fast_context",
-        lambda target_context: runtime_live_fetch.D16RuntimePayload(
+        lambda target_context: runtime_payloads.D16RuntimePayload(
             macro_bundle={
                 "target_context": target_context,
                 "events": [
@@ -691,7 +690,7 @@ def test_d16_dimension_owned_enrich_entrypoint_preserves_pending_semantics(
     monkeypatch: pytest.MonkeyPatch,
     fake_target_context: TargetContext,
 ) -> None:
-    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    reset_runtime_route_failure_memory()
     recent_time = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     macro_bundle = {
         "target_context": fake_target_context,

@@ -66,7 +66,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         migration_wave="live_wave",
         notes=[
             "Task 4 cutover: orchestrator now routes D1 fetch/build through the dimension module.",
-            "Thin provider helper support remains in runtime.live_fetch behind the dimension-owned entrypoint bridge.",
+            "Shared quote/governance helpers now live under runtime support surfaces; no legacy runtime bridge remains.",
         ],
     ),
     DimensionRegistryEntry(
@@ -79,7 +79,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         migration_wave="live_wave",
         notes=[
             "Task 5 cutover: orchestrator now routes D2 fetch/build through the dimension module.",
-            "Thin price-window helper support remains in runtime.live_fetch behind the dimension-owned entrypoint bridge.",
+            "Price-window helpers now hang off dimension runtime + runtime support surfaces; no legacy runtime bridge remains.",
         ],
     ),
     DimensionRegistryEntry(
@@ -128,7 +128,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         migration_wave="live_wave",
         notes=[
             "Task 6 cutover: orchestrator now routes D7 fetch/build through the dimension module.",
-            "Thin market-structure helper support remains in runtime.live_fetch behind the dimension-owned entrypoint bridge.",
+            "Market-structure helpers now hang off dimension runtime + runtime support surfaces; no legacy runtime bridge remains.",
         ],
     ),
     DimensionRegistryEntry(
@@ -159,7 +159,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         migration_wave="live_wave",
         notes=[
             "Task 7 cutover: orchestrator now routes D10 fetch/build through the dimension module.",
-            "Thin research-entry helper support remains in runtime.live_fetch behind the dimension-owned entrypoint bridge.",
+            "Research-entry helpers now hang off dimension runtime + runtime support surfaces; no legacy runtime bridge remains.",
         ],
     ),
     DimensionRegistryEntry(
@@ -180,7 +180,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         canonical_output_kind=DimensionOutputKind.STRUCTURED_JSON,
         cutover_state=DimensionCutoverState.CANONICAL_NEW,
         migration_wave="live_wave",
-        notes=["Task 8 moved the D12 runtime entrypoint into the dimension module; runtime.live_fetch keeps only a bounded compatibility shim."],
+        notes=["Task 8 moved the D12 runtime entrypoint into the dimension module; legacy runtime bridge is now physically retired."],
     ),
     DimensionRegistryEntry(
         dimension="D13",
@@ -218,7 +218,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         canonical_output_kind=DimensionOutputKind.DIGEST_MARKDOWN_SIDECAR,
         cutover_state=DimensionCutoverState.CANONICAL_NEW,
         migration_wave="live_wave",
-        notes=["Task 9 moved the D16 runtime entrypoints into the dimension module; runtime.live_fetch keeps only bounded compatibility shims for fetch/enrich."],
+        notes=["Task 9 moved the D16 runtime entrypoints into the dimension module; legacy runtime bridge is now physically retired."],
     ),
     DimensionRegistryEntry(
         dimension="D17",
@@ -228,7 +228,7 @@ DIMENSION_REGISTRY: tuple[DimensionRegistryEntry, ...] = (
         canonical_output_kind=DimensionOutputKind.STRUCTURED_JSON,
         cutover_state=DimensionCutoverState.CANONICAL_NEW,
         migration_wave="live_wave",
-        notes=["Task 10 moved the D17 runtime entrypoints into the dimension module; runtime.live_fetch keeps only bounded compatibility shims for fetch/enrich."],
+        notes=["Task 10 moved the D17 runtime entrypoints into the dimension module; legacy runtime bridge is now physically retired."],
     ),
 )
 

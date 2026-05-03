@@ -3,14 +3,17 @@ from datetime import datetime, timezone
 
 import pytest
 
+from finance_data_collector.dimensions import d16_external_context_runtime as d16_runtime_surface
+from finance_data_collector.dimensions.d16_external_context import representative_d16_macro_bundle
+from finance_data_collector.dimensions.d17_global_regime_factor_board import representative_d17_global_inputs
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.ah_public import build_ah_public_route
 from finance_data_collector.providers.governance import build_provider_attempts_from_routes, derive_runtime_state
 from finance_data_collector.providers.registry import resolve_runtime_routes
-from finance_data_collector.runtime import live_fetch as runtime_live_fetch
 from finance_data_collector.runtime import orchestrator as runtime_orchestrator
 from finance_data_collector.runtime.orchestrator import run_collection, status_for_run
+from finance_data_collector.runtime.support import payloads as runtime_payloads
 
 
 REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
@@ -18,6 +21,16 @@ REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
 
 @pytest.fixture(autouse=True)
 def stub_runtime_fetches(monkeypatch):
+    from finance_data_collector.dimensions import (
+        d1_quote_snapshot,
+        d2_price_window,
+        d7_market_structure,
+        d10_research_digest,
+        d12_event_rule_metadata,
+        d16_external_context,
+        d17_global_regime_factor_board,
+    )
+
     def available_attempt(provider: str, detail: str):
         return runtime_orchestrator.ProviderAttempt(
             provider=provider,
@@ -28,8 +41,8 @@ def stub_runtime_fetches(monkeypatch):
         )
 
     def fake_d1_payload(target_context):
-        if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
-            return runtime_live_fetch.D1RuntimePayload(
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+            return runtime_payloads.D1RuntimePayload(
                 quote={},
                 orderbook_lite={},
                 trading_status={},
@@ -37,7 +50,7 @@ def stub_runtime_fetches(monkeypatch):
                 provider_attempts=[],
                 source_providers=[],
             )
-        return runtime_live_fetch.D1RuntimePayload(
+        return runtime_payloads.D1RuntimePayload(
             quote={
                 "last_price": 1688.0,
                 "prev_close": 1672.3,
@@ -59,6 +72,8 @@ def stub_runtime_fetches(monkeypatch):
                 "best_ask": 1688.1,
             },
             trading_status={
+                "market_status": "trading",
+                "session_phase": "continuous_auction",
                 "is_halted": False,
                 "tradable": True,
                 "limit_state": "normal",
@@ -76,9 +91,31 @@ def stub_runtime_fetches(monkeypatch):
             source_providers=["akshare"],
         )
 
+    def fake_d2_payload(target_context):
+        if target_context.asset_type is not AssetType.EQUITY or target_context.market not in {Market.CN_A, Market.HK}:
+            return runtime_payloads.D2RuntimePayload(
+                recent_bars={},
+                intraday_window={},
+                derived_metrics={},
+                provider_attempts=[],
+                source_providers=[],
+            )
+        return runtime_payloads.D2RuntimePayload(
+            recent_bars={
+                "bars": [
+                    {"date": "2026-04-24", "open": 1668.0, "close": 1672.3},
+                    {"date": "2026-04-25", "open": 1673.0, "close": 1688.0},
+                ]
+            },
+            intraday_window={"benchmark": "CSI300", "window": "representative"},
+            derived_metrics={"recent_bar_count": 2, "return_5d": 1.12},
+            provider_attempts=[available_attempt("akshare", "AKShare D2 route executed")],
+            source_providers=["akshare"],
+        )
+
     def fake_d7_payload(target_context):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-            return runtime_live_fetch.D7RuntimePayload(
+            return runtime_payloads.D7RuntimePayload(
                 northbound={},
                 southbound={},
                 margin={},
@@ -90,7 +127,7 @@ def stub_runtime_fetches(monkeypatch):
                 provider_attempts=[],
                 source_providers=[],
             )
-        return runtime_live_fetch.D7RuntimePayload(
+        return runtime_payloads.D7RuntimePayload(
             northbound={"holding_value": 12000000000},
             southbound={
                 "applicable": False,
@@ -100,16 +137,16 @@ def stub_runtime_fetches(monkeypatch):
             margin={"financing_balance": 2800000000},
             dragon_tiger=[{"trade_date": "2026-04-17", "net_buy": 95000000}],
             shareholder_changes=[{"holder_name": "Test Holder"}],
-            pledge={"pledged_share_pct_of_total": 0.0},
-            seat_or_structure_meta={},
-            derived_metrics={"populated_block_count": 6, "expected_block_count": 7, "provider_backed_block_count": 5},
+            pledge={"pledged_ratio": 0.0},
+            seat_or_structure_meta={"trading_seats": [{"seat_name": "机构专用"}], "source_family": "dragon_tiger_public_seat_stats"},
+            derived_metrics={"populated_block_count": 7, "expected_block_count": 7, "provider_backed_block_count": 6},
             provider_attempts=[available_attempt("akshare", "AKShare D7 route executed")],
             source_providers=["akshare"],
         )
 
     def fake_d10_payload(target_context):
         if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-            return runtime_live_fetch.D10RuntimePayload(
+            return runtime_payloads.D10RuntimePayload(
                 entries=[],
                 source_breakdown=[],
                 top_topics=[],
@@ -119,7 +156,7 @@ def stub_runtime_fetches(monkeypatch):
                 provider_attempts=[],
                 source_providers=[],
             )
-        return runtime_live_fetch.D10RuntimePayload(
+        return runtime_payloads.D10RuntimePayload(
             entries=[
                 {
                     "report_id": "rpt-001",
@@ -160,10 +197,10 @@ def stub_runtime_fetches(monkeypatch):
             source_providers=["akshare"],
         )
 
-    def fake_external_bundle(target_context):
-        return runtime_live_fetch.ExternalRuntimeBundle(
+    def fake_d16_payload(target_context):
+        return runtime_payloads.D16RuntimePayload(
             macro_bundle={
-                **runtime_orchestrator._representative_macro_bundle(target_context),
+                **representative_d16_macro_bundle(target_context),
                 "source_breakdown": [
                     {"source": "jin10_calendar", "type": "macro_release", "item_count": 2, "effective_item_count": 2},
                     {"source": "jin10_event", "type": "policy_or_geopolitical", "item_count": 1, "effective_item_count": 1},
@@ -181,17 +218,23 @@ def stub_runtime_fetches(monkeypatch):
                     "end": "2026-04-19T09:30:00+00:00",
                 },
             },
-            global_inputs=runtime_orchestrator._representative_global_inputs(target_context),
-            dimension_attempts={
-                "D16": [available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
-                "D17": [available_attempt("yfinance", "YFinance D17 route executed")],
-            },
-            dimension_sources={"D16": ["jin10_public_macro"], "D17": ["yfinance"]},
+            provider_attempts=[available_attempt("jin10_public_macro", "Jin10 D16 route executed")],
+            source_providers=["jin10_public_macro"],
+        )
+
+    def fake_d17_payload(target_context):
+        return runtime_payloads.D17RuntimePayload(
+            global_inputs=representative_d17_global_inputs(target_context),
+            provider_attempts=[available_attempt("yfinance", "YFinance D17 route executed")],
+            source_providers=["yfinance"],
         )
 
     def fake_d12_payload(_target_context):
-        return runtime_live_fetch.D12RuntimePayload(
+        return runtime_payloads.D12RuntimePayload(
             actions=[{"action_type": "dividend", "effective_date": "2026-04-20"}],
+            buybacks=[{"announcement_date": "2026-04-03", "action_type": "repurchase_progress"}],
+            share_unlocks=[],
+            other_corporate_actions=[],
             earnings_calendar={"schedule": [{"date": "2026-04-30", "period": "2026Q1"}]},
             contract_specs={},
             rolling_schedule={},
@@ -203,10 +246,20 @@ def stub_runtime_fetches(monkeypatch):
         )
 
     monkeypatch.setattr(runtime_orchestrator, "fetch_d1_runtime_payload", fake_d1_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d2_runtime_payload", fake_d2_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
-    monkeypatch.setattr(runtime_orchestrator, "fetch_external_runtime_bundle", fake_external_bundle)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d16_fast_context", fake_d16_payload)
+    monkeypatch.setattr(runtime_orchestrator, "fetch_d17_global_core", fake_d17_payload)
     monkeypatch.setattr(runtime_orchestrator, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
+
+    monkeypatch.setattr(d1_quote_snapshot, "fetch_d1_runtime_payload", fake_d1_payload)
+    monkeypatch.setattr(d2_price_window, "fetch_d2_runtime_payload", fake_d2_payload)
+    monkeypatch.setattr(d7_market_structure, "fetch_a_share_d7_runtime_payload", fake_d7_payload)
+    monkeypatch.setattr(d10_research_digest, "fetch_a_share_d10_runtime_payload", fake_d10_payload)
+    monkeypatch.setattr(d12_event_rule_metadata, "fetch_a_share_d12_runtime_payload", fake_d12_payload)
+    monkeypatch.setattr(d16_external_context, "fetch_d16_fast_context", fake_d16_payload)
+    monkeypatch.setattr(d17_global_regime_factor_board, "fetch_d17_global_core", fake_d17_payload)
 
 
 def test_source_gap_requires_attempted_route_evidence():
@@ -221,7 +274,7 @@ def test_source_gap_requires_attempted_route_evidence():
 
 
 def test_default_runtime_route_restores_d1_quote_snapshot_with_honest_provider_stack(tmp_path):
-    result = run_collection("600519", root=tmp_path)
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D1"])
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D1"]
 
     assert status["coverage_status"] == "available"
@@ -234,7 +287,7 @@ def test_default_runtime_route_restores_d1_quote_snapshot_with_honest_provider_s
 
 
 def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(tmp_path):
-    result = run_collection("600519", root=tmp_path)
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D10"])
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D10"]
     payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D10_research_index.json").read_text(encoding="utf-8"))
 
@@ -257,7 +310,7 @@ def test_default_runtime_route_restores_a_share_research_digest_with_real_fetch(
 
 
 def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp_path):
-    result = run_collection("600519", root=tmp_path)
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D16"])
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D16"]
     payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D16_external_macro_events_index.json").read_text(encoding="utf-8"))
 
@@ -273,7 +326,7 @@ def test_default_runtime_route_persists_d16_route_breakdown_and_fresh_window(tmp
 
 
 def test_default_runtime_route_persists_d7_market_boundary_and_real_source_blocks(tmp_path):
-    result = run_collection("600519", root=tmp_path)
+    result = run_collection("600519", root=tmp_path, selected_dimensions=["D7"])
     payload = json.loads((tmp_path / f"runs/{result['run_id']}/dimensions/D7_market_structure.json").read_text(encoding="utf-8"))
 
     assert payload["data"]["southbound"] == {
@@ -281,12 +334,12 @@ def test_default_runtime_route_persists_d7_market_boundary_and_real_source_block
         "reason": "southbound holdings apply to Hong Kong targets only",
         "current_target_market": "cn_a",
     }
-    assert payload["data"]["seat_or_structure_meta"] == {}
-    assert payload["derived_metrics"] == {
-        "populated_block_count": 6,
-        "expected_block_count": 7,
-        "provider_backed_block_count": 5,
-    }
+    assert payload["data"]["seat_or_structure_meta"]["source_family"] == "dragon_tiger_public_seat_stats"
+    assert payload["derived_metrics"]["populated_block_count"] == 7
+    assert payload["derived_metrics"]["expected_block_count"] == 7
+    assert payload["derived_metrics"]["provider_backed_block_count"] == 6
+    assert "seat_or_structure_meta" in payload["derived_metrics"]["block_coverage"]
+    assert payload["derived_metrics"]["provider_governance"]["akshare"]["activation_policy"] == "default_enabled"
 
 
 def test_jin10_macro_bundle_fetches_each_date_touched_by_72h_window_and_dedupes(monkeypatch):
@@ -381,31 +434,31 @@ def test_jin10_macro_bundle_fetches_each_date_touched_by_72h_window_and_dedupes(
         ],
     }
 
-    monkeypatch.setattr(runtime_live_fetch, "datetime", FrozenDateTime)
+    monkeypatch.setattr(d16_runtime_surface, "datetime", FrozenDateTime)
     monkeypatch.setattr(
-        runtime_live_fetch,
+        d16_runtime_surface,
         "fetch_jin10_calendar",
         lambda date_str: calendar_calls.append(date_str) or list(calendar_rows[date_str]),
     )
     monkeypatch.setattr(
-        runtime_live_fetch,
+        d16_runtime_surface,
         "fetch_jin10_events",
         lambda date_str: event_calls.append(date_str) or list(event_rows[date_str]),
     )
     monkeypatch.setattr(
-        runtime_live_fetch,
+        d16_runtime_surface,
         "fetch_jin10_jiedu",
         lambda data_id: jiedu_calls.append(str(data_id)) or {"paraphrase": f"jiedu for {data_id}"},
     )
-    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_flash", lambda page=1: [])
-    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_holidays", lambda: {})
-    monkeypatch.setattr(runtime_live_fetch, "fetch_jin10_xnews_listing", lambda section_id=53, page=1: [])
+    monkeypatch.setattr(d16_runtime_surface, "fetch_jin10_flash", lambda page=1: [])
+    monkeypatch.setattr(d16_runtime_surface, "fetch_jin10_holidays", lambda: {})
+    monkeypatch.setattr(d16_runtime_surface, "fetch_jin10_xnews_listing", lambda section_id=53, page=1: [])
 
-    bundle = runtime_live_fetch._fetch_jin10_macro_bundle(target_context)
+    bundle = d16_runtime_surface._fetch_jin10_macro_bundle(target_context)
 
     assert calendar_calls == ["2026-04-16", "2026-04-17", "2026-04-18", "2026-04-19"]
     assert event_calls == ["2026-04-16", "2026-04-17", "2026-04-18", "2026-04-19"]
-    assert jiedu_calls == ["cal-older", "cal-dup", "cal-today"]
+    assert jiedu_calls == []
     assert bundle["coverage_window"] == {
         "start": "2026-04-16T09:30:00+00:00",
         "end": "2026-04-19T09:30:00+00:00",
@@ -423,7 +476,7 @@ def test_jin10_macro_bundle_fetches_each_date_touched_by_72h_window_and_dedupes(
 
 
 def test_default_runtime_route_is_not_reported_as_available_for_etf_digest_without_execution(tmp_path):
-    result = run_collection("510300", root=tmp_path)
+    result = run_collection("510300", root=tmp_path, selected_dimensions=["D10"])
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D10"]
 
     assert status["runtime_state"] == "not_attempted_yet"
@@ -436,9 +489,9 @@ def test_runtime_route_plan_for_default_dimensions_is_mainline_public_truth():
     routes = resolve_runtime_routes("D1", "a_share_equity")
     attempts = build_provider_attempts_from_routes(routes, coverage_status=CoverageStatus.AVAILABLE)
 
-    assert [route.provider for route in routes] == ["akshare"]
+    assert [route.provider for route in routes] == ["akshare", "eastmoney_public", "tencent_quote"]
     assert all(route.attempt_evidence == "coverage_status" for route in routes)
-    assert [attempt.provider for attempt in attempts] == ["akshare"]
+    assert [attempt.provider for attempt in attempts] == ["akshare", "eastmoney_public", "tencent_quote"]
     assert all(attempt.attempted is True for attempt in attempts)
     assert all(attempt.outcome == "available" for attempt in attempts)
 
@@ -456,7 +509,7 @@ def test_runtime_route_plan_can_surface_gated_before_enablement_without_attempte
 
 
 def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_execution(tmp_path):
-    result = run_collection("CSI300", root=tmp_path)
+    result = run_collection("CSI300", root=tmp_path, selected_dimensions=["D4"])
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"]["D4"]
 
     assert status["coverage_status"] == "not_attempted_yet"
@@ -470,7 +523,7 @@ def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_exe
 
 @pytest.mark.parametrize("dimension_id", ["D3", "D4", "D5", "D6", "D8", "D9", "D14"])
 def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_rebuild(tmp_path, dimension_id: str):
-    result = run_collection("600519", root=tmp_path)
+    result = run_collection("600519", root=tmp_path, selected_dimensions=[dimension_id])
     status = status_for_run(result["run_id"], root=tmp_path)["dimension_matrix"][dimension_id]
 
     assert status["coverage_status"] == "not_attempted_yet"
@@ -485,11 +538,11 @@ def test_delete_and_rebuild_dimensions_are_reported_as_decontaminated_before_reb
 @pytest.mark.parametrize(
     ("dimension_id", "target_class", "expected_providers"),
     [
-        ("D1", "a_share_equity", ["akshare"]),
+        ("D1", "a_share_equity", ["akshare", "eastmoney_public", "tencent_quote"]),
         ("D2", "a_share_equity", ["akshare"]),
         ("D9", "a_share_equity", ["akshare"]),
         ("D16", "hk_equity", ["jin10_public_macro"]),
-        ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "local_derived"]),
+        ("D17", "a_share_equity", ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"]),
     ],
 )
 def test_default_ah_runtime_routes_do_not_fall_back_to_demo_fixtures(

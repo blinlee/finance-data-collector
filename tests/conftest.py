@@ -13,6 +13,5 @@ from finance_data_collector.dev_guard import ensure_package_within_root
 
 ensure_package_within_root(
     "finance_data_collector",
-    ROOT,
-    extra_modules=("finance_data_collector.runtime.live_fetch",),
+    ROOT
 )

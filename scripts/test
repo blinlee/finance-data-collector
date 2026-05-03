@@ -16,8 +16,7 @@ from finance_data_collector.dev_guard import ensure_package_within_root
 root = Path(os.environ["FDC_PROJECT_ROOT"]).resolve()
 ensure_package_within_root(
     "finance_data_collector",
-    root,
-    extra_modules=("finance_data_collector.runtime.live_fetch",),
+    root
 )
 print("IMPORT_OK")
 PY
