@@ -139,11 +139,11 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         provider_id="jin10_etf_flows",
         family_name="Jin10 ETF Flows",
         role=ProviderRole.PRIMARY,
-        activation_policy=ActivationPolicy.DEFAULT_ENABLED,
+        activation_policy=ActivationPolicy.GATED_BEFORE_ENABLEMENT,
         provenance=ProvenanceClass.PUBLIC_WEB,
-        risk_tags=["public_web_api_risk"],
+        risk_tags=["public_web_api_risk", "governance_gated"],
         coverage_scope=["etf_flow", "cn_etf", "d17"],
-        notes="Default-enabled Jin10 DataCenter ETF route for GLD / SLV holdings in the frozen D17 provider stack.",
+        notes="Jin10 DataCenter ETF route remains governance-gated before formal enablement in the frozen D17 provider stack.",
     ),
     "local_derived": ProviderMeta(
         provider_id="local_derived",
@@ -190,7 +190,7 @@ _DEFAULT_MAINLINE_DIMENSIONS = frozenset(
 )
 
 _DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION: dict[str, tuple[str, ...]] = {
-    "D1": ("eastmoney_public", "tencent_quote"),
+    "D1": ("akshare",),
     "D2": ("tencent_quote",),
     "D3": ("eastmoney_public",),
     "D4": ("eastmoney_public", "tencent_quote"),

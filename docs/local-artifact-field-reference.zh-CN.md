@@ -112,10 +112,34 @@
 | D11 | `dimensions/D11_sentiment_digest.md` | Markdown | `D11_sentiment_scores.json` | 舆情 / 话题 digest |
 | D12 | `dimensions/D12_event_rule_metadata.json` | JSON | 否 | 事件 / 制度元数据 |
 | D13 | `dimensions/D13_commodity_special.json` | JSON | 否 | 商品专项边界位 |
-| D14 | `dimensions/D14_index_benchmark.json` | JSON | 否 | 内部 benchmark / breadth |
+| D14 | `dimensions/D14_index_benchmark.json` | JSON | 否 | 内部 benchmark / regime 观察 |
 | D15 | `dimensions/D15_convertible_bond_linkage.json` | JSON | 否 | 可转债联动 |
 | D16 | `dimensions/D16_external_macro_geopolitical_context.md` | Markdown | `D16_external_macro_events_index.json` | 外部冲击解释 digest |
 | D17 | `dimensions/D17_global_regime_factor_board.json` | JSON | 否 | 全球因子板 |
+
+---
+
+## 2.1 维度级最终冻结技术栈（与飞书字段明细表对齐）
+
+| 维度 | 最终冻结技术栈 |
+|---|---|
+| D1 | `akshare`（`trading_status.tradable` 叠加 `交易日历 + akshare`） |
+| D2 | `akshare` |
+| D3 | `akshare` |
+| D4 | `akshare`（`valuation.dividend_yield_ttm_pct` 例外走 `mx-data /api/claw/query`） |
+| D5 | `akshare（industry.level3_name 例外走 mx-xuangu）` |
+| D6 | `akshare` |
+| D7 | `akshare` |
+| D8 | `Eastmoney direct route + akshare zt/dt pools + akshare THS tech ranking` |
+| D9 | `mx-search + web/media` |
+| D10 | `mx-search + public-combo` |
+| D11 | `mx-search + web/media` |
+| D12 | `akshare` |
+| D13 | `N/A（A股 phase-1 frozen as N）` |
+| D14 | `akshare` |
+| D15 | `akshare` |
+| D16 | `Jin10 public-only + multi-search` |
+| D17 | `yfinance + FRED + akshare + Jin10 ETF` |
 
 ---
 
@@ -324,10 +348,10 @@
     "change_amount": 15.70, // 涨跌额
     "change_pct": 0.939, // 涨跌幅；若 provider 直接返回则保留
     "volume_shares": 3520180, // 成交股数
-    "turnover_cny": 5943000000, // 成交额
+    "turnover_amount": 5943000000, // 成交额
     "quote_timestamp": "2026-04-22T14:56:12+08:00", // 报价时间
     "trade_date": "2026-04-22", // 所属交易日
-    "currency": "CNY" // 币种
+    "currency": "CNY" // 报价币种；A股示例值，冻结获取走 ak.stock_individual_spot_xq(symbol) 的 `货币`
   },
   "orderbook_lite": {
     "bids": [
@@ -342,8 +366,6 @@
     "best_ask": 1688.10 // 若 provider 直接给最优卖价则保留
   },
   "trading_status": {
-    "market_status": "trading", // trading / closed / pre_open / auction / midday_break / halted
-    "session_phase": "continuous_auction", // 交易阶段
     "is_halted": false, // 是否停牌
     "halt_reason": null, // 停牌原因
     "tradable": true, // 当前是否可交易
@@ -352,6 +374,8 @@
 }
 ```
 
+> `quote.currency` 当前冻结口径：直接走 `ak.stock_individual_spot_xq(symbol)` 返回字段 `货币`；港股双柜台按实际 tradable symbol 区分币种，不再用 `market -> currency` 硬编码。
+>
 > 本维度不冻结本地二次派生指标；振幅、盘口失衡、价差基点等留给后续派生模块。
 
 ---
@@ -376,7 +400,7 @@
         "low": 1668.20,
         "close": 1688.00,
         "volume_shares": 3520180,
-        "turnover_cny": 5943000000,
+        "turnover_amount": 5943000000,
         "change_pct": 0.939 // 若 provider 直接给则保留
       }
     ]
@@ -392,7 +416,7 @@
         "low": 1686.90,
         "close": 1688.00,
         "volume_shares": 15200,
-        "turnover_cny": 25600000
+        "turnover_amount": 25600000
       }
     ],
     "coverage_note": "latest trading session intraday bars"
@@ -418,8 +442,6 @@
     "security_name": "贵州茅台", // 证券简称
     "listing_date": "2001-08-27", // 上市日期
     "listing_board": "main_board", // 主板 / 科创板 / 创业板 / 北交所
-    "industry_level1": "食品饮料", // 一级行业
-    "industry_level2": "白酒", // 二级行业
     "province": "贵州", // 所在省份
     "city": "遵义", // 所在城市
     "website": "https://www.moutaichina.com", // 官网
@@ -431,29 +453,28 @@
   "core_financials": {
     "report_period": "2025-12-31", // 最近报告期
     "report_type": "annual", // annual / interim / q1 / q3
-    "reporting_currency": "CNY", // 报表币种
-    "revenue_cny": 177500000000, // 营收
-    "net_profit_cny": 89200000000, // 净利润
-    "net_profit_ex_nonrecurring_cny": 88100000000, // 扣非净利润
-    "operating_cashflow_cny": 104300000000, // 经营现金流
-    "total_assets_cny": 310000000000, // 总资产
-    "total_liabilities_cny": 68000000000, // 总负债
-    "shareholders_equity_cny": 242000000000, // 股东权益
+    "reporting_currency": "CNY", // 披露币种；A股 phase-1 equity 冻结固定为 CNY
+    "revenue": 177500000000, // 营收
+    "net_profit": 89200000000, // 净利润
+    "net_profit_ex_nonrecurring": 88100000000, // 扣非净利润
+    "operating_cashflow": 104300000000, // 经营现金流
+    "total_assets": 310000000000, // 总资产
+    "total_liabilities": 68000000000, // 总负债
+    "shareholders_equity": 242000000000, // 股东权益
     "eps_basic": 71.02, // 基本 EPS
-    "bps": 192.7, // 每股净资产
-    "gross_margin_pct": 92.4, // 若 provider 直接给则保留
-    "net_margin_pct": 50.3 // 若 provider 直接给则保留
+    "bps": 192.7 // 每股净资产
   },
   "reporting_meta": {
     "latest_report_disclosure_date": "2026-03-30", // 最近披露日
     "fiscal_year": 2025, // 财年
     "audited": true, // 是否审计
-    "accounting_standard": "PRC GAAP", // 会计准则
     "source_statement_date": "2025-12-31" // 原报表日期
   }
 }
 ```
 
+> `core_financials.reporting_currency` 当前 A股 phase-1 冻结口径：当 `target_context.market = cn_a` 且 `asset_type = equity` 时固定写 `CNY`；这是范围内规则，不伪装成 provider 直出列。
+>
 > 本维度不冻结 ROE、负债率、现金流转化率等本地衍生指标；若上游接口直接给某些比率，可视为原始字段保留。
 
 ---
@@ -468,8 +489,8 @@
 ```jsonc
 {
   "valuation": {
-    "total_market_cap_cny": 2120000000000, // 总市值
-    "free_float_market_cap_cny": 1810000000000, // 流通市值
+    "total_market_cap": 2120000000000, // 总市值
+    "free_float_market_cap": 1810000000000, // 流通市值
     "pe_ttm": 24.2, // TTM PE
     "pe_lyr": 26.0, // 静态 PE
     "pb": 8.76, // PB
@@ -490,10 +511,9 @@
     "eps_yoy_pct": 15.9
   },
   "cashflow_quality": {
-    "operating_cashflow_cny": 104300000000,
-    "free_cashflow_cny": 91200000000, // 仅在上游直接给时保留
+    "free_cashflow": 91200000000, // 仅在上游直接给时保留
     "ocf_to_revenue_pct": 58.8, // 若 provider 直接给则保留
-    "capex_cny": 13100000000
+    "capex": 13100000000
   }
 }
 ```
@@ -512,53 +532,43 @@
 ```jsonc
 {
   "industry": {
-    "classification_system": "sw", // 申万/中信/东财等
+    "classification_system": "eastmoney_industry", // 当前冻结主腿按 akshare / 东财行业板块族理解
     "level1_name": "食品饮料",
     "level2_name": "白酒",
-    "level3_name": null,
-    "industry_code": "801120",
-    "as_of_date": "2026-04-22"
+    "level3_name": "白酒III", // 例外走 mx-xuangu
+    "industry_code": "BK1575",
+    "as_of_date": "2026-04-23", // 抓取/观察日期治理字段
+    "rank_by_market_cap": 2,
+    "rank_by_turnover": 3,
+    "rank_by_change_pct": 5,
+    "peer_count": 21
   },
   "boards": {
-    "primary_board": "白酒板块", // 主板块
+    "primary_board": "白酒Ⅲ", // 从 memberships 按本地规则选出的主板块
     "memberships": [
       {
-        "board_type": "industry_board", // industry_board / style_board / exchange_board / custom_board
-        "board_name": "白酒板块",
-        "board_code": "BK0475",
-        "board_rank_by_turnover": 5, // 若 provider 直接给则保留
-        "board_return_20d_pct": 6.1, // 若 provider 直接给则保留
-        "is_primary": true
+        "board_type": "industry_board", // industry_board / concept_board / exchange_board / custom_board
+        "board_name": "白酒Ⅲ",
+        "board_code": "BK1575",
+        "board_rank_by_turnover": 3, // 目标股在该板块成份股内按成交额排名
+        "board_return_20d_pct": 6.1 // 所属板块 20 个交易日区间涨跌幅
       }
     ]
   },
   "concepts": {
     "memberships": [
       {
-        "concept_name": "高端消费",
-        "concept_code": "GN0001",
-        "heat_rank": 12, // 若 provider 直接给则保留
-        "reason_tag": "消费升级" // 若 provider 直接给或原始文本可抽取再保留
-      }
-    ]
-  },
-  "peer_context": {
-    "peer_universe_name": "A-share white liquor peers", // peer 集名称
-    "peer_count": 18, // 样本数
-    "selected_peers": [
-      {
-        "canonical_id": "cn_a.equity.000858",
-        "symbol": "000858",
-        "display_name": "五粮液",
-        "same_industry": true,
-        "same_primary_board": true
+        "concept_name": "酿酒概念",
+        "concept_code": "BK0477",
+        "heat_rank": 6, // 概念板块榜单当前排名口径
+        "reason_tag": "概念归属原因"
       }
     ]
   }
 }
 ```
 
-> 本维度不冻结 peer percentile、定位标签等本地比较结果。
+> D5 不再冻结 `peer_context.*`。这批中间态样本/布尔标记字段已从最终版移除；用户真正关心的位置型信息，统一落在现有 `industry.*` 与 `boards.*` 字段中。
 
 ---
 
@@ -576,31 +586,31 @@
     "windows": [
       {
         "window": "1d", // 统计窗口：1d / 3d / 5d / 10d
-        "net_inflow_main_cny": 320000000, // 主力净流入
-        "net_inflow_super_large_cny": 180000000, // 超大单净流入
-        "net_inflow_large_cny": 140000000, // 大单净流入
-        "net_inflow_medium_cny": -60000000, // 中单净流入
-        "net_inflow_small_cny": -260000000, // 小单净流入
-        "net_inflow_total_cny": null // provider 若直接给总净流入则保留
+        "net_inflow_main": 320000000, // 主力净流入
+        "net_inflow_super_large": 180000000, // 超大单净流入
+        "net_inflow_large": 140000000, // 大单净流入
+        "net_inflow_medium": -60000000, // 中单净流入
+        "net_inflow_small": -260000000, // 小单净流入
+        "net_inflow_total": null // provider 若直接给总净流入则保留
       }
     ]
   },
   "sector_flow": {
     "sector_name": "白酒", // 所属板块/行业
-    "sector_net_inflow_cny": 2800000000, // 板块净流入
+    "sector_net_inflow": 2800000000, // 板块净流入
     "sector_rank_by_inflow": 3, // 板块流入排名
     "related_board_flows": [
       {
         "board_name": "食品饮料",
-        "net_inflow_cny": 4500000000,
+        "net_inflow": 4500000000,
         "rank_by_inflow": 1
       }
     ]
   },
   "major_order_flow": {
-    "buy_large_order_cny": 910000000, // 大额买入
-    "sell_large_order_cny": 590000000, // 大额卖出
-    "net_large_order_cny": 320000000, // 大额净流入
+    "buy_large_order": 910000000, // 大额买入
+    "sell_large_order": 590000000, // 大额卖出
+    "net_large_order": 320000000, // 大额净流入
     "buy_ratio_pct": 15.3, // 若 provider 直接给则保留
     "sell_ratio_pct": 9.9,
     "net_ratio_pct": 5.4
@@ -619,65 +629,66 @@
 
 ## 12.1 最终 `data` 形态
 
+> 本维度按**当前仓库现状**冻结：保留 6 个主块的平铺结构，不把它重构成第二套更细的新 schema。
+> 新字段允许在块内补充，但不改主层级。
+
 ```jsonc
 {
   "northbound": {
-    "applicable": true, // 是否适用北向持股语义
-    "holding_shares": 12500000, // 北向持股数量
-    "holding_value_cny": 21100000000, // 北向持股市值
-    "holding_change_shares_1d": 120000, // 单日变动数量
-    "holding_change_value_cny_1d": 203000000, // 单日变动市值
-    "disclosure_date": "2026-04-22" // 披露日期
+    "holding_shares": 12500000, // 可直接拿到时保留
+    "holding_value": 21100000000,
+    "holding_change_shares": 120000,
+    "holding_change_value": 203000000,
+    "disclosure_date": "2026-04-22"
   },
   "margin": {
-    "financing_balance_cny": 5100000000, // 融资余额
-    "financing_change_1d_cny": 82000000, // 融资单日变化
-    "securities_lending_balance_cny": 430000000, // 融券余额
-    "securities_lending_change_1d_cny": -12000000, // 融券单日变化
-    "margin_buy_amount_cny": 380000000, // 融资买入额
-    "short_sell_amount_cny": 56000000 // 融券卖出额
+    "financing_balance": 5100000000,
+    "balance_change": 82000000,
+    "securities_lending_balance": 430000000,
+    "securities_lending_change": -12000000,
+    "margin_buy_amount": 380000000,
+    "short_sell_amount": 56000000
   },
-  "dragon_tiger": {
-    "latest_listed_date": null, // 最近龙虎榜日期
-    "listed_reason": null, // 上榜原因
-    "buy_top5_total_cny": null, // 买前五合计
-    "sell_top5_total_cny": null, // 卖前五合计
-    "net_buy_cny": null, // 龙虎榜净买入
-    "top_seats": [] // 席位列表
-  },
-  "shareholder_changes": {
-    "recent_changes": [
-      {
-        "date": "2026-04-10",
-        "holder_name": "某机构账户",
-        "action_type": "increase", // increase / decrease / other
-        "shares_changed": 180000,
-        "pct_of_total_share_cap": 0.014
-      }
-    ]
-  },
+  "dragon_tiger": [
+    {
+      "trade_date": "2026-04-17",
+      "reason": "日涨幅偏离值达7%",
+      "buy_top5_total": null,
+      "sell_top5_total": null,
+      "net_buy": 95000000,
+      "top_seats": []
+    }
+  ],
+  "shareholder_changes": [
+    {
+      "date": "2026-04-10",
+      "holder_name": "某机构账户",
+      "action_type": "increase", // increase / decrease / other
+      "shares_changed": 180000
+    }
+  ],
   "pledge": {
-    "pledged_share_pct_of_total": 0.0, // 质押股数占总股本比例
-    "pledged_share_pct_of_holder": 0.0, // 质押占持股比例
+    "pledged_ratio": 0.0,
+    "pledged_share_pct_of_total": 0.0,
+    "pledged_share_pct_of_holder": 0.0,
     "latest_disclosure_date": null,
-    "risk_label": "low" // 若 provider 直接给则保留；否则可去掉
+    "risk_label": null
   },
   "seat_or_structure_meta": {
-    "free_float_shares": 914000000, // 流通股本
+    "free_float_shares": 914000000,
     "top10_shareholders": [
       {
         "holder_name": "中国贵州茅台酒厂（集团）有限责任公司",
         "holding_pct": 54.07
       }
     ],
-    "restricted_unlock_calendar": [], // 限售解禁日历
-    "governance_flags": [] // 若 provider 直接给或规则明确时保留
+    "restricted_unlock_calendar": [],
+    "trading_seats": []
   }
 }
 ```
 
-> 本维度最重要的是 6 个语义块保住，不做额外本地结构风险评分。
-
+> 冻结重点不是把 D7 做成治理中心，而是保住：北向 / 两融 / 龙虎榜 / 股东变动 / 质押 / 结构元数据 这 6 个主块。
 ---
 
 # 13. D8 — `D8_market_heat.json`
@@ -701,15 +712,15 @@
     "flat_count": 96, // 平盘家数
     "limit_up_count": 72, // 涨停家数
     "limit_down_count": 5, // 跌停家数
-    "advancing_ratio_pct": 61.3, // 上涨家数占比；若 provider 直接给则保留
-    "above_ma20_ratio_pct": 57.1, // 若 provider 直接给则保留
-    "above_ma60_ratio_pct": 49.8, // 若 provider 直接给则保留
+    "advancing_ratio_pct": 61.3, // 上涨家数占比；本地透明计算
+    "new_high_count_1m": 186, // 1个月新高家数
+    "new_low_count_1m": 24, // 1个月新低家数
     "max_consecutive_limit_up": 4 // 最高连板数
   }
 }
 ```
 
-> 本维度不冻结本地综合热度分、risk_on 标签、目标/市场背离标签。
+> 本维度不冻结本地综合热度分、risk_on 标签、目标/市场背离标签，也不冻结 `above_ma20_ratio_pct` / `above_ma60_ratio_pct` / `median_return_20d_pct` 这类较重横截面统计字段。
 
 ---
 
@@ -776,29 +787,34 @@
 
 ## 15.2 sidecar 最终形态
 
+> D10 当前仓库形态已经比较稳，这里只做轻收口，不强推第二套 schema。
+
 ```jsonc
 {
   "entries": [
     {
-      "entry_id": "report:citic:20260421:001", // 本地统一研报条目 ID
+      "entry_id": "report:citic:20260421:001",
       "title": "高端白酒景气延续，维持买入",
-      "source": "中信证券研报库", // 报告来源
+      "source": "Eastmoney Data Center / 个股研报",
       "md_anchor": "#高端白酒景气延续维持买入",
-      "date": "2026-04-21", // 报告日期
-      "institution": "中信证券", // 机构名
-      "rating": "buy", // 评级
-      "rating_action": "maintain", // maintain / upgrade / downgrade / initiate
+      "date": "2026-04-21",
+      "institution": "中信证券",
+      "rating": "buy",
+      "rating_action": "maintain",
       "summary": "预计渠道动销稳健，利润弹性持续。",
-      "evidence_refs": ["raw/mx-search/20260421/report_001.json"],
-      "target_price_cny": 1920.0, // 若报告元数据直接给则保留
-      "eps_fy1": 74.2, // 若报告元数据直接给则保留
-      "eps_fy2": 81.5, // 若报告元数据直接给则保留
-      "forecast_revision_direction": "up" // 若报告元数据直接给则保留
+      "evidence_refs": ["raw/research/20260421/report_001.json"],
+      "target_price": 1920.0,
+      "eps_fy1": 74.2,
+      "eps_fy2": 81.5,
+      "derived_metrics": {
+        "importance": null,
+        "monthly_report_count": null
+      }
     }
   ],
   "source_breakdown": [
     {
-      "source": "mx-search",
+      "source": "eastmoney_research",
       "type": "research_report",
       "item_count": 18,
       "effective_item_count": 7
@@ -810,8 +826,7 @@
 }
 ```
 
-> 本维度不冻结机构一致性评分、重要度分、共识方向等本地计算结果。
-
+> `target_price / eps_fy1 / eps_fy2` 作为可选增强字段保留；`forecast_revision_direction` 在 phase-1 不冻结。
 ---
 
 # 16. D11 — `D11_sentiment_digest.md` + `D11_sentiment_scores.json`
@@ -889,60 +904,65 @@
 
 ## 17.1 最终 `data` 形态
 
+> D12 按当前仓库已成型结构冻结：`actions` 保持扁平列表，`earnings_calendar` 保持真实披露字段，`contract_specs / rolling_schedule / delivery_rules` 保持轻量兼容块。
+
 ```jsonc
 {
-  "actions": {
-    "dividends": [
-      {
-        "announcement_date": "2026-03-30", // 公告日
-        "record_date": "2026-06-15", // 股权登记日
-        "ex_date": "2026-06-16", // 除权除息日
-        "cash_dividend_per_share_cny": 27.6, // 每股现金分红
-        "stock_bonus_ratio": 0.0, // 送转比例
-        "progress_stage": "approved" // announced / approved / implemented
-      }
-    ],
-    "buybacks": [], // 回购事项
-    "share_unlocks": [], // 解禁事项
-    "other_corporate_actions": [] // 其他公司行为
-  },
+  "actions": [
+    {
+      "action_type": "dividend",
+      "announcement_date": "2026-04-17",
+      "record_date": null,
+      "ex_date": null,
+      "effective_date": null,
+      "cash_dividend_per_10_shares": 279.93,
+      "cash_dividend_per_share": 27.993,
+      "description": "10派279.93元(含税)",
+      "latest_notice_date": "2026-04-17",
+      "report_period": "2025-12-31",
+      "status": "董事会决议通过"
+    }
+  ],
   "earnings_calendar": {
-    "scheduled_reports": [
+    "last_report_period": "2025-12-31",
+    "last_disclosure_date": "2026-04-17",
+    "next_report_period": "2026-03-31",
+    "next_disclosure_date": "2026-04-25",
+    "schedule": [
       {
-        "report_period": "2026-Q1", // 报告期
-        "expected_disclosure_date": "2026-04-28", // 预计披露日
-        "actual_disclosure_date": null, // 实际披露日
-        "status": "scheduled" // scheduled / released / delayed
+        "report_period": "2026-03-31",
+        "scheduled_disclosure_date": "2026-04-25",
+        "actual_disclosure_date": null,
+        "final_disclosure_date": "2026-04-25",
+        "status": "scheduled"
       }
-    ],
-    "latest_report_date": "2026-03-30" // 最近披露的报告日
+    ]
   },
   "contract_specs": {
-    "applicable": false, // A股个股通常不适用期货 contract specs
-    "note": "reserved block for cross-market contract-family compatibility"
+    "contract_multiplier": null,
+    "price_tick": null,
+    "delivery_month": null
   },
   "rolling_schedule": {
-    "applicable": false,
-    "note": "reserved block for futures-style rolling schedule compatibility"
+    "main_contract_switch_date": null,
+    "next_main_contract": null
   },
   "delivery_rules": {
-    "applicable": false,
-    "note": "reserved block for futures-style delivery semantics"
+    "delivery_mode": null,
+    "last_delivery_date": null
   },
   "trading_rules": {
-    "t_plus_rule": "T+1", // A股 T+1
-    "lot_size_shares": 100, // 一手股数
-    "price_limit_pct": 10.0, // 涨跌停限制
-    "marginable": true, // 是否融资融券标的
-    "short_selling_allowed": true, // 是否允许融券做空
-    "northbound_eligible": true, // 是否北向可交易
-    "risk_warning_board": false // 是否风险警示板
+    "market": "cn_a",
+    "currency": "CNY",
+    "lot_size": 100,
+    "marginable": true,
+    "short_selling_allowed": true,
+    "risk_warning_board": false
   }
 }
 ```
 
-> 本维度不冻结 next_action_date、rule_complexity_label 等本地总结字段。
-
+> `marginable / short_selling_allowed / risk_warning_board` 可保留，但都视作**轻量补充字段**，不能反过来重塑 D12 的主结构。
 ---
 
 # 18. D13 — `D13_commodity_special.json`
@@ -980,53 +1000,76 @@
 
 ```jsonc
 {
-  "primary_benchmarks": {
-    "selected_indices": [
-      {
-        "canonical_id": "cn_a.index.000300",
-        "symbol": "CSI300",
-        "display_name": "沪深300",
-        "relation": "broad_market", // broad_market / style / sector_proxy / risk_proxy
-        "latest_value": 3852.2,
-        "change_1d_pct": 0.83,
-        "change_20d_pct": 4.36
-      },
-      {
-        "canonical_id": "cn_a.index.000905",
-        "symbol": "CSI500",
-        "display_name": "中证500",
-        "relation": "mid_cap",
-        "latest_value": 5820.5,
-        "change_1d_pct": 1.12,
-        "change_20d_pct": 5.02
-      }
-    ],
-    "primary_index_symbol": "CSI300" // 默认主 benchmark
+  "broad_market_benchmarks": {
+    "sse_composite": {
+      "last_price": 4093.25,
+      "change_pct": -0.32,
+      "turnover_amount": 1234396207619,
+      "volume_shares": 671166092
+    },
+    "szse_component": {
+      "last_price": 15043.45,
+      "change_pct": -0.88,
+      "turnover_amount": 1570096212349,
+      "volume_shares": 761022818
+    },
+    "chinext_index": {
+      "last_price": 3720.25,
+      "change_pct": -0.87,
+      "turnover_amount": 745896070643,
+      "volume_shares": 240499020
+    },
+    "star50_index": {
+      "last_price": 1432.59,
+      "change_pct": -1.28,
+      "turnover_amount": 96366136986,
+      "volume_shares": 11446540
+    },
+    "bse_50_index": {
+      "last_price": 1378.03,
+      "change_pct": -3.04,
+      "turnover_amount": 19065160000,
+      "volume_shares": 7516551
+    }
   },
-  "breadth_metrics": {
-    "up_down_ratio": 1.69, // 上涨/下跌家数比；若 provider 直接给则保留
-    "new_high_count_20d": 268, // 20日新高家数
-    "new_low_count_20d": 44, // 20日新低家数
-    "above_ma20_ratio_pct": 57.1, // 若 provider 直接给则保留
-    "above_ma60_ratio_pct": 49.8,
-    "median_return_20d_pct": 2.4 // 若 provider 直接给则保留
+  "style_benchmarks": {
+    "csi_2000_index": {
+      "last_price": 3485.39,
+      "change_pct": -1.59,
+      "turnover_amount": 599510100000,
+      "volume_shares": 372202242
+    },
+    "growth_index": {
+      "last_price": 3916.58,
+      "change_pct": -0.43,
+      "turnover_amount": 237320786193,
+      "volume_shares": 62737680
+    },
+    "value_index": {
+      "last_price": 4599.36,
+      "change_pct": 0.15,
+      "turnover_amount": 132241255271,
+      "volume_shares": 131723586
+    },
+    "dividend_index": {
+      "last_price": 3284.40,
+      "change_pct": 0.70,
+      "turnover_amount": 39801230380,
+      "volume_shares": 38930563
+    }
   },
-  "constituent_snapshot": {
-    "target_in_benchmarks": [
-      {
-        "benchmark_symbol": "CSI300",
-        "included": true,
-        "weight_pct": 4.21, // 指数权重
-        "percentile_return_20d": null, // 本地分位不建议默认保留
-        "percentile_turnover": null
-      }
-    ],
-    "comparison_note": "target is a heavyweight constituent in major broad benchmarks"
+  "internal_regime_observation": {
+    "growth_vs_value_change_spread_pct": -0.58,
+    "dividend_vs_growth_change_spread_pct": 1.13,
+    "dominant_style_hint": "dividend_over_growth",
+    "market_regime_hint": "style_split"
   }
 }
 ```
 
-> 本维度不冻结 relative_strength、alignment label 等本地比较标签。
+> D14 A 股当前正式冻结为：**5 个宽基 benchmark + 4 个风格 benchmark + 4 个内部 regime 观察字段**。  
+> 风格代理正式固定为：`growth_index = 全指成长(000057)`、`value_index = 全指价值(000058)`、`dividend_index = 红利指数(000015)`。  
+> 本维度不再冻结 breadth、constituent snapshot、percentile、relative_strength label 等扩写块。
 
 ---
 
@@ -1057,7 +1100,7 @@
     "remaining_years": 4.3, // 剩余年限
     "maturity_date": "2030-08-15", // 到期日
     "credit_rating": "AAA", // 信用评级
-    "outstanding_amount_cny": 7800000000 // 存续规模
+    "outstanding_amount": 7800000000 // 存续规模
   },
   "premium_metrics": {
     "conversion_premium_pct": 9.23, // 转股溢价率；若上游直接给则保留
@@ -1094,52 +1137,44 @@
 
 ## 21.2 sidecar 最终形态
 
+> D16 当前仓库的重心是：**事件条目 + 解释型 derived metrics**。冻结稿按这个现状收，不再把重点放到 topic 聚合面板。
+
 ```jsonc
 {
   "entries": [
     {
-      "entry_id": "macro:jin10:20260422:001", // 本地统一宏观事件 ID
-      "title": "美国 CPI 高于预期",
-      "source": "Jin10 calendar + jiedu", // 主来源
-      "md_anchor": "#美国-cpi-高于预期",
-      "date": "2026-04-22",
-      "event_time": "2026-04-22T20:30:00+08:00",
-      "region": "US", // 事件区域
-      "category": "macro_release", // macro_release / policy / geopolitics / risk_event / holiday / xnews
-      "impact_channels": ["rates", "usd", "risk_appetite"], // 若上游结构化路由可直接支持则保留
-      "affected_markets": ["us", "hk", "cn_a"], // 受影响市场
-      "summary": "高于预期的通胀可能压制风险偏好，并推升长端利率。",
-      "evidence_refs": ["raw/jin10/calendar/20260422/cpi_001.json"]
-    }
-  ],
-  "source_breakdown": [
-    {
-      "source": "jin10_flash",
-      "type": "macro_flash",
-      "item_count": 24,
-      "effective_item_count": 8
-    },
-    {
+      "event_id": "jin10-calendar-1165535",
+      "title": "美国 当周API原油库存 至4月17日",
       "source": "jin10_calendar",
-      "type": "macro_release",
-      "item_count": 7,
-      "effective_item_count": 5
-    },
-    {
-      "source": "xnews",
-      "type": "long_form_explanation",
-      "item_count": 3,
-      "effective_item_count": 2
+      "md_anchor": "#jin10-calendar-1165535",
+      "event_time": "2026-04-22 04:30",
+      "region": "US",
+      "category": "macro_release",
+      "impact_channels": ["commodities"],
+      "affected_markets": ["cn_a", "hk"],
+      "summary": null,
+      "evidence_refs": ["jin10://calendar/1165535"],
+      "uncertainty_flags": []
     }
   ],
+  "derived_metrics": {
+    "global_risk_bias": "mixed",
+    "urgency_score": 0.5,
+    "section_coverage": {
+      "macro_releases": "available",
+      "policy_or_geopolitical": "available",
+      "holiday_time_context": "available",
+      "background_explainers": "available"
+    }
+  },
+  "source_breakdown": [],
   "top_topics": [],
   "linked_d9_event_ids": [],
-  "coverage_window": "last_72h_plus_key_upcoming_events"
+  "coverage_window": null
 }
 ```
 
-> 本维度不冻结 aggregate risk bias、urgency score 等本地汇总分，除非未来明确由独立解释模块负责。
-
+> `source_breakdown / top_topics / linked_d9_event_ids / coverage_window` 允许保留为空位，但不是 D16 当前冻结重点。
 ---
 
 # 22. D17 — `D17_global_regime_factor_board.json`
@@ -1149,156 +1184,133 @@
 
 ## 22.1 最终 `data` 形态
 
+> D17 必须按当前实现的 **block/list 结构** 冻结，不改造成另一套展示层 schema。
+> 重点保留：`block_coverage`、各事实块、`relative_value_factors`、以及 unresolved / uncertainty 语义。
+
 ```jsonc
 {
-  "equity_indices": {
-    "as_of": "2026-04-22T18:20:00+08:00", // 观测时点
-    "entries": [
-      {
-        "canonical_id": "global.index.sp500",
-        "symbol": "^GSPC",
-        "display_name": "S&P 500",
-        "target_market": "global", // global / cn / hk / us
-        "latest_value": 5230.4,
-        "change_1d_pct": 0.56,
-        "change_5d_pct": 1.82,
-        "change_20d_pct": 3.14,
-        "change_60d_pct": 7.98,
-        "vs_ma20_pct": null, // 若 provider 直接给才保留；否则留空或不写
-        "vs_ma60_pct": null,
-        "provider": "yfinance"
-      },
-      {
-        "canonical_id": "cn_a.index.000300",
-        "symbol": "CSI300",
-        "display_name": "沪深300",
-        "target_market": "cn",
-        "latest_value": 3852.2,
-        "change_1d_pct": 0.83,
-        "change_5d_pct": 1.94,
-        "change_20d_pct": 4.36,
-        "change_60d_pct": 8.12,
-        "vs_ma20_pct": null,
-        "vs_ma60_pct": null,
-        "provider": "akshare"
-      }
-    ]
+  "block_coverage": {
+    "equity_indices": "available",
+    "index_futures": "available",
+    "volatility": "partial",
+    "fx": "available",
+    "rates": "available",
+    "commodities": "available",
+    "etf_flows": "gated_before_enablement",
+    "relative_value_factors": "available"
   },
-  "index_futures": {
-    "entries": [
-      {
-        "symbol": "ES=F",
-        "display_name": "E-mini S&P 500 Futures",
-        "underlying": "S&P 500",
-        "latest_value": 5242.5,
-        "change_1d_pct": 0.61,
-        "open_interest": null,
-        "provider": "yfinance"
+  "equity_indices": [
+    {
+      "canonical_id": "index.us.gspc",
+      "symbol": "^GSPC",
+      "display_name": "S&P 500",
+      "target_market": "us",
+      "region": "US",
+      "provider": "fred",
+      "price_like": {
+        "as_of_date": "2026-04-21",
+        "latest_value": 7064.01,
+        "change_5d": 1.3869,
+        "change_20d": 7.3395,
+        "change_60d": 2.1459,
+        "vs_ma20_pct": 4.7337,
+        "vs_ma60_pct": 3.8259,
+        "provider_observed_at": "2026-04-22T00:50:34.824747+00:00"
       }
-    ]
-  },
+    }
+  ],
+  "index_futures": [
+    {
+      "canonical_id": "futures.us.es_continuous",
+      "symbol": "ES=F",
+      "display_name": "E-mini S&P 500",
+      "region": "US",
+      "last": 7134.38,
+      "change_pct": 0.48,
+      "observation_type": "latest",
+      "provider": "akshare",
+      "provider_observed_at": "2026-04-22T00:51:14.165551+00:00"
+    }
+  ],
   "volatility": {
     "vix": {
+      "canonical_id": "vol.us.vix",
       "symbol": "^VIX",
-      "latest_value": 14.8,
-      "change_1d_pct": -3.2,
-      "change_5d_pct": -8.4,
+      "display_name": "CBOE Volatility Index",
+      "last": 18.2,
+      "change_pct": 1.4,
       "provider": "yfinance"
     }
   },
   "fx": {
     "dxy": {
+      "canonical_id": "fx.us.dxy",
       "symbol": "DXY",
-      "latest_value": 104.2,
-      "change_1d_pct": 0.35,
-      "change_5d_pct": 0.84,
-      "is_proxy": false, // 若走 broad USD proxy，则写 true
-      "provider": "akshare"
+      "display_name": "US Dollar Index",
+      "last": 98.34,
+      "change_pct": -0.05,
+      "provider": "akshare",
+      "provider_observed_at": "2026-04-22T00:51:14.162793+00:00"
     },
-    "usdcnh": {
-      "symbol": "USDCNH",
-      "latest_value": 7.248,
-      "change_1d_pct": 0.22,
-      "provider": "yfinance"
+    "broad_usd_proxy": {
+      "canonical_id": "fx.us.broad_usd_proxy",
+      "symbol": "DTWEXBGS",
+      "display_name": "Broad USD Index Proxy",
+      "series": "DTWEXBGS",
+      "last": 118.0795,
+      "is_proxy": true,
+      "provider": "fred",
+      "as_of_date": "2026-04-17"
     }
   },
   "rates": {
     "us2y": {
+      "canonical_id": "rate.us.2y",
       "series": "DGS2",
-      "latest_value_pct": 4.71,
-      "provider": "fred",
-      "as_of_date": "2026-04-21"
+      "last": 4.71,
+      "unit": "pct",
+      "provider": "fred"
     },
     "us10y": {
+      "canonical_id": "rate.us.10y",
       "series": "DGS10",
-      "latest_value_pct": 4.31,
-      "provider": "fred",
-      "as_of_date": "2026-04-21"
+      "last": 4.31,
+      "unit": "pct",
+      "provider": "fred"
     }
   },
-  "commodities": {
-    "wti": {
+  "commodities": [
+    {
+      "canonical_id": "commodity.wti.futures",
       "symbol": "CL=F",
-      "latest_value": 79.3,
-      "unit": "USD/bbl",
-      "change_1d_pct": 1.02,
-      "change_20d_pct": 4.11,
-      "provider": "yfinance"
-    },
-    "brent": {
-      "symbol": "BZ=F",
-      "latest_value": 83.1,
-      "unit": "USD/bbl",
-      "change_1d_pct": 0.96,
-      "change_20d_pct": 3.88,
-      "provider": "yfinance"
-    },
-    "gold": {
-      "symbol": "GC=F",
-      "latest_value": 2388.6,
-      "unit": "USD/oz",
-      "change_1d_pct": 0.41,
-      "change_20d_pct": 5.12,
-      "provider": "yfinance"
-    },
-    "silver": {
-      "symbol": "SI=F",
-      "latest_value": 28.9,
-      "unit": "USD/oz",
-      "change_1d_pct": 0.63,
-      "change_20d_pct": 8.14,
-      "provider": "yfinance"
+      "display_name": "WTI",
+      "category": "energy",
+      "last": 89.48,
+      "change_pct": -0.21,
+      "provider": "akshare",
+      "history_status": "partial"
     }
-  },
-  "etf_flows": {
-    "gld": {
-      "symbol": "GLD",
-      "flow_1d_usd": 180000000,
-      "flow_5d_usd": 430000000,
-      "holdings_tonnes": 835.2,
-      "provider": "jin10_etf"
-    },
-    "slv": {
-      "symbol": "SLV",
-      "flow_1d_usd": -32000000,
-      "flow_5d_usd": 15000000,
-      "holdings_tonnes": 13892.4,
-      "provider": "jin10_etf"
-    }
-  },
+  ],
+  "etf_flows": [],
   "relative_value_factors": {
-    "gold_silver_ratio": null, // 默认不建议本地现算；只有上游直接给时才保留
+    "gold_silver_ratio": null,
     "us10y_minus_2y_bp": null,
     "brent_wti_spread": null
+  },
+  "unresolved_items": {
+    "exact_dxy_history": {
+      "activation_policy": "default_partial",
+      "status": "partial"
+    },
+    "jin10_etf_governance_gate": {
+      "activation_policy": "gated_before_enablement",
+      "status": "gated_before_enablement"
+    }
   }
 }
 ```
 
-> D17 里最容易掺入本地计算。本文冻结纪律是：
-> - 因子原始事实块保留；
-> - ratio / spread / label 这类字段默认不主动本地计算；
-> - 如果未来某些 factor 明确改由独立派生模块负责，再单独冻结。
-
+> D17 最忌讳把事实层改造成产品展示层。当前阶段应优先保住 list/block 结构、local-derived 正式职责，以及 partial / gated / unresolved 语义。
 ---
 
 ## 23. `entry_id` 命名建议（digest sidecar）
@@ -1314,6 +1326,62 @@
 - 本地 sidecar 统一索引；
 - 便于去重、回链、审计；
 - 不再让不同 digest 维度各自定义 ID 体系。
+
+---
+
+## 23.1 本轮复核结论：字段去重与语义归属
+
+本轮针对冻结稿做了一次“语义重复 / 高相似字段”复核，结论如下。
+
+### A. 已确认应去重的块
+
+1. **行业归属只留 D5，不在 D3 重复保留**  
+   - `issuer_profile.industry_level1` / `issuer_profile.industry_level2` 删除；
+   - 行业、板块、概念统一由 `D5_industry_board_concept.json` 承载。
+
+2. **原始财务金额留 D3，比率留 D4，不双写**  
+   - `core_financials.gross_margin_pct` / `core_financials.net_margin_pct` 删除；
+   - `cashflow_quality.operating_cashflow` 删除；
+   - 原则：D3 放报表原始金额与基础报表字段，D4 放估值 / 盈利能力 / 增长 / 现金流质量比率。
+
+3. **全市场 breadth 分层：D8 保热度横截面，D14 收窄为内部 benchmark / regime 观察**  
+   - `D8.market_breadth.above_ma20_ratio_pct` / `above_ma60_ratio_pct` 删除；
+   - D14 不再默认承载 benchmark breadth / constituent percentile 扩写，当前冻结聚焦宽基、风格与 regime 观察。
+
+4. **明显属于本地派生占位的空字段，不默认冻结**  
+   - 旧版 `D14.constituent_snapshot.*` / percentile / breadth 扩写默认删除；
+   - 以后若独立派生模块正式接管，再单独冻结。
+
+### B. 复核后允许保留、但需明确边界的相似块
+
+1. **D1 quote vs D2 bars**：允许共存  
+   - D1 是“当前快照”；
+   - D2 是“时间窗口序列”；
+   - 虽然都有 OHLC / volume，但 grain 不同，不视作重复。
+
+2. **D14 benchmark vs D17 global regime board**：允许共存  
+   - D14 解决“与目标标的直接比较的内部 benchmark 语义”；
+   - D17 解决“全球风险因子与跨市场观察板”；
+   - 允许都出现指数字段，但职责不同，不合并。
+
+3. **D9 target-linked events vs D16 external macro events**：允许共存  
+   - D9 面向目标自身与行业事件；
+   - D16 面向外部宏观 / 地缘 / 政策冲击；
+   - 不合并，但禁止互相复制同一条 event。
+
+### C. 后续冻结执行规则
+
+- **公司静态画像** → D3
+- **行业 / 板块 / 概念归属** → D5
+- **报表原始金额 / 原始财务字段** → D3
+- **估值 / 盈利能力 / 增长 / 现金流质量比率** → D4
+- **目标热度 / 市场热度横截面** → D8
+- **benchmark / regime 比较语义** → D14
+- **全球风险因子板** → D17
+
+判断口径只用一句：
+
+> **同一语义只认一个主归属块；别的维度除非粒度不同或职责不同，否则不重复冻结。**
 
 ---
 

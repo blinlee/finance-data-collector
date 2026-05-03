@@ -10,7 +10,10 @@ from finance_data_collector.dimensions.base import (
 )
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.providers.ah_public import clean_public_mapping
+from finance_data_collector.providers.ah_public import (
+    clean_public_mapping,
+    clean_public_mapping_list,
+)
 
 
 _QUOTE_MEASUREMENT_FIELDS = {
@@ -19,21 +22,21 @@ _QUOTE_MEASUREMENT_FIELDS = {
     "high",
     "low",
     "prev_close",
-    "volume",
-    "amount",
-    "turnover",
-    "turnover_ratio",
-    "amplitude",
-    "pct_change",
+    "volume_shares",
+    "turnover_amount",
+    "change_pct",
     "change_amount",
 }
+_QUOTE_ALLOWED_FIELDS = _QUOTE_MEASUREMENT_FIELDS | {"quote_timestamp", "trade_date", "currency"}
+_ORDERBOOK_ALLOWED_FIELDS = {"bids", "asks", "best_bid", "best_ask"}
+_TRADING_STATUS_ALLOWED_FIELDS = {"is_halted", "halt_reason", "tradable", "limit_state"}
 
 
 D1_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
     dimension_id="D1",
     route_name="quote_snapshot",
     provider_id="akshare",
-    note="Task-5 public-first adapter stub for quote snapshot coverage.",
+    note="V3-frozen D1 quote snapshot route: akshare bid/ask + trading-status chain.",
 )
 
 
@@ -54,6 +57,55 @@ def build_d1_from_public(
     )
 
 
+def _normalize_quote(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
+    quote = clean_public_mapping((snapshot or {}).get("quote"))
+    return {
+        key: value
+        for key, value in quote.items()
+        if key in _QUOTE_ALLOWED_FIELDS
+    }
+
+
+def _normalize_orderbook(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
+    raw = clean_public_mapping((snapshot or {}).get("orderbook_lite"))
+    bids = [
+        {
+            key: value
+            for key, value in item.items()
+            if key in {"level", "price", "volume_shares"}
+        }
+        for item in clean_public_mapping_list(raw.get("bids"))
+    ]
+    asks = [
+        {
+            key: value
+            for key, value in item.items()
+            if key in {"level", "price", "volume_shares"}
+        }
+        for item in clean_public_mapping_list(raw.get("asks"))
+    ]
+    payload = {
+        "bids": [item for item in bids if item],
+        "asks": [item for item in asks if item],
+        "best_bid": raw.get("best_bid"),
+        "best_ask": raw.get("best_ask"),
+    }
+    return {
+        key: value
+        for key, value in payload.items()
+        if key in _ORDERBOOK_ALLOWED_FIELDS and value not in (None, [], {})
+    }
+
+
+def _normalize_trading_status(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
+    trading_status = clean_public_mapping((snapshot or {}).get("trading_status"))
+    return {
+        key: value
+        for key, value in trading_status.items()
+        if key in _TRADING_STATUS_ALLOWED_FIELDS
+    }
+
+
 def build_d1(
     target_context: TargetContext,
     *,
@@ -62,14 +114,18 @@ def build_d1(
     snapshot: Mapping[str, Any] | None = None,
     source_providers: Sequence[str] | None = None,
 ) -> StructuredDimensionArtifact:
-    quote_snapshot = clean_public_mapping(snapshot)
-    if not any(field in quote_snapshot for field in _QUOTE_MEASUREMENT_FIELDS):
-        quote_snapshot = {}
+    normalized_snapshot = clean_public_mapping(snapshot)
+    quote = _normalize_quote(normalized_snapshot)
+    orderbook_lite = _normalize_orderbook(normalized_snapshot)
+    trading_status = _normalize_trading_status(normalized_snapshot)
 
-    coverage_status = CoverageStatus.AVAILABLE if quote_snapshot else CoverageStatus.SOURCE_GAP
+    if not any(field in quote for field in _QUOTE_MEASUREMENT_FIELDS):
+        quote = {}
+
+    coverage_status = CoverageStatus.AVAILABLE if quote else CoverageStatus.SOURCE_GAP
     missing_reasons = []
     if coverage_status is CoverageStatus.SOURCE_GAP:
-        missing_reasons = ["public quote snapshot route did not return usable data"]
+        missing_reasons = ["frozen D1 quote route did not return usable V3 quote fields"]
 
     return build_structured_artifact(
         dimension_id="D1",
@@ -81,8 +137,9 @@ def build_d1(
         coverage_status=coverage_status,
         source_providers=source_providers or D1_PUBLIC_ADAPTER.source_providers,
         data={
-            "quote_snapshot": quote_snapshot,
-            "trading_session": {},
+            "quote": quote,
+            "orderbook_lite": orderbook_lite,
+            "trading_status": trading_status,
         },
         missing_reasons=missing_reasons,
     )

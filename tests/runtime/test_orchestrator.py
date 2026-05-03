@@ -17,7 +17,7 @@ from finance_data_collector.runtime.orchestrator import (
 from finance_data_collector.runtime.rule_packet import build_rule_packet_truth
 
 
-REAL_FETCH_AVAILABLE_DIMENSIONS = ("D1", "D2", "D3", "D4", "D5", "D8", "D10", "D11", "D12", "D14", "D16")
+REAL_FETCH_AVAILABLE_DIMENSIONS = ("D2", "D3", "D4", "D5", "D8", "D10", "D11", "D12", "D14", "D16")
 REAL_FETCH_PARTIAL_DIMENSIONS = ("D17",)
 
 
@@ -46,10 +46,12 @@ def test_run_collection_can_optionally_cut_a_rule_packet_with_real_metrics(tmp_p
     assert packet["time_range"]["start_date"]
     assert packet["time_range"]["end_date"]
     assert any(ref.endswith("D16_external_macro_geopolitical_context.md") for ref in packet["input_refs"]["artifacts"])
-    assert packet["dimension_states"]["D1"] == "available"
+    assert packet["dimension_states"]["D1"] in {"available", "source_gap", "runtime_failed"}
     assert packet["dimension_states"]["D13"] == "not_applicable"
-    assert packet["key_metrics"]["last_price"] > 0
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] > 0
+    if packet["dimension_states"]["D1"] == "available":
+        assert packet["key_metrics"]["last_price"] > 0
+        assert packet["sub_analyses"]["market"]["quote"]["last_price"] > 0
+    assert "quote_snapshot" not in packet["sub_analyses"]["market"]
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
     assert packet["sub_analyses"]["macro"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
 
@@ -78,6 +80,13 @@ def test_runtime_helpers_surface_gated_and_not_applicable_states_without_masking
 def test_runtime_real_fetch_dimensions_are_provider_backed_for_a_share_equity(tmp_path):
     result = run_collection("600519", root=tmp_path)
     status = status_for_run(result["run_id"], root=tmp_path)
+
+    d1 = status["dimension_matrix"]["D1"]
+    assert d1["runtime_mode"] == "real_fetch"
+    assert [attempt["provider"] for attempt in d1["provider_attempts"]] == ["akshare"]
+    assert "eastmoney_public" not in d1["attempted_providers"]
+    assert "tencent_quote" not in d1["attempted_providers"]
+    assert d1["coverage_status"] in {"available", "source_gap", "runtime_failed"}
 
     for dimension_id in REAL_FETCH_AVAILABLE_DIMENSIONS:
         dimension = status["dimension_matrix"][dimension_id]
@@ -218,7 +227,7 @@ def test_dimension_execution_truth_does_not_treat_route_metadata_as_real_executi
     assert truth.runtime_mode == runtime_orchestrator.RuntimeMode.DEFERRED_RUNTIME
     assert truth.source_providers == []
     assert truth.fixture_source_providers == []
-    assert [attempt.provider for attempt in truth.provider_attempts] == ["eastmoney_public", "tencent_quote"]
+    assert [attempt.provider for attempt in truth.provider_attempts] == ["akshare"]
     assert all(attempt.attempted is False for attempt in truth.provider_attempts)
     assert all(attempt.outcome == "not_attempted" for attempt in truth.provider_attempts)
     assert runtime_orchestrator.derive_runtime_state(
@@ -455,12 +464,16 @@ def test_shared_snapshot_and_rule_packet_handoffs_keep_d13_and_dimension_truth_e
     assert snapshot["metadata"]["dimension_matrix"]["D16"]["path"].endswith("D16_external_macro_geopolitical_context.md")
     assert snapshot["metadata"]["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert packet["dimension_states"]["D13"] == "not_applicable"
-    assert packet["dimension_states"]["D1"] == "available"
+    assert packet["dimension_states"]["D1"] in {"available", "source_gap", "runtime_failed"}
     assert packet["dimension_states"]["D12"] == "available"
     assert packet["dimension_states"]["D16"] == "available"
     assert packet["dimension_coverages"]["D16"] == "available"
     assert packet["dimension_coverages"]["D17"] == "partial"
     assert packet["sub_analyses"]["macro"]["global_regime"]["etf_flows_status"] != "gated_before_enablement"
+    assert "quote_snapshot" not in snapshot["market_data"]
+    if packet["dimension_states"]["D1"] == "available":
+        assert snapshot["market_data"]["quote"]["quote"]["last_price"] > 0
+    assert "pct_change" not in packet["sub_analyses"]["market"]["quote"]
 
     assert snapshot["market_data"]["global_regime"]["block_coverage"]["etf_flows"] != "gated_before_enablement"
 

@@ -1093,10 +1093,12 @@ def _shared_snapshot_sections(
         }
 
     market_data = {
-        "quote_snapshot": section_surface(
+        "quote": section_surface(
             "D1",
             d1,
-            snapshot=d1["data"]["quote_snapshot"],
+            quote=d1["data"]["quote"],
+            orderbook_lite=d1["data"].get("orderbook_lite", {}),
+            trading_status=d1["data"].get("trading_status", {}),
         ),
         "price_window": section_surface(
             "D2",

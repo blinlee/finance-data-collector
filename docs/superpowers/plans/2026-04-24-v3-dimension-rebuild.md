@@ -8,6 +8,53 @@
 
 **Tech Stack:** Python 3, pytest, existing `finance_data_collector` runtime/provider/model layers, V3 frozen docs, public-source provider integrations already present in the repo (`akshare`, Tencent/Eastmoney public routes, Jin10, FRED, yfinance, governance helpers), git.
 
+## Execution law for this plan
+
+This plan inherits one non-negotiable law:
+
+> `docs/finance-data-collector-final-freeze-V3.md` is the only default truth for implementation and final acceptance.
+
+Unless implementation produces explicit reviewable evidence that V3 is wrong or impossible on a specific point, workers must obey V3 exactly.
+
+This plan must be executed defensively against the repository's known historical failure mode:
+
+- fake data used to satisfy tests,
+- placeholders used to fake completeness,
+- fabricated libraries / routes / provider assumptions,
+- spec language that is too vague to stop cheating,
+- tests that validate broad shape but not real truth.
+
+Therefore every major task below must be interpreted as requiring:
+
+1. field-level truth,
+2. route-level truth,
+3. provenance honesty,
+4. anti-fake acceptance,
+5. evidence-backed deviation only.
+
+"Route-level truth" here includes frozen library / module / function-chain truth whenever V3 already specifies them. Workers may not silently substitute ad-hoc scraping, guessed libraries, or easier unofficial paths just to obtain plausibly shaped data.
+
+"Tests pass" is necessary but not sufficient.
+
+## Where V3 schema detail must live
+
+The V3 frozen document contains schema detail at different levels of granularity. This plan must not leave that detail floating outside execution assets.
+
+Schema detail must be anchored in three places:
+
+1. **V3 frozen design** remains the top authority for the final field matrix and semantics.
+2. **Spec** must carry the implementation interpretation rules for schema ownership, artifact placement, route obedience, sidecar boundaries, and deviation rules.
+3. **Plan** must translate schema truth into task-level execution gates so workers cannot satisfy a task with vague "dimension works" claims.
+
+Concretely:
+
+- broad repository-wide schema/contract laws belong in the spec,
+- per-dimension execution obligations belong in the plan,
+- if a dimension is digest-first, the plan must still name the sidecar/index/schema duties explicitly,
+- if a dimension is JSON-main, the plan must still require field-family acceptance rather than only final artifact existence.
+
+No worker may treat the detailed V3 schema as optional reading outside the implementation task itself.
+
 ---
 
 ## File Structure / Responsibility Map
@@ -17,6 +64,7 @@
 - Create: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 - Create: `docs/audit/2026-04-24-v3-deletion-matrix.md`
 - Create: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
+- Create/maintain within audit pack: per-dimension field-family acceptance gates tied back to V3 frozen schema
 
 ### Dimension modules
 - Retained / rebuilt individually: `d7_market_structure.py`, `d10_research_digest.py`, `d12_event_rule_metadata.py`, `d16_external_context.py`, `d17_global_regime_factor_board.py`
@@ -46,7 +94,10 @@
 - Modify: `src/finance_data_collector/models/common.py` (only if freshness helpers truly belong there)
 
 ### Test ownership map
-- Delete grouped legacy files:
+
+Test files are disposable in this rebuild. If design and contract truth have changed substantially, tests should be rewritten boldly rather than preserved for continuity theater.
+
+Delete grouped legacy files:
   - `tests/dimensions/test_d1_d4_structured_family.py`
   - `tests/dimensions/test_d5_d8_context_family.py`
   - `tests/dimensions/test_d9_d11_digest_family.py`
@@ -90,6 +141,8 @@ Expected: template markers exist.
 
 - [ ] **Step 3: Fill the acceptance checklist first**
 - [ ] **Step 4: Fill the Phase 0 summary template with all 17 dimensions**
+- [ ] **Step 4A: For each dimension, define field-family acceptance gates instead of only dimension labels**
+- [ ] **Step 4B: For each dimension, record anti-fake checks (placeholder / pseudo-live / fabricated route / undeclared local-derived)**
 - [ ] **Step 5: Re-run the grep check**
 
 Run: `rg -n "TODO|TEMPLATE" docs/audit/2026-04-24-v3-*.md`
@@ -120,8 +173,9 @@ git commit -m "docs: add V3 rebuild audit pack"
 
 - [ ] **Step 1: Fill D7/D10/D12/D16/D17 retained-assets sections with code evidence**
 - [ ] **Step 2: Record route proofs and freshness requirements for the retain group**
-- [ ] **Step 3: Mark polluted helpers/tests for deletion**
-- [ ] **Step 4: Sanity-check coverage of all five retained dimensions**
+- [ ] **Step 3: Record field-family truth obligations for each retained dimension from V3 frozen schema**
+- [ ] **Step 4: Mark polluted helpers/tests for deletion**
+- [ ] **Step 5: Sanity-check coverage of all five retained dimensions**
 
 Run: `rg -n "## D7|## D10|## D12|## D16|## D17" docs/audit/2026-04-24-v3-phase0-audit-summary.md`
 
@@ -156,7 +210,8 @@ git commit -m "docs: audit retain-group dimensions for V3 rebuild"
 - [ ] **Step 1: Mark D1-D6/D8/D9/D13/D14/D15 for delete-and-rebuild and capture the exact polluted surfaces**
 - [ ] **Step 2: Capture D11 deletion-only scope explicitly**
 - [ ] **Step 3: Record D13’s current inline-scaffold gap**
-- [ ] **Step 4: Sanity-check D11 references before deletion starts**
+- [ ] **Step 4: For each rebuild dimension, extract the V3 field-family obligations that future tasks must satisfy**
+- [ ] **Step 5: Sanity-check D11 references before deletion starts**
 
 Run: `rg -n "D11|build_d11|d11_" src/finance_data_collector tests`
 
@@ -208,6 +263,8 @@ git commit -m "refactor: remove D11 from the V3 rebuild cycle"
 
 ### Task 5: Replace grouped dimension-family tests with one-dimension-one-file ownership suites
 
+This task should be executed aggressively. Because the rebuild changes design truth, schema truth, route truth, and acceptance truth, preserving old tests is usually a liability rather than an asset.
+
 **Files:**
 - Delete: `tests/dimensions/test_d1_d4_structured_family.py`
 - Delete: `tests/dimensions/test_d5_d8_context_family.py`
@@ -222,6 +279,7 @@ Run: `pytest tests/dimensions -q`
 Expected: FAIL because the new suites are incomplete and grouped family files still encode legacy assumptions.
 
 - [ ] **Step 3: Delete the grouped family suites**
+- [ ] **Step 3A: Rewrite any surviving dimension test file whose semantics were shaped by the old contract instead of trying to patch it in place**
 - [ ] **Step 4: Make the new files collect cleanly**
 - [ ] **Step 5: Re-run collection**
 
@@ -282,6 +340,14 @@ git commit -m "refactor: decontaminate delete-and-rebuild dimensions"
 
 ### Task 7: Rebuild D16 external context
 
+**Required V3 reading before coding:** Read the D16-related sections, artifact/sidecar rules, runtime contract rules, and the D16 field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.17 (D16 row in 17-dimension table), 6.1 special notes for digest-first dimensions, D16 sidecar rule, 3.3 unified handoff contract, and the spec rule that D16 must rebuild around real Jin10 plus approved search-backed evidence chains.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → impact on D16 fields/sidecar semantics → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** digest main body; sidecar entries; `coverage_status`; entry-level/source-level `uncertainty_flags`; macro/geopolitical/policy/time-context sections; search-backed evidence entries and their source attribution / provenance fields.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d16_external_context.py`
 - Modify: `src/finance_data_collector/providers/jin10.py`
@@ -293,7 +359,7 @@ git commit -m "refactor: decontaminate delete-and-rebuild dimensions"
 - Modify: `tests/e2e/test_external_truth_validation.py`
 - Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 
-- [ ] **Step 1: Write failing tests for D16 route truth, section coverage, and freshness**
+- [ ] **Step 1: Write failing tests for D16 route truth, section coverage, freshness, sidecar schema fields, uncertainty/coverage semantics, and Jin10 + search-backed evidence-chain ownership**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d16_external_context.py tests/providers/test_runtime_routes.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -301,6 +367,8 @@ Run: `pytest tests/dimensions/test_d16_external_context.py tests/providers/test_
 Expected: FAIL because current D16 handling does not yet satisfy all V3 rebuild gates.
 
 - [ ] **Step 3: Rebuild D16 fetch and builder logic**
+- [ ] **Step 3A: Implement the frozen search-backed evidence route explicitly in provider/live_fetch ownership instead of leaving it as an implied helper path**
+- [ ] **Step 3B: Prove every required V3 contract field is either populated, honestly partial, or evidence-backed missing**
 - [ ] **Step 4: Re-run targeted tests**
 - [ ] **Step 5: Commit**
 
@@ -311,6 +379,14 @@ git commit -m "feat: rebuild D16 external context"
 
 ### Task 8: Rebuild D17 global regime factor board
 
+**Required V3 reading before coding:** Read the D17-related sections, list-item identity rules, ownership/schema-boundary rules, and the D17 field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.18 (D17 row in 17-dimension table), D17 minimal identity rule, 3.3 unified handoff contract, and D17 field matrix rows for `equity_indices[]`, `index_futures[]`, `volatility[]`, `fx[]`, `rates[]`, `commodities[]`, `etf_flows[]`, and `relative_value_factors[]`.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected board section/list family → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** `equity_indices[]`; `index_futures[]`; `volatility[]`; `fx[]`; `rates[]`; `commodities[]`; `etf_flows[]`; `relative_value_factors[]`; minimal identity fields (`canonical_id` / `symbol` / `display_name`); region/target-market/category/metric fields; price-like/latest-value families.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d17_global_regime_factor_board.py`
 - Modify: `src/finance_data_collector/providers/global_regime.py`
@@ -320,26 +396,38 @@ git commit -m "feat: rebuild D16 external context"
 - Modify: `tests/dimensions/test_d17_global_regime_factor_board.py`
 - Modify: `tests/runtime/test_live_fetch_d17.py`
 - Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/models/test_rule_packet.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+- Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 
-- [ ] **Step 1: Write failing tests for D17 block coverage, unresolved-items, freshness, and local-derived disclosure**
+- [ ] **Step 1: Write failing tests for D17 block coverage across all frozen legs, unresolved-items, freshness, local-derived disclosure, minimal identity/schema inheritance per list family, and D17-specific route truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
-Run: `pytest tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py -v`
+Run: `pytest tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py -v`
 
 Expected: FAIL on current truth/freshness/coverage drift.
 
 - [ ] **Step 3: Rebuild D17 provider aggregation and builder semantics**
+- [ ] **Step 3A: Enforce V3 field-family coverage for each frozen board leg instead of only top-level artifact existence**
+- [ ] **Step 3B: Record D17 route-proof evidence for volatility / FX / rates / relative-value legs in the audit matrix**
 - [ ] **Step 4: Re-run targeted tests**
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d17_global_regime_factor_board.py src/finance_data_collector/providers/global_regime.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/rule_packet.py tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py
+git add src/finance_data_collector/dimensions/d17_global_regime_factor_board.py src/finance_data_collector/providers/global_regime.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py src/finance_data_collector/runtime/rule_packet.py tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py docs/audit/2026-04-24-v3-route-proof-matrix.md
 git commit -m "feat: rebuild D17 factor board"
 ```
 
 ### Task 9: Rebuild D12 event rule metadata
+
+**Required V3 reading before coding:** Read the D12-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`, especially event/rule metadata ownership and provider-direct vs local-derived boundaries. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.12 (D12 row in 17-dimension table), 3.4 unified field-governance discipline, D12 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected metadata/rule fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** dividends/splits; earnings/report calendars; exchange/trading rules; contract/specification metadata; rollover/delivery-rule metadata.
 
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d12_event_rule_metadata.py`
@@ -350,7 +438,7 @@ git commit -m "feat: rebuild D17 factor board"
 - Modify: `tests/runtime/test_live_fetch_d4_d12.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 
-- [ ] **Step 1: Write failing tests for D12 metadata truth**
+- [ ] **Step 1: Write failing tests for D12 metadata truth, field-family completeness, and provider-direct vs local-derived ownership**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d12_event_rule_metadata.py tests/runtime/test_live_fetch_d4_d12.py tests/runtime/test_orchestrator.py -v`
@@ -368,6 +456,14 @@ git commit -m "feat: rebuild D12 metadata"
 
 ### Task 10: Rebuild D7 market structure
 
+**Required V3 reading before coding:** Read the D7-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`, including market-structure ownership and applicability semantics. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.7 (D7 row in 17-dimension table), 3.4 unified field-governance discipline, D7 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected structure fields / applicability semantics → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** northbound/southbound; margin financing / securities lending; dragon-tiger / seat signals; shareholder increase/decrease; pledge / structural-participation fields.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d7_market_structure.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
@@ -378,7 +474,7 @@ git commit -m "feat: rebuild D12 metadata"
 - Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D7 route truth, freshness, and honest degradation**
+- [ ] **Step 1: Write failing tests for D7 route truth, freshness, honest degradation, and field-family coverage required by V3**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d7_market_structure.py tests/runtime/test_live_fetch_d7.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
@@ -396,6 +492,14 @@ git commit -m "feat: rebuild D7 market structure"
 
 ### Task 11: Rebuild D10 research digest
 
+**Required V3 reading before coding:** Read the D10-related sections, digest-main/sidecar rules, and D10 field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.10 (D10 row in 17-dimension table), 6.1 special notes for digest-first dimensions, 3.3 unified handoff contract, D10 field matrix rows, and the frozen search-backed research / analyst / rating / forecast evidence-chain requirement.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected digest/sidecar fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** digest main body; report/forecast/rating sidecar index; institution/title/rating/target-price fields; forecast revision / earnings-estimate families; search-backed evidence rows and provenance/source-chain fields.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d10_research_digest.py`
 - Modify: `src/finance_data_collector/runtime/live_fetch.py`
@@ -405,8 +509,9 @@ git commit -m "feat: rebuild D7 market structure"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+- Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 
-- [ ] **Step 1: Write failing tests for D10 route truth, freshness, and honest degradation**
+- [ ] **Step 1: Write failing tests for D10 route truth, freshness, honest degradation, digest sidecar/index schema truth, and frozen search-backed route ownership**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
@@ -414,15 +519,25 @@ Run: `pytest tests/dimensions/test_d10_research_digest.py tests/runtime/test_liv
 Expected: FAIL on current mixed old/new semantics.
 
 - [ ] **Step 3: Rebuild D10 with frozen research/forecast/rating sources only**
+- [ ] **Step 3A: Implement and validate the frozen search-backed research route explicitly instead of leaving route ownership implied**
+- [ ] **Step 3B: Prove digest-main + sidecar schema responsibilities exactly match V3 instead of collapsing into a vague markdown output**
 - [ ] **Step 4: Re-run targeted tests**
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d10_research_digest.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py
+git add src/finance_data_collector/dimensions/d10_research_digest.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py docs/audit/2026-04-24-v3-route-proof-matrix.md
 git commit -m "feat: rebuild D10 research digest"
 ```
 
 ### Task 12: Rebuild D1 quote snapshot
+
+**Required V3 reading before coding:** Read the D1-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.1 (D1 row in 17-dimension table), 3.4 unified field-governance discipline, D1 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected quote snapshot fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** latest price; change/change-rate; volume/turnover; trading status; quote snapshot identity and timestamp fields.
 
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d1_quote_snapshot.py`
@@ -433,7 +548,7 @@ git commit -m "feat: rebuild D10 research digest"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D1 route truth, freshness, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D1 route truth, freshness, old-surface removal, and frozen field-family completeness**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d1_quote_snapshot.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -451,6 +566,14 @@ git commit -m "feat: rebuild D1 quote snapshot"
 
 ### Task 13: Rebuild D2 price window
 
+**Required V3 reading before coding:** Read the D2-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.2 (D2 row in 17-dimension table), 3.4 unified field-governance discipline, D2 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected price-window fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** daily/weekly/monthly bars; minute/intraday windows; price-window timestamps; OHLCV and turnover families where frozen.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d2_price_window.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -460,7 +583,7 @@ git commit -m "feat: rebuild D1 quote snapshot"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D2 route truth, freshness, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D2 route truth, freshness, old-surface removal, and frozen window/schema coverage**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d2_price_window.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -478,6 +601,14 @@ git commit -m "feat: rebuild D2 price window"
 
 ### Task 14: Rebuild D3 fundamentals
 
+**Required V3 reading before coding:** Read the D3-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.3 (D3 row in 17-dimension table), 3.4 unified field-governance discipline, D3 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected issuer/fundamental fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** issuer profile;主营/industry/profile families; reporting meta; company/basic identity; fundamental background fields.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d3_fundamentals.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -487,7 +618,7 @@ git commit -m "feat: rebuild D2 price window"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D3 route truth, freshness, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D3 route truth, freshness, old-surface removal, and issuer/fundamental field-family completeness**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d3_fundamentals.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -505,6 +636,14 @@ git commit -m "feat: rebuild D3 fundamentals"
 
 ### Task 15: Rebuild D4 valuation ratios
 
+**Required V3 reading before coding:** Read the D4-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.4 (D4 row in 17-dimension table), 3.4 unified field-governance discipline, D4 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected ratio/valuation fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** valuation ratios; profitability ratios; growth ratios; cash-flow / quality ratio families.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d4_valuation_ratios.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -514,7 +653,7 @@ git commit -m "feat: rebuild D3 fundamentals"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D4 route truth, freshness, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D4 route truth, freshness, old-surface removal, and ratio-family schema truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d4_valuation_ratios.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -532,6 +671,14 @@ git commit -m "feat: rebuild D4 valuation ratios"
 
 ### Task 16: Rebuild D5 industry / board / concept
 
+**Required V3 reading before coding:** Read the D5-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.5 (D5 row in 17-dimension table), 3.4 unified field-governance discipline, D5 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected industry/board/concept fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** industry membership; board membership; concept/theme membership; peer/reference comparison hooks.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d5_industry_board_concept.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -541,7 +688,7 @@ git commit -m "feat: rebuild D4 valuation ratios"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D5 route truth, freshness, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D5 route truth, freshness, old-surface removal, and industry/board/concept field-family truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d5_industry_board_concept.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -559,6 +706,14 @@ git commit -m "feat: rebuild D5 industry board concept"
 
 ### Task 17: Rebuild D6 fund flow
 
+**Required V3 reading before coding:** Read the D6-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.6 (D6 row in 17-dimension table), 3.4 unified field-governance discipline, D6 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected flow fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** main-force flow; large-order flow; board-level flow; structure/preference flow fields.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d6_fund_flow.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -568,7 +723,7 @@ git commit -m "feat: rebuild D5 industry board concept"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D6 route truth, freshness, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D6 route truth, freshness, old-surface removal, and flow-field schema truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d6_fund_flow.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -586,6 +741,14 @@ git commit -m "feat: rebuild D6 fund flow"
 
 ### Task 18: Rebuild D8 market heat
 
+**Required V3 reading before coding:** Read the D8-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`, especially heat/breadth ownership boundaries. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.8 (D8 row in 17-dimension table), breadth/heat boundary notes, 3.4 unified field-governance discipline, D8 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected heat/breadth fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** heat/ranking fields; limit-up/down / streak families; market breadth families; sentiment indicator families.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d8_market_heat.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -595,7 +758,7 @@ git commit -m "feat: rebuild D6 fund flow"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D8 route/source truth and old-surface removal**
+- [ ] **Step 1: Write failing tests for D8 route/source truth, old-surface removal, and heat/breadth field-family truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d8_market_heat.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -613,6 +776,14 @@ git commit -m "feat: rebuild D8 market heat"
 
 ### Task 19: Rebuild D9 news digest
 
+**Required V3 reading before coding:** Read the D9-related sections, digest-main/sidecar rules, and D9 field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.9 (D9 row in 17-dimension table), 6.1 special notes for digest-first dimensions, 3.3 unified handoff contract, D9 field matrix rows, and the frozen search-backed / news-search evidence-chain requirement.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected digest/sidecar fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** digest main body; news/announcement/event sidecar index; event-summary families; back-link / traceability fields; search-backed evidence rows; provenance/source-chain fields.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d9_news_digest.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -620,25 +791,38 @@ git commit -m "feat: rebuild D8 market heat"
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
 - Modify: `tests/dimensions/test_d9_news_digest.py`
 - Modify: `tests/runtime/test_orchestrator.py`
+- Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+- Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 
-- [ ] **Step 1: Write failing tests for D9 route/source truth and old-surface removal**
+- [ ] **Step 1: Write failing tests for D9 route/source truth, old-surface removal, digest sidecar/index schema truth, and frozen search-backed news-route ownership**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
-Run: `pytest tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
+Run: `pytest tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
 
 Expected: FAIL because D9 has been decontaminated and is not yet rebuilt.
 
 - [ ] **Step 3: Rebuild D9 from the decontaminated baseline**
+- [ ] **Step 3A: Implement and validate the frozen search-backed news route explicitly instead of leaving route ownership implied**
 - [ ] **Step 4: Re-run targeted tests**
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/finance_data_collector/dimensions/d9_news_digest.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py
+git add src/finance_data_collector/dimensions/d9_news_digest.py src/finance_data_collector/providers/ah_public.py src/finance_data_collector/runtime/live_fetch.py src/finance_data_collector/runtime/orchestrator.py tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py docs/audit/2026-04-24-v3-route-proof-matrix.md
 git commit -m "feat: rebuild D9 news digest"
 ```
 
 ### Task 20: Rebuild D13 commodity-special
+
+**Required V3 reading before coding:** Read the D13-related sections, applicability rules, contract-boundary notes, and D13 field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**Practical D13 status note:** In the current repository, D13 should be treated as practically absent during decontamination. The intent is to keep it absent until this task rebuilds it, not to force a literal deletion step where no meaningful implementation surface exists.
+
+**V3 section refs:** 6.13 (D13 row in 17-dimension table), D13 contract-boundary notes, D13 `not_applicable + applicability_context` notes, 3.3 unified handoff contract.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected applicability/contract fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** `not_applicable`; `applicability_context`; preserved outer-contract slot; no fake commodity payload for current A-share phase-1 scope.
 
 **Files:**
 - Modify/Create: `src/finance_data_collector/dimensions/d13_commodity_special.py`
@@ -650,7 +834,7 @@ git commit -m "feat: rebuild D9 news digest"
 - Modify: `tests/models/test_artifact_index.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 
-- [ ] **Step 1: Write failing tests for D13 builder ownership, boundary truth, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D13 builder ownership, boundary truth, old-surface removal, and `not_applicable + applicability_context` contract preservation**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d13_commodity_special.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py tests/runtime/test_orchestrator.py -v`
@@ -668,6 +852,14 @@ git commit -m "feat: rebuild D13 commodity special"
 
 ### Task 21: Rebuild D14 index benchmark
 
+**Required V3 reading before coding:** Read the D14-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`, especially benchmark/regime boundary rules. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.14 (D14 row in 17-dimension table), breadth ownership boundary note, 3.4 unified field-governance discipline, D14 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected benchmark/regime fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** internal benchmark/index fields; style/regime observation fields; no leakage of D8 breadth raw ownership into D14.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d14_index_benchmark.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -677,7 +869,7 @@ git commit -m "feat: rebuild D13 commodity special"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D14 route truth, applicability, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D14 route truth, applicability, old-surface removal, and benchmark/regime field-family truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d14_index_benchmark.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -695,6 +887,14 @@ git commit -m "feat: rebuild D14 index benchmark"
 
 ### Task 22: Rebuild D15 convertible linkage
 
+**Required V3 reading before coding:** Read the D15-related sections, applicability rules, and D15 field matrix in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 6.15 (D15 row in 17-dimension table), D15 conditional/applicability notes, 3.4 unified field-governance discipline, D15 field matrix rows.
+
+**Deviation evidence shape:** frozen route/function-chain → attempted implementation path → reproducible blocker evidence → affected conditional/linkage fields → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** applicability gate; stock-bond mapping; premium/linkage fields; convertible snapshot families; `not_applicable` honesty when mapping absent.
+
 **Files:**
 - Modify: `src/finance_data_collector/dimensions/d15_convertible_linkage.py`
 - Modify: `src/finance_data_collector/providers/ah_public.py`
@@ -704,7 +904,7 @@ git commit -m "feat: rebuild D14 index benchmark"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
-- [ ] **Step 1: Write failing tests for D15 applicability, route truth, and old-surface removal**
+- [ ] **Step 1: Write failing tests for D15 applicability, route truth, old-surface removal, and conditional-schema truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -722,6 +922,14 @@ git commit -m "feat: rebuild D15 convertible linkage"
 
 ### Task 23: Realign shared provider registry and governance truth
 
+**Required V3 reading before coding:** Read the cross-dimension route/governance/ownership rules and relevant dimension field matrices in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 3.3 unified handoff contract, 3.4 unified field-governance discipline, Layer 0 identity/routing rules, Layer 1 dimension rules, cross-dimension ownership notes in relevant field matrices.
+
+**Deviation evidence shape:** frozen route/library/function-chain rule → attempted implementation path → reproducible blocker evidence → affected dimensions/runtime ownership → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** route registry truth; governance ownership metadata; deviation recording; runtime-state derivation inputs.
+
 **Files:**
 - Modify: `src/finance_data_collector/providers/registry.py`
 - Modify: `src/finance_data_collector/providers/governance.py`
@@ -733,7 +941,7 @@ git commit -m "feat: rebuild D15 convertible linkage"
 - Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 - Modify: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
 
-- [ ] **Step 1: Write failing tests for shared route ownership, attempt evidence, and runtime-state derivation**
+- [ ] **Step 1: Write failing tests for shared route ownership, attempt evidence, runtime-state derivation, and deviation-evidence enforcement**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governance.py tests/runtime/test_orchestrator.py -v`
@@ -741,6 +949,7 @@ Run: `pytest tests/providers/test_runtime_routes.py tests/providers/test_governa
 Expected: FAIL because the shared registry/governance layer still reflects pre-rebuild semantics.
 
 - [ ] **Step 3: Rebuild registry/governance truth logic**
+- [ ] **Step 3A: Prove every retained route/library/function-chain matches V3 frozen implementation truth or has an explicit evidence-backed exception**
 - [ ] **Step 4: Re-run targeted tests**
 - [ ] **Step 5: Commit**
 
@@ -750,6 +959,14 @@ git commit -m "feat: realign provider registry and governance truth"
 ```
 
 ### Task 24: Rebuild the runtime consumer chain, handoff truth, and CLI messaging
+
+**Required V3 reading before coding:** Read the artifact/handoff/runtime contract sections and relevant dimension contract notes in `docs/finance-data-collector-final-freeze-V3.md`. Implementation must follow the frozen library/route/function-chain, artifact ownership, and field semantics. If any required path is unreachable or unreasonable, capture evidence, report it in audit/review artifacts, and propose the exact replacement path instead of improvising.
+
+**V3 section refs:** 3.3 unified handoff contract, Layer 0 identity/routing rules, Layer 1 dimension rules, relevant artifact/contract notes for D9/D10/D13/D16/D17.
+
+**Deviation evidence shape:** frozen runtime/contract rule → attempted implementation path → reproducible blocker evidence → affected runtime artifact / handoff surface → proposed replacement path → reviewer-facing recommendation.
+
+**Field-family checklist:** artifact index; shared snapshot; rule packet; handoff packet; reader/explain/CLI-facing contract fields; provenance/freshness surfacing.
 
 **Files:**
 - Modify: `src/finance_data_collector/runtime/orchestrator.py`
@@ -769,7 +986,7 @@ git commit -m "feat: realign provider registry and governance truth"
 - Modify: `tests/models/test_artifact_index.py`
 - Modify: `tests/cli/test_cli_smoke.py`
 
-- [ ] **Step 1: Write failing tests for runtime provenance, freshness surfacing, and handoff truth**
+- [ ] **Step 1: Write failing tests for runtime provenance, freshness surfacing, handoff truth, and schema-boundary preservation into runtime artifacts**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
 Run: `pytest tests/runtime/test_orchestrator.py tests/runtime/test_explain.py tests/models/test_shared_snapshot.py tests/models/test_rule_packet.py tests/models/test_artifact_index.py tests/cli/test_cli_smoke.py -v`
@@ -808,6 +1025,7 @@ Expected: PASS, with failures only if real route/freshness/correctness gates are
 
 - [ ] **Step 3: Update the audit pack with final facts**
 - [ ] **Step 4: Run one final grep for forbidden fake-complete patterns**
+- [ ] **Step 4A: Re-check every dimension against its field-family acceptance gates, not just final artifact existence**
 
 Run: `rg -n "placeholder|representative_fixture|demo_fixture|fake payload|pseudo-live" src/finance_data_collector tests`
 
@@ -830,6 +1048,8 @@ Before handing this plan to execution:
 - Phase-1 decontamination must complete before any delete-and-rebuild dimension is implemented.
 - The acceptance checklist must define freshness concretely per dimension family.
 - The route-proof matrix must document every frozen route and any allowed exception approval.
+- The route-proof matrix must also document frozen library/module/function-chain truth where V3 specifies them, so workers cannot swap in web scraping or guessed alternatives.
+- Every dimension task must carry explicit field-family acceptance gates derived from V3, so no worker can satisfy the task with broad shape-only output.
 - Every dimension must have a dedicated ownership test file.
 - Every delete-and-rebuild dimension must prove its old surface was removed before the new builder is accepted.
 - No task may proceed by inventing data to satisfy shape or demo expectations.

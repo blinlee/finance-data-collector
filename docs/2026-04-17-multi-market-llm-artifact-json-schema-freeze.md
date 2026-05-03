@@ -1068,28 +1068,79 @@
 ```json
 {
   "data": {
-    "primary_benchmarks": [
-      {
-        "symbol": "000300.SH",
-        "name": "沪深300",
-        "change_pct": 0.62
+    "broad_market_benchmarks": {
+      "sse_composite": {
+        "last_price": 4093.25,
+        "change_pct": -0.32,
+        "turnover_cny": 1234396207619,
+        "volume_shares": 671166092
+      },
+      "szse_component": {
+        "last_price": 15043.45,
+        "change_pct": -0.88,
+        "turnover_cny": 1570096212349,
+        "volume_shares": 761022818
+      },
+      "chinext_index": {
+        "last_price": 3720.25,
+        "change_pct": -0.87,
+        "turnover_cny": 745896070643,
+        "volume_shares": 240499020
+      },
+      "star50_index": {
+        "last_price": 1432.59,
+        "change_pct": -1.28,
+        "turnover_cny": 96366136986,
+        "volume_shares": 11446540
+      },
+      "bse_50_index": {
+        "last_price": 1378.03,
+        "change_pct": -3.04,
+        "turnover_cny": 19065160000,
+        "volume_shares": 7516551
       }
-    ],
-    "breadth_metrics": {},
-    "constituent_snapshot": {},
-    "derived_metrics": {
-      "above_ma20_ratio": null,
-      "above_ma60_ratio": null,
-      "relative_strength_vs_benchmark": null
+    },
+    "style_benchmarks": {
+      "csi_2000_index": {
+        "last_price": 3485.39,
+        "change_pct": -1.59,
+        "turnover_cny": 599510100000,
+        "volume_shares": 372202242
+      },
+      "growth_index": {
+        "last_price": 3916.58,
+        "change_pct": -0.43,
+        "turnover_cny": 237320786193,
+        "volume_shares": 62737680
+      },
+      "value_index": {
+        "last_price": 4599.36,
+        "change_pct": 0.15,
+        "turnover_cny": 132241255271,
+        "volume_shares": 131723586
+      },
+      "dividend_index": {
+        "last_price": 3284.40,
+        "change_pct": 0.70,
+        "turnover_cny": 39801230380,
+        "volume_shares": 38930563
+      }
+    },
+    "internal_regime_observation": {
+      "growth_vs_value_change_spread_pct": -0.58,
+      "dividend_vs_growth_change_spread_pct": 1.13,
+      "dominant_style_hint": "dividend_over_growth",
+      "market_regime_hint": "style_split"
     }
   }
 }
 ```
 
 冻结说明：
-- benchmark 主体信息继续硬冻结
-- 宽度比例与相对强弱先视为 `derived_optional`，避免伪装成上游稳定直出字段
-- D14 只服务**目标市场内部** benchmark / breadth，不承载全球 cross-market 指标；外部联动转入 D17
+- D14 A 股当前正式冻结为 **宽基 benchmark + 风格 benchmark + 内部 regime 观察** 三块，不再冻结 breadth / constituent / percentile 扩写
+- 风格代理正式固定为：`growth_index = 全指成长(000057)`、`value_index = 全指价值(000058)`、`dividend_index = 红利指数(000015)`
+- `internal_regime_observation.*` 全部视为本地派生，不得伪装成上游稳定直出字段
+- D14 只服务**目标市场内部** benchmark / regime，不承载全球 cross-market 指标；外部联动转入 D17
 
 ### 8.12 `D15_convertible_bond_linkage.json`
 

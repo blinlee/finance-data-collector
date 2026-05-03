@@ -58,6 +58,36 @@ After this design is adopted, the repository must not keep three parallel truths
 
 The implementation truth must collapse to `finance-data-collector-final-freeze-V3.md`.
 
+### 2.1.1 V3 frozen design is the only truth unless disproved by implementation evidence
+
+For this repository, V3 is not merely the highest-level design source. It is the **only default truth** for implementation and acceptance.
+
+That means:
+
+- if current code disagrees with V3, code is presumed wrong,
+- if current tests disagree with V3, tests are presumed wrong,
+- if current spec or plan text is looser than V3, that looser text must be tightened,
+- if a worker claims V3 is impractical, the worker must produce concrete implementation evidence rather than preference or convenience arguments.
+
+Allowed rebuttal evidence is limited to things such as:
+
+- real route unavailability,
+- real provider payload mismatch,
+- real field semantics ambiguity discovered during implementation,
+- real runtime impossibility that can be reproduced and reviewed.
+
+Without that evidence, implementation must obey V3 exactly.
+
+This rule exists because this repository has already suffered from fake-complete delivery patterns where workers passed tests through:
+
+- placeholder values,
+- fabricated or pseudo-live data,
+- fake libraries or fake routes,
+- weak runtime stubs,
+- test-oriented shape matching that did not satisfy the real design.
+
+This rebuild explicitly rejects that behavior.
+
 ### 2.2 Full-conformance default
 
 The default rule for every rebuilt dimension, runtime surface, and test suite is full conformance to the complete design in `finance-data-collector-final-freeze-V3.md`.
@@ -93,6 +123,22 @@ Absent that evidence, developers may **not**:
 
 Frozen routes must be treated as binding.
 
+This binding applies not only to rough data-source family, but also to the frozen implementation chain when V3 has already specified it at actionable level, including:
+
+- library choice,
+- provider/module choice,
+- route / endpoint family,
+- function / method chain,
+- ownership of provider-direct vs local-derived fields.
+
+Workers may not replace a frozen implementation chain with:
+
+- ad-hoc web scraping,
+- guessed alternative libraries,
+- neighboring unofficial routes,
+- convenience wrappers invented during implementation,
+- any other "close enough" data path chosen only because it is easier to make tests pass.
+
 They may only be changed under the deviation rule above, with the evidence captured in audit/review artifacts rather than hidden in code edits.
 
 ### 2.5 Acceptance must prove conformance to the frozen design
@@ -102,6 +148,14 @@ The rebuild is not successful merely because the repository emits cleaner code o
 Success requires proving that the resulting implementation, runtime outputs, and tests conform to `finance-data-collector-final-freeze-V3.md` as the final acceptance source of truth.
 
 Any implementation or test that passes while drifting away from the frozen design must be treated as a failure of the rebuild process, not as acceptable progress.
+
+Acceptance must therefore answer three questions per rebuilt surface:
+
+1. does the implementation conform to the V3-frozen schema and route truth,
+2. does the test suite prove that conformance instead of merely proving shape compatibility,
+3. if something in V3 cannot be implemented, is there explicit evidence explaining why.
+
+If the answer to any of those is no, the surface is not accepted.
 
 ---
 
@@ -182,7 +236,7 @@ Anything inside these five dimensions that violates V3, fakes source truth, or p
 
 ## 4.2 Delete-and-rebuild group
 
-The following dimensions are deleted and rebuilt in rebuild mode:
+The following dimensions enter rebuild mode:
 
 - D1
 - D2
@@ -197,6 +251,12 @@ The following dimensions are deleted and rebuilt in rebuild mode:
 - D15
 
 These dimensions are not to be treated as patch candidates. They must be assumed untrustworthy until rebuilt directly against V3.
+
+Important clarification for D13:
+
+- the repository currently appears to have no trustworthy D13 implementation or D13-specific test surface to preserve,
+- so the practical action for D13 in this cycle is to keep it absent during decontamination and rebuild it later in its scheduled batch,
+- not to force a literal deletion task where no meaningful implementation asset exists.
 
 ## 4.3 Delete only, no rebuild in this cycle
 
@@ -382,7 +442,7 @@ Recommended order:
 - D9
 
 #### Batch 3 — conditional and special dimensions
-- D13
+- D13 (currently absent in practical terms; keep absent during decontamination, then rebuild in this batch)
 - D14
 - D15
 
@@ -424,6 +484,14 @@ They must instead prove:
 3. fresh and correct data behavior,
 4. honest handling of partial / missing / unresolved cases.
 
+They must also actively prevent the specific historical failure mode of this repository:
+
+- fake provider output dressed as live output,
+- placeholder values that satisfy type checks,
+- route substitution that still returns plausibly shaped data,
+- local fabrication that is not disclosed as local-derived,
+- test fixtures that accidentally teach the wrong schema or field ownership.
+
 ## 9.3 Test rewrite structure
 
 Tests should be rebuilt in three layers:
@@ -431,6 +499,22 @@ Tests should be rebuilt in three layers:
 1. delete polluted legitimacy-cover tests,
 2. rebuild dimension contract + route/source truth tests,
 3. rebuild a small set of trustworthy e2e validations.
+
+Because this rebuild is a large contract reset rather than an incremental refactor, test files should be treated as disposable unless audit proves they remain V3-aligned.
+
+In particular:
+
+- broad test-file rewrites are allowed,
+- grouped legacy suites should be deleted aggressively when they encode old semantics,
+- preserving historical test structure is not a value by itself,
+- keeping obsolete tests is worse than rewriting them,
+- any test file that teaches the worker the wrong route, wrong schema, wrong ownership, or wrong completeness standard should default to deletion.
+
+For serious rebuild tasks, the test stack must explicitly include:
+
+1. **schema/field tests** — confirm required frozen fields and ownership boundaries,
+2. **route/source tests** — confirm the builder calls the frozen route family or approved evidence-backed exception,
+3. **anti-fake tests** — confirm placeholders, pseudo-live payloads, fabricated defaults, and silent downgrades are rejected.
 
 ---
 
@@ -551,7 +635,44 @@ A green test suite must mean truth alignment, not merely valid shape.
 
 Final acceptance must be judged against `finance-data-collector-final-freeze-V3.md` as the hard baseline for fields, routes, artifact ownership, and semantic boundaries.
 
+Acceptance must explicitly map rebuilt surfaces back to the corresponding V3 design sections and field matrices, rather than judging only from local task output or test success.
+
+That means reviewers must ask, for each implemented surface:
+
+- which V3 section governs this surface,
+- which frozen field matrix rows govern it,
+- which frozen library / provider / function-chain rules govern it,
+- whether code, tests, and runtime outputs match those exact frozen requirements.
+
 If code or tests pass while drifting away from that frozen design, the rebuild must be treated as not accepted.
+
+### 11.9 Schema-level acceptance, not just dimension-level acceptance
+
+Acceptance must happen at schema level, not just at the level of broad dimension intent.
+
+For every rebuilt dimension, the implementation and tests must prove:
+
+- required frozen fields are present,
+- field names and nesting match the frozen schema,
+- field ownership is correct (`provider-direct` vs `local-derived` vs runtime contract field),
+- applicable / partial / missing / unresolved semantics are preserved,
+- digest-first dimensions place schema detail into the correct sidecar / index / metadata surfaces rather than dropping it from the design.
+
+It is not acceptable to say "the dimension is basically implemented" if the frozen field matrix is not actually enforced.
+
+### 11.10 Non-implementable frozen requirements need evidence packets
+
+If a frozen requirement cannot be implemented, the repository must not silently narrow scope.
+
+Instead it must produce an explicit evidence packet covering:
+
+- the frozen field or route,
+- the attempted implementation path,
+- the provider/runtime evidence showing the blocker,
+- the exact fallback behavior,
+- the proposed design correction if V3 itself is wrong.
+
+Without that packet, "cannot implement" is not an acceptable closure reason.
 
 ---
 
@@ -561,6 +682,8 @@ This cycle succeeds only if the repository reaches the following state:
 
 - `finance-data-collector-final-freeze-V3.md` becomes the only implementation and acceptance truth,
 - route/source truth is traceable,
+- every retained or rebuilt dimension lands data that is real, correct, and fresh for the claimed target/time window,
+- no retained or rebuilt dimension is allowed to satisfy acceptance by reusing historical samples, stale snapshots, cached pseudo-live payloads, or any other aged data disguised as current runtime truth,
 - old pollution chains are removed,
 - top-level runtime code is clean enough to not teach wrong semantics,
 - tests protect truth rather than fake legitimacy,

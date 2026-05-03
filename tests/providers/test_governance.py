@@ -15,16 +15,16 @@ from finance_data_collector.providers.governance import (
 from finance_data_collector.providers.registry import provider_meta, resolve_runtime_routes
 
 
-def test_jin10_etf_provider_is_default_enabled_for_formal_d17_use():
+def test_jin10_etf_provider_stays_gated_before_formal_d17_enablement():
     meta = provider_meta("jin10_etf_flows")
     details = provider_governance_details("jin10_etf_flows")
 
     assert meta.role is ProviderRole.PRIMARY
-    assert meta.activation_policy is ActivationPolicy.DEFAULT_ENABLED
-    assert can_auto_activate(meta) is True
+    assert meta.activation_policy is ActivationPolicy.GATED_BEFORE_ENABLEMENT
+    assert can_auto_activate(meta) is False
     assert details["role"] == ProviderRole.PRIMARY.value
-    assert details["activation_policy"] == ActivationPolicy.DEFAULT_ENABLED.value
-    assert details["auto_activate"] is True
+    assert details["activation_policy"] == ActivationPolicy.GATED_BEFORE_ENABLEMENT.value
+    assert details["auto_activate"] is False
 
 
 def test_primary_provider_metadata_stays_visible():
@@ -117,7 +117,7 @@ def test_registry_exposes_runtime_route_plan_surface_for_task3_dimensions():
 def test_registry_exposes_mainline_public_route_plan_for_default_dimensions():
     routes = resolve_runtime_routes("D1", "a_share_equity")
 
-    assert [route.provider for route in routes] == ["eastmoney_public", "tencent_quote"]
+    assert [route.provider for route in routes] == ["akshare"]
     assert all(route.route_role == "mainline_public" for route in routes)
     assert all(route.attempt_evidence == "coverage_status" for route in routes)
 

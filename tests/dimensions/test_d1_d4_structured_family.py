@@ -65,11 +65,13 @@ def test_d1_builder_returns_traceable_artifact(fake_a_share_equity: TargetContex
         run_id="run_demo_001",
         as_of=as_of,
         snapshot={
-            "last_price": 1668.0,
-            "open": 1650.0,
-            "high": 1678.0,
-            "low": 1648.5,
-            "volume": 123456,
+            "quote": {
+                "last_price": 1668.0,
+                "open": 1650.0,
+                "high": 1678.0,
+                "low": 1648.5,
+                "volume_shares": 123456,
+            },
         },
     )
 
@@ -82,7 +84,7 @@ def test_d1_builder_returns_traceable_artifact(fake_a_share_equity: TargetContex
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
     assert artifact.state.coverage_status is CoverageStatus.AVAILABLE
     assert artifact.sources[0].provider_id == "akshare"
-    assert artifact.data["quote_snapshot"]["last_price"] == 1668.0
+    assert artifact.data["quote"]["last_price"] == 1668.0
 
 
 @pytest.mark.parametrize(
@@ -233,7 +235,7 @@ def test_d4_index_without_public_ratio_route_is_source_gap_not_not_applicable(
         (
             build_d1,
             {"snapshot": "bad-shape"},
-            {"quote_snapshot": {}, "trading_session": {}},
+            {"quote": {}, "orderbook_lite": {}, "trading_status": {}},
         ),
         (
             build_d2,
@@ -330,7 +332,7 @@ def test_d2_semantically_empty_bar_entries_do_not_report_available(
                     "volume": "sample/demo turnover",
                 }
             },
-            {"quote_snapshot": {}, "trading_session": {}},
+            {"quote": {}, "orderbook_lite": {}, "trading_status": {}},
         ),
         (
             build_d2,
@@ -393,7 +395,7 @@ def test_d1_d4_representative_literals_degrade_to_honest_source_gap(
         (
             build_d1,
             {"snapshot": {"last_price": "placeholder price", "volume": "demo data"}},
-            {"quote_snapshot": {}, "trading_session": {}},
+            {"quote": {}, "orderbook_lite": {}, "trading_status": {}},
         ),
         (
             build_d2,
@@ -487,14 +489,16 @@ def test_d1_keeps_real_quote_fields_but_prunes_representative_annotations(
         run_id="run_demo_001",
         as_of=as_of,
         snapshot={
-            "last_price": 1668.0,
-            "volume": 123456,
-            "comment": "Representative quote color",
+            "quote": {
+                "last_price": 1668.0,
+                "volume_shares": 123456,
+                "comment": "Representative quote color",
+            },
         },
     )
 
     assert artifact.coverage_status is CoverageStatus.AVAILABLE
-    assert artifact.data["quote_snapshot"] == {
+    assert artifact.data["quote"] == {
         "last_price": 1668.0,
-        "volume": 123456,
+        "volume_shares": 123456,
     }

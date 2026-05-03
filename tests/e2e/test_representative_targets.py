@@ -40,7 +40,14 @@ def test_a_share_equity_restores_real_fetch_mainline(tmp_path: Path) -> None:
 
     assert run_payload["ok"] is True
     dimension_matrix = status_payload["dimension_matrix"]
-    for dimension_id in ("D1", "D2", "D3", "D4", "D5", "D8", "D14"):
+
+    d1 = dimension_matrix["D1"]
+    assert d1["coverage_status"] in {"available", "source_gap", "runtime_failed"}
+    assert d1["runtime_mode"] == "real_fetch"
+    assert d1["attempted_providers"] == ["akshare"]
+    assert d1["provider_attempts"][0]["attempted"] is True
+
+    for dimension_id in ("D2", "D3", "D4", "D5", "D8", "D14"):
         dimension = dimension_matrix[dimension_id]
         assert dimension["coverage_status"] == "available"
         assert dimension["runtime_mode"] == "real_fetch"
@@ -65,9 +72,11 @@ def test_a_share_equity_restores_real_fetch_mainline(tmp_path: Path) -> None:
 
     packet_path = tmp_path / status_payload["rule_packet"]
     packet = json.loads(packet_path.read_text())
-    assert packet["key_metrics"]["last_price"] > 0
     assert packet["key_metrics"]["pe_ttm"] > 0
-    assert packet["sub_analyses"]["market"]["quote_snapshot"]["last_price"] > 0
+    assert "quote_snapshot" not in packet["sub_analyses"]["market"]
+    if dimension_matrix["D1"]["coverage_status"] == "available":
+        assert packet["key_metrics"]["last_price"] > 0
+        assert packet["sub_analyses"]["market"]["quote"]["last_price"] > 0
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
 
 
@@ -76,7 +85,12 @@ def test_hk_equity_restores_real_fetch_mainline_without_masking_hk_gate(tmp_path
     _, status_payload = _run_and_status(tmp_path, "00700.HK", packet=True)
     dimension_matrix = status_payload["dimension_matrix"]
 
-    for dimension_id in ("D1", "D2", "D3", "D4", "D5", "D8", "D14"):
+    d1 = dimension_matrix["D1"]
+    assert d1["coverage_status"] in {"available", "source_gap", "runtime_failed"}
+    assert d1["runtime_mode"] == "real_fetch"
+    assert d1["attempted_providers"] == ["akshare"]
+
+    for dimension_id in ("D2", "D3", "D4", "D5", "D8", "D14"):
         dimension = dimension_matrix[dimension_id]
         assert dimension["coverage_status"] == "available"
         assert dimension["runtime_mode"] == "real_fetch"

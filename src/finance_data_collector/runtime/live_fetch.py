@@ -16,8 +16,10 @@ import httpx
 from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.common import ProviderAttempt, ProviderAttemptOutcome
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.providers.base import ProviderRouteRole
+from finance_data_collector.providers.ah_public import clean_public_mapping
+from finance_data_collector.providers.base import ActivationPolicy, ProviderRouteRole
 from finance_data_collector.providers.jin10 import (
+    build_jin10_gated_attempt,
     fetch_jin10_calendar,
     fetch_jin10_etf_dates,
     fetch_jin10_etf_report,
@@ -27,6 +29,7 @@ from finance_data_collector.providers.jin10 import (
     fetch_jin10_xnews_detail,
     fetch_jin10_xnews_listing,
 )
+from finance_data_collector.providers.registry import provider_meta
 
 _EASTMONEY_HEADERS = {
     "User-Agent": "Mozilla/5.0",
@@ -1852,7 +1855,114 @@ def _relative_strength(target_bars: list[dict[str, Any]], benchmark_bars: list[d
     }
 
 
+def _akshare_symbol(target_context: TargetContext) -> str:
+    digits = re.search(r"(\d{5,6})$", target_context.symbol)
+    if digits is not None:
+        return digits.group(1)
+    return target_context.symbol
+
+
+def _akshare_mapping_frame(frame: Any) -> dict[str, Any]:
+    try:
+        if hasattr(frame, "to_dict"):
+            rows = frame.values.tolist()
+            if rows and len(rows[0]) >= 2:
+                return {str(row[0]).strip(): row[1] for row in rows if row and str(row[0]).strip()}
+    except Exception:
+        return {}
+    return {}
+
+
+def _normalize_akshare_d1_payload(raw: Mapping[str, Any], *, target_context: TargetContext, observed_at: str) -> dict[str, Any]:
+    raw = dict(raw or {})
+    quote = {
+        "last_price": _to_float(raw.get("最新") or raw.get("最新价") or raw.get("last_price")),
+        "prev_close": _to_float(raw.get("昨收") or raw.get("prev_close")),
+        "open": _to_float(raw.get("今开") or raw.get("open")),
+        "high": _to_float(raw.get("最高") or raw.get("high")),
+        "low": _to_float(raw.get("最低") or raw.get("low")),
+        "change_amount": _to_float(raw.get("涨跌") or raw.get("change_amount")),
+        "change_pct": _to_float(raw.get("涨幅") or raw.get("涨跌幅") or raw.get("change_pct")),
+        "volume_shares": _to_float(raw.get("总手") or raw.get("成交量") or raw.get("volume_shares")),
+        "turnover_amount": _to_float(raw.get("金额") or raw.get("成交额") or raw.get("turnover_amount")),
+        "quote_timestamp": observed_at,
+        "trade_date": observed_at[:10],
+        "currency": raw.get("currency") or target_context.currency,
+    }
+    quote = {key: value for key, value in quote.items() if value not in (None, "")}
+
+    def build_side(prefix: str) -> list[dict[str, Any]]:
+        levels: list[dict[str, Any]] = []
+        for level in range(1, 6):
+            price = _to_float(raw.get(f"{prefix}{level}") or raw.get(f"{prefix}{level}_price"))
+            volume = _to_float(raw.get(f"{prefix}{level}_vol") or raw.get(f"{prefix}{level}_volume") or raw.get(f"{prefix}{level}_shares"))
+            if price is None and volume is None:
+                continue
+            levels.append({"level": level, "price": price, "volume_shares": volume})
+        return levels
+
+    bids = build_side("buy") or build_side("bid")
+    asks = build_side("sell") or build_side("ask")
+    orderbook_lite = {
+        "bids": bids,
+        "asks": asks,
+        "best_bid": bids[0]["price"] if bids else None,
+        "best_ask": asks[0]["price"] if asks else None,
+    }
+    orderbook_lite = {key: value for key, value in orderbook_lite.items() if value not in (None, [], {})}
+
+    change_pct = quote.get("change_pct")
+    limit_state = None
+    if isinstance(change_pct, (int, float)):
+        if target_context.market is Market.HK:
+            limit_state = "normal"
+        elif change_pct >= 9.8:
+            limit_state = "up_limit"
+        elif change_pct <= -9.8:
+            limit_state = "down_limit"
+        else:
+            limit_state = "normal"
+
+    trading_status = {
+        "is_halted": bool(raw.get("is_halted", False)),
+        "halt_reason": raw.get("halt_reason"),
+        "tradable": raw.get("tradable") if isinstance(raw.get("tradable"), bool) else not bool(raw.get("is_halted", False)),
+        "limit_state": limit_state,
+    }
+    trading_status = {key: value for key, value in trading_status.items() if value not in (None, "")}
+    return {"quote": quote, "orderbook_lite": orderbook_lite, "trading_status": trading_status}
+
+
+def _fetch_akshare_d1_snapshot(target_context: TargetContext) -> dict[str, Any]:
+    import akshare as ak
+
+    symbol = _akshare_symbol(target_context)
+    observed_at = _now_iso()
+    raw = _akshare_mapping_frame(ak.stock_bid_ask_em(symbol=symbol))
+
+    if target_context.market is Market.CN_A:
+        try:
+            halts = ak.stock_tfp_em(date=observed_at[:10].replace("-", ""))
+            if hasattr(halts, "empty") and not halts.empty:
+                code_series = halts.iloc[:, 1].astype(str)
+                matched = halts[code_series == symbol]
+                if hasattr(matched, "empty") and not matched.empty:
+                    halt_row = matched.iloc[0].to_dict()
+                    raw["is_halted"] = True
+                    raw["halt_reason"] = halt_row.get("停牌原因")
+                    raw["tradable"] = False
+        except Exception:
+            pass
+
+    return _normalize_akshare_d1_payload(raw, target_context=target_context, observed_at=observed_at)
+
+
 def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
+    d1_payload, d1_attempt = _attempt(
+        "akshare",
+        lambda: _fetch_akshare_d1_snapshot(target_context),
+        detail="akshare D1 quote snapshot route executed",
+    )
     eastmoney_data, eastmoney_attempt = _attempt(
         "eastmoney_public",
         lambda: _fetch_eastmoney_quote(target_context),
@@ -1909,35 +2019,10 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
     benchmark_bars = benchmark_bars or []
     research_entries = research_entries or []
 
-    price_scale = _price_scale(target_context)
-    quote_snapshot = {
-        "last_price": _to_float(eastmoney_data.get("f43"), scale=price_scale),
-        "open": _to_float(eastmoney_data.get("f46"), scale=price_scale),
-        "high": _to_float(eastmoney_data.get("f44"), scale=price_scale),
-        "low": _to_float(eastmoney_data.get("f45"), scale=price_scale),
-        "prev_close": _to_float(eastmoney_data.get("f60"), scale=price_scale),
-        "volume": _to_float(eastmoney_data.get("f47")),
-        "amount": _to_float(eastmoney_data.get("f48")),
-        "turnover_ratio": _to_float(eastmoney_data.get("f168"), scale=100),
-        "pct_change": _to_float(eastmoney_data.get("f170"), scale=100),
-        "change_amount": _to_float(eastmoney_data.get("f169"), scale=price_scale),
-        "amplitude": _to_float(eastmoney_data.get("f171"), scale=100),
-    }
-    quote_snapshot = {key: value for key, value in quote_snapshot.items() if value is not None}
-    if not quote_snapshot and target_quote:
-        quote_snapshot = {
-            "last_price": target_quote.get("last_price"),
-            "open": target_quote.get("open"),
-            "high": target_quote.get("high"),
-            "low": target_quote.get("low"),
-            "prev_close": target_quote.get("prev_close"),
-            "volume": target_quote.get("volume"),
-            "pct_change": target_quote.get("pct_change"),
-            "change_amount": target_quote.get("change_amount"),
-        }
-        quote_snapshot = {key: value for key, value in quote_snapshot.items() if value is not None}
-    if quote_snapshot:
-        quote_snapshot["provider_observed_at"] = _now_iso()
+    d1_payload = d1_payload or {}
+    quote_snapshot = d1_payload if isinstance(d1_payload, dict) else {}
+
+    quote_fields = clean_public_mapping(quote_snapshot.get("quote"))
 
     basics = {}
     if eastmoney_data:
@@ -1977,16 +2062,16 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
         }
 
     heat_snapshot = {
-        "turnover": quote_snapshot.get("amount"),
-        "turnover_ratio": quote_snapshot.get("turnover_ratio"),
-        "volume": quote_snapshot.get("volume"),
+        "turnover": quote_fields.get("turnover_amount"),
+        "turnover_ratio": _to_float(eastmoney_data.get("f168"), scale=100),
+        "volume": quote_fields.get("volume_shares"),
     }
     if not any(value is not None for value in heat_snapshot.values()) and target_quote:
         heat_snapshot = {"volume": target_quote.get("volume")}
     heat_snapshot = {key: value for key, value in heat_snapshot.items() if value is not None}
     heat_metrics = {
-        "target_pct_change": quote_snapshot.get("pct_change"),
-        "target_change_amount": quote_snapshot.get("change_amount"),
+        "target_pct_change": quote_fields.get("change_pct"),
+        "target_change_amount": quote_fields.get("change_amount"),
     }
     heat_metrics = {key: value for key, value in heat_metrics.items() if value is not None}
 
@@ -2014,7 +2099,7 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
     benchmark_metrics = {key: value for key, value in benchmark_metrics.items() if value is not None}
 
     dimension_attempts = {
-        "D1": [eastmoney_attempt, target_quote_attempt],
+        "D1": [d1_attempt],
         "D2": [tencent_bars_attempt],
         "D3": [eastmoney_attempt],
         "D4": [eastmoney_attempt, target_quote_attempt],
@@ -2024,7 +2109,7 @@ def fetch_ah_runtime_bundle(target_context: TargetContext) -> AhRuntimeBundle:
         "D14": [benchmark_quote_attempt, benchmark_bars_attempt],
     }
     dimension_sources = {
-        "D1": (["eastmoney_public"] if eastmoney_data else (["tencent_quote"] if quote_snapshot else [])),
+        "D1": (["akshare"] if quote_fields else []),
         "D2": ["tencent_quote"] if recent_bars or history_bars else [],
         "D3": ["eastmoney_public"] if basics else [],
         "D4": (["eastmoney_public", "tencent_quote"] if ratios and used_tencent_ratio_fields else (["eastmoney_public"] if ratios else [])),
@@ -2803,7 +2888,11 @@ def fetch_external_runtime_bundle(target_context: TargetContext) -> ExternalRunt
     yfinance_bundle, yfinance_attempt = _attempt("yfinance", _fetch_yfinance_bundle, detail="yfinance global regime route executed")
     fred_bundle, fred_attempt = _attempt("fred", _fetch_fred_bundle, detail="FRED rates / broad USD route executed")
     akshare_bundle, akshare_attempt = _attempt("akshare", _fetch_akshare_bundle, detail="AKShare global board route executed")
-    jin10_etf_bundle, jin10_etf_attempt = _attempt("jin10_etf_flows", _fetch_jin10_etf_bundle, detail="Jin10 ETF DataCenter route executed")
+    if provider_meta("jin10_etf_flows").activation_policy is ActivationPolicy.GATED_BEFORE_ENABLEMENT:
+        jin10_etf_bundle = None
+        jin10_etf_attempt = build_jin10_gated_attempt(detail="Jin10 ETF DataCenter route remains governance-gated before formal enablement")
+    else:
+        jin10_etf_bundle, jin10_etf_attempt = _attempt("jin10_etf_flows", _fetch_jin10_etf_bundle, detail="Jin10 ETF DataCenter route executed")
 
     macro_bundle = macro_bundle or {"target_context": target_context, "events": [], "macro_releases": [], "policy_risk_events": [], "holiday_context": [], "background_explainers": [], "derived_metrics": {}, "attempted_providers": ["jin10_public_macro"]}
     yfinance_bundle = yfinance_bundle or {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}}

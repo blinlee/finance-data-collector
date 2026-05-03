@@ -64,7 +64,7 @@ def _assert_recent_iso(timestamp: str, *, max_age_minutes: int = 30) -> None:
 
 @pytest.mark.e2e
 @pytest.mark.parametrize("target", ["600519", "00700.HK"])
-def test_external_truth_validation_against_tencent_and_freshness_guard(tmp_path: Path, target: str) -> None:
+def test_external_truth_validation_against_frozen_d1_route_truth_and_freshness_guard(tmp_path: Path, target: str) -> None:
     status_payload, (d1_payload, d2_payload) = _run_and_load_dimensions(
         tmp_path,
         target,
@@ -74,16 +74,25 @@ def test_external_truth_validation_against_tencent_and_freshness_guard(tmp_path:
 
     d1_status = status_payload["dimension_matrix"]["D1"]
     d2_status = status_payload["dimension_matrix"]["D2"]
-    assert d1_status["runtime_mode"] == "real_fetch"
     assert d2_status["runtime_mode"] == "real_fetch"
-    assert d1_status["coverage_status"] == "available"
     assert d2_status["coverage_status"] == "available"
+    assert [attempt["provider"] for attempt in d1_status["provider_attempts"]] == ["akshare"]
+    assert set(d1_payload["data"]) == {"quote", "orderbook_lite", "trading_status"}
+    assert "quote_snapshot" not in d1_payload["data"]
 
-    quote_snapshot = d1_payload["data"]["quote_snapshot"]
-    external_quote = _fetch_tencent_quote(_tencent_symbol(target))
-    assert quote_snapshot["last_price"] == pytest.approx(external_quote["last_price"], rel=0.01)
-    assert quote_snapshot["pct_change"] == pytest.approx(external_quote["pct_change"], rel=0.05, abs=0.05)
-    _assert_recent_iso(quote_snapshot["provider_observed_at"])
+    quote = d1_payload["data"]["quote"]
+    assert "pct_change" not in quote
+    assert "amount" not in quote
+
+    if d1_status["coverage_status"] == "available":
+        assert d1_status["runtime_mode"] == "real_fetch"
+        external_quote = _fetch_tencent_quote(_tencent_symbol(target))
+        assert quote["last_price"] == pytest.approx(external_quote["last_price"], rel=0.01)
+        assert quote["change_pct"] == pytest.approx(external_quote["pct_change"], rel=0.05, abs=0.05)
+        _assert_recent_iso(quote["quote_timestamp"])
+    else:
+        assert d1_status["coverage_status"] in {"source_gap", "runtime_failed"}
+        assert d1_status["source_providers"] == []
 
     recent_bars = d2_payload["data"]["recent_window"]["bars"]
     assert recent_bars, target

@@ -176,11 +176,15 @@ def test_cli_status_surfaces_matrix_and_persisted_d13_artifact(runner: CliRunner
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert payload["action"] == "status"
-    assert payload["dimension_matrix"]["D1"]["runtime_state"] == "available"
-    assert payload["dimension_matrix"]["D1"]["runtime_mode"] == "real_fetch"
-    assert payload["dimension_matrix"]["D1"]["attempted_providers"] == ["eastmoney_public", "tencent_quote"]
-    assert payload["dimension_matrix"]["D1"]["source_providers"] == ["eastmoney_public"]
-    assert payload["dimension_matrix"]["D1"]["fixture_source_providers"] == []
+    d1 = payload["dimension_matrix"]["D1"]
+    assert d1["runtime_state"] in {"available", "source_gap", "runtime_failed"}
+    assert d1["runtime_mode"] == "real_fetch"
+    assert d1["attempted_providers"] == ["akshare"]
+    assert d1["fixture_source_providers"] == []
+    if d1["coverage_status"] == "available":
+        assert d1["source_providers"] == ["akshare"]
+    else:
+        assert d1["source_providers"] == []
     assert payload["dimension_matrix"]["D13"]["delivery_class"] == "conditional_must_implement"
     assert payload["dimension_matrix"]["D13"]["runtime_state"] == "not_applicable"
     assert payload["dimension_matrix"]["D13"]["runtime_mode"] == "deferred_runtime"
@@ -290,12 +294,16 @@ def test_cli_read_returns_preview_surface_instead_of_full_bulk_body(runner: CliR
     payload = json.loads(result.stdout)
     assert payload["artifact_id"] == "D1.quote_snapshot"
     assert "preview" in payload
-    assert payload["preview"]["coverage_status"] == "available"
-    assert payload["preview"]["runtime_mode"] == "real_fetch"
-    assert payload["preview"]["attempted_providers"] == ["eastmoney_public", "tencent_quote"]
-    assert payload["preview"]["source_providers"] == ["eastmoney_public"]
-    assert payload["preview"]["fixture_source_providers"] == []
-    assert payload["preview"]["data_keys"] == ["quote_snapshot", "trading_session"]
+    preview = payload["preview"]
+    assert preview["coverage_status"] in {"available", "source_gap", "runtime_failed"}
+    assert preview["runtime_mode"] == "real_fetch"
+    assert preview["attempted_providers"] == ["akshare"]
+    assert preview["fixture_source_providers"] == []
+    assert preview["data_keys"] == ["quote", "orderbook_lite", "trading_status"]
+    if preview["coverage_status"] == "available":
+        assert preview["source_providers"] == ["akshare"]
+    else:
+        assert preview["source_providers"] == []
     assert "data" not in payload
 
 

@@ -47,9 +47,9 @@ def test_runtime_route_plan_for_default_dimensions_is_mainline_public_truth():
     routes = resolve_runtime_routes("D1", "a_share_equity")
     attempts = build_provider_attempts_from_routes(routes, coverage_status=CoverageStatus.AVAILABLE)
 
-    assert [route.provider for route in routes] == ["eastmoney_public", "tencent_quote"]
+    assert [route.provider for route in routes] == ["akshare"]
     assert all(route.attempt_evidence == "coverage_status" for route in routes)
-    assert [attempt.provider for attempt in attempts] == ["eastmoney_public", "tencent_quote"]
+    assert [attempt.provider for attempt in attempts] == ["akshare"]
     assert all(attempt.attempted is True for attempt in attempts)
     assert all(attempt.outcome == "available" for attempt in attempts)
 
@@ -75,14 +75,14 @@ def test_deferred_route_evidence_is_derived_from_route_plan_without_claiming_exe
     assert status["source_providers"] == []
     assert status["fixture_source_providers"] == []
     assert status["attempted_providers"] == []
-    assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["eastmoney_public", "tencent_quote"]
+    assert [attempt["provider"] for attempt in status["provider_attempts"]] == ["akshare"]
     assert all(attempt["attempted"] is False for attempt in status["provider_attempts"])
 
 
 @pytest.mark.parametrize(
     ("dimension_id", "target_class", "expected_providers"),
     [
-        ("D1", "a_share_equity", ["eastmoney_public", "tencent_quote"]),
+        ("D1", "a_share_equity", ["akshare"]),
         ("D9", "a_share_equity", ["akshare"]),
         ("D11", "hk_equity", ["akshare"]),
         ("D16", "hk_equity", ["jin10_public_macro"]),
