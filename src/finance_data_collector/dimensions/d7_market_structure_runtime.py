@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime.live_fetch import (
+from finance_data_collector.runtime.live_support import (
     _EASTMONEY_HEADERS,
     _akshare_module,
     _candidate_trade_dates,

@@ -7,7 +7,7 @@ from typing import Any, Sequence
 
 from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime.live_fetch import (
+from finance_data_collector.runtime.live_support import (
     _EASTMONEY_HEADERS,
     _clean_metric,
     _clean_text,

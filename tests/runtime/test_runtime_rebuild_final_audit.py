@@ -49,6 +49,9 @@ def test_final_audit_live_fetch_compatibility_shims_are_forwarders_only() -> Non
         "_fetch_a_share_notice_corporate_actions_bundle",
         "_fetch_a_share_share_unlocks_bundle",
         "_fetch_a_share_trading_rules_bundle",
+        "_fetch_akshare_cn_a_daily_price_window",
+        "_fetch_akshare_cn_a_intraday_price_window",
+        "_fetch_jin10_macro_bundle",
         "_fetch_yfinance_bundle",
         "_fetch_fred_bundle",
         "_fetch_akshare_bundle",
@@ -59,8 +62,30 @@ def test_final_audit_live_fetch_compatibility_shims_are_forwarders_only() -> Non
             assert [type(stmt).__name__ for stmt in node.body] == ["ImportFrom", "Return"]
 
 
+def test_final_audit_dimension_modules_no_longer_import_live_fetch_privates() -> None:
+    dimension_sources = [
+        Path("src/finance_data_collector/dimensions/d1_quote_snapshot.py"),
+        Path("src/finance_data_collector/dimensions/d2_price_window.py"),
+        Path("src/finance_data_collector/dimensions/d2_price_window_runtime.py"),
+        Path("src/finance_data_collector/dimensions/d7_market_structure.py"),
+        Path("src/finance_data_collector/dimensions/d7_market_structure_runtime.py"),
+        Path("src/finance_data_collector/dimensions/d10_research_digest.py"),
+        Path("src/finance_data_collector/dimensions/d10_research_digest_runtime.py"),
+        Path("src/finance_data_collector/dimensions/d12_event_rule_metadata.py"),
+        Path("src/finance_data_collector/dimensions/d12_event_rule_metadata_runtime.py"),
+        Path("src/finance_data_collector/dimensions/d16_external_context.py"),
+        Path("src/finance_data_collector/dimensions/d16_external_context_runtime.py"),
+        Path("src/finance_data_collector/dimensions/d17_global_regime_factor_board.py"),
+        Path("src/finance_data_collector/dimensions/d17_global_regime_factor_board_runtime.py"),
+    ]
+    for path in dimension_sources:
+        source = path.read_text(encoding="utf-8")
+        assert "runtime.live_fetch" not in source, path
+
+
 def test_final_audit_runtime_files_shrank_below_monolith_failure_thresholds() -> None:
-    assert sum(1 for _ in Path("src/finance_data_collector/runtime/live_fetch.py").open("r", encoding="utf-8")) < 3200
+    assert sum(1 for _ in Path("src/finance_data_collector/runtime/live_fetch.py").open("r", encoding="utf-8")) < 400
+    assert sum(1 for _ in Path("src/finance_data_collector/runtime/live_support.py").open("r", encoding="utf-8")) < 1400
     assert sum(1 for _ in Path("src/finance_data_collector/runtime/orchestrator.py").open("r", encoding="utf-8")) < 3000
 
 

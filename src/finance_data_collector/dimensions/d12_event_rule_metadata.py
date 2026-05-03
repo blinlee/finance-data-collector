@@ -16,7 +16,7 @@ from finance_data_collector.providers.ah_public import clean_public_mapping, cle
 from finance_data_collector.providers.governance import provider_governance_details
 
 if TYPE_CHECKING:
-    from finance_data_collector.runtime.live_fetch import D12RuntimePayload
+    from finance_data_collector.runtime.live_support import D12RuntimePayload
 
 
 D12_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -290,11 +290,11 @@ def build_d12(
 
 
 def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12RuntimePayload":
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d12_event_rule_metadata_runtime as runtime_surface
 
     if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
-        return runtime_live_fetch.D12RuntimePayload(
+        return runtime_live_support.D12RuntimePayload(
             actions=[],
             buybacks=[],
             share_unlocks=[],
@@ -316,7 +316,7 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12Runt
     with ThreadPoolExecutor(max_workers=5, thread_name_prefix="fdc-d12") as executor:
         actions_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_actions(target_context),
                 detail="AKShare A-share corporate actions route executed",
@@ -326,7 +326,7 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12Runt
         )
         earnings_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_earnings_calendar(target_context),
                 detail="AKShare A-share earnings calendar route executed",
@@ -336,7 +336,7 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12Runt
         )
         notice_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_notice_corporate_actions_bundle(target_context),
                 detail="AKShare A-share corporate notice route executed",
@@ -346,7 +346,7 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12Runt
         )
         share_unlocks_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_share_unlocks_bundle(target_context),
                 detail="AKShare A-share share-unlock route executed",
@@ -356,7 +356,7 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12Runt
         )
         trading_rules_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_trading_rules_bundle(target_context),
                 detail="AKShare A-share trading-rules route executed",
@@ -385,13 +385,13 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12Runt
     block_coverage = {
         "actions": "available" if actions else "source_gap",
         "buybacks": "available"
-        if notice_attempt.outcome in {runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE, runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT}
+        if notice_attempt.outcome in {runtime_live_support.ProviderAttemptOutcome.AVAILABLE, runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT}
         else "source_gap",
         "share_unlocks": "available"
-        if share_unlocks_attempt.outcome in {runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE, runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT}
+        if share_unlocks_attempt.outcome in {runtime_live_support.ProviderAttemptOutcome.AVAILABLE, runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT}
         else "source_gap",
         "other_corporate_actions": "available"
-        if notice_attempt.outcome in {runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE, runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT}
+        if notice_attempt.outcome in {runtime_live_support.ProviderAttemptOutcome.AVAILABLE, runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT}
         else "source_gap",
         "earnings_calendar": "available" if earnings_calendar else "source_gap",
         "trading_rules": "available" if trading_rules else "source_gap",
@@ -417,7 +417,7 @@ def fetch_a_share_d12_runtime_payload(target_context: TargetContext) -> "D12Runt
         block_coverage[block] == "available"
         for block in ("actions", "buybacks", "share_unlocks", "other_corporate_actions", "earnings_calendar", "trading_rules")
     )
-    return runtime_live_fetch.D12RuntimePayload(
+    return runtime_live_support.D12RuntimePayload(
         actions=actions or [],
         buybacks=buybacks,
         share_unlocks=share_unlocks,

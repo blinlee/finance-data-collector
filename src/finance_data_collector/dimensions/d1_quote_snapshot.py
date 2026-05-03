@@ -22,7 +22,7 @@ from finance_data_collector.providers.ah_public import (
     clean_public_mapping_list,
     clean_public_scalar,
 )
-from finance_data_collector.runtime.live_fetch import (
+from finance_data_collector.runtime.live_support import (
     _D1_HALT_COLUMNS,
     _EASTMONEY_HEADERS,
     _TENCENT_HEADERS,
@@ -40,7 +40,7 @@ from finance_data_collector.runtime.live_fetch import (
 )
 
 if TYPE_CHECKING:
-    from finance_data_collector.runtime.live_fetch import D1RuntimePayload
+    from finance_data_collector.runtime.live_support import D1RuntimePayload
 
 
 D1_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -638,10 +638,10 @@ def _trading_status_payload(
 def fetch_d1_runtime_payload(target_context: TargetContext) -> "D1RuntimePayload":
     from finance_data_collector.models.common import ProviderAttempt, ProviderAttemptOutcome
     from finance_data_collector.providers.base import ProviderRouteRole
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.runtime import live_support as runtime_live_support
 
     if target_context.asset_type is not AssetType.EQUITY or target_context.market is not Market.CN_A:
-        return runtime_live_fetch.D1RuntimePayload(
+        return runtime_live_support.D1RuntimePayload(
             quote={},
             orderbook_lite={},
             trading_status={},
@@ -661,7 +661,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> "D1RuntimePayload
         xq_snapshot = {}
     currency = _clean_text(xq_snapshot.get("货币")) or _clean_text(target_context.currency)
 
-    bid_ask_snapshot, bid_ask_attempt = runtime_live_fetch._attempt(
+    bid_ask_snapshot, bid_ask_attempt = runtime_live_support._attempt(
         "akshare",
         lambda: _fetch_akshare_bid_ask_snapshot(target_context.symbol),
         detail="AKShare stock_bid_ask_em D1 quote snapshot route executed",
@@ -669,7 +669,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> "D1RuntimePayload
     )
 
     if trade_date:
-        halt_rows, halt_attempt = runtime_live_fetch._attempt(
+        halt_rows, halt_attempt = runtime_live_support._attempt(
             "akshare",
             lambda: _fetch_cn_a_halt_rows(trade_date),
             detail="AKShare stock_tfp_em D1 halt registry route executed",
@@ -726,7 +726,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> "D1RuntimePayload
             trading_status_inputs = (None, None, None)
 
     if not quote:
-        eastmoney_snapshot, eastmoney_attempt = runtime_live_fetch._attempt(
+        eastmoney_snapshot, eastmoney_attempt = runtime_live_support._attempt(
             "eastmoney_public",
             lambda: _fetch_eastmoney_quote(target_context),
             detail="Eastmoney push2delay D1 single-target quote route executed",
@@ -751,7 +751,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> "D1RuntimePayload
 
     if not quote or not orderbook_lite:
         tencent_symbol = _xq_symbol(target_context).lower()
-        tencent_snapshot, tencent_attempt = runtime_live_fetch._attempt(
+        tencent_snapshot, tencent_attempt = runtime_live_support._attempt(
             "tencent_quote",
             lambda: _fetch_tencent_quote(tencent_symbol),
             detail="Tencent qt.gtimg D1 single-target quote route executed",
@@ -809,7 +809,7 @@ def fetch_d1_runtime_payload(target_context: TargetContext) -> "D1RuntimePayload
 
     deduped_sources = list(dict.fromkeys(source_providers))
 
-    return runtime_live_fetch.D1RuntimePayload(
+    return runtime_live_support.D1RuntimePayload(
         quote=quote,
         orderbook_lite=orderbook_lite,
         trading_status=trading_status,

@@ -1,8 +1,14 @@
 from datetime import datetime
 
-from finance_data_collector.dimensions.d2_price_window import D2_PUBLIC_ADAPTER, build_d2, build_d2_from_public
+from finance_data_collector.dimensions.d2_price_window import (
+    D2_PUBLIC_ADAPTER,
+    build_d2,
+    build_d2_from_public,
+    fetch_d2_runtime_payload,
+)
 from finance_data_collector.enums import CoverageStatus
 from finance_data_collector.models.identity import TargetContext
+from finance_data_collector.runtime import live_fetch as runtime_live_fetch
 
 
 FULL_RECENT_BARS = {
@@ -152,3 +158,23 @@ def test_d2_builder_marks_partial_when_recent_bars_truth_exists_but_intraday_is_
     assert artifact.data["intraday_window"] == {}
     assert artifact.state.missing_reasons == ["missing_block:intraday_window"]
     assert "history_bars" not in artifact.data
+
+
+def test_d2_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
+    monkeypatch,
+    fake_a_share_equity: TargetContext,
+):
+    from finance_data_collector.dimensions import d2_price_window_runtime as runtime_surface
+
+    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    monkeypatch.setattr(runtime_surface, "_fetch_akshare_cn_a_daily_price_window", lambda _: FULL_RECENT_BARS)
+    monkeypatch.setattr(runtime_surface, "_fetch_akshare_cn_a_intraday_price_window", lambda _: FULL_INTRADAY_WINDOW)
+
+    payload = fetch_d2_runtime_payload(fake_a_share_equity)
+
+    assert payload.recent_bars == FULL_RECENT_BARS
+    assert payload.intraday_window == FULL_INTRADAY_WINDOW
+    assert payload.derived_metrics == runtime_surface._price_window_metrics(FULL_RECENT_BARS["bars"])
+    assert payload.source_providers == ["akshare"]
+    assert [attempt.provider for attempt in payload.provider_attempts] == ["akshare", "akshare"]
+    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()

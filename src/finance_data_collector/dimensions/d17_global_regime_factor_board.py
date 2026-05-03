@@ -9,7 +9,7 @@ from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.global_regime import build_global_regime_board
 
 if TYPE_CHECKING:
-    from finance_data_collector.runtime.live_fetch import D17RuntimePayload
+    from finance_data_collector.runtime.live_support import D17RuntimePayload
 
 
 def build_d17(
@@ -57,24 +57,24 @@ def rehydrate_d17_global_inputs(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d17_global_regime_factor_board_runtime as runtime_surface
 
-    yfinance_bundle, yfinance_attempt = runtime_live_fetch._attempt(
+    yfinance_bundle, yfinance_attempt = runtime_live_support._attempt(
         "yfinance",
         runtime_surface._fetch_yfinance_bundle,
         detail="yfinance global regime route executed",
         route="_fetch_yfinance_bundle",
         memory_scope="global_regime_core",
     )
-    fred_bundle, fred_attempt = runtime_live_fetch._attempt(
+    fred_bundle, fred_attempt = runtime_live_support._attempt(
         "fred",
         runtime_surface._fetch_fred_bundle,
         detail="FRED rates / broad USD route executed",
         route="_fetch_fred_bundle",
         memory_scope="global_regime_core",
     )
-    akshare_bundle, akshare_attempt = runtime_live_fetch._attempt(
+    akshare_bundle, akshare_attempt = runtime_live_support._attempt(
         "akshare",
         runtime_surface._fetch_akshare_bundle,
         detail="AKShare global board route executed",
@@ -82,7 +82,7 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
         memory_scope="global_regime_core",
     )
     jin10_etf_bundle = {"etf_flows": []}
-    jin10_etf_attempt = runtime_live_fetch._not_attempted_public_attempt(
+    jin10_etf_attempt = runtime_live_support._not_attempted_public_attempt(
         provider="jin10_etf_flows",
         detail="Jin10 ETF DataCenter route deferred out of the sync global-core path",
     )
@@ -132,7 +132,7 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
         "sync_deferred_blocks": ["etf_flows"],
     }
 
-    return runtime_live_fetch.D17RuntimePayload(
+    return runtime_live_support.D17RuntimePayload(
         global_inputs=global_inputs,
         provider_attempts=[yfinance_attempt, fred_attempt, akshare_attempt, jin10_etf_attempt],
         source_providers=runtime_surface._global_input_providers(global_inputs),
@@ -140,21 +140,21 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
 
 
 def enrich_d17_global_core(target_context: TargetContext, global_inputs: dict[str, Any]) -> "D17RuntimePayload":
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d17_global_regime_factor_board_runtime as runtime_surface
 
     enriched_inputs = deepcopy(global_inputs)
     provider_attempts: list[Any] = []
     derived_metrics = dict(enriched_inputs.get("derived_metrics") or {})
-    sync_deferred_blocks = runtime_live_fetch._unique_non_empty_strings(derived_metrics.get("sync_deferred_blocks"))
-    uncertainty_flags = runtime_live_fetch._unique_non_empty_strings(enriched_inputs.get("uncertainty_flags"))
+    sync_deferred_blocks = runtime_live_support._unique_non_empty_strings(derived_metrics.get("sync_deferred_blocks"))
+    uncertainty_flags = runtime_live_support._unique_non_empty_strings(enriched_inputs.get("uncertainty_flags"))
     should_enrich_etf = (
         "etf_flows" in sync_deferred_blocks
         or "sync_deferred_block:etf_flows" in uncertainty_flags
     )
 
     if should_enrich_etf:
-        etf_bundle, etf_attempt = runtime_live_fetch._attempt(
+        etf_bundle, etf_attempt = runtime_live_support._attempt(
             "jin10_etf_flows",
             runtime_surface._fetch_jin10_etf_bundle,
             detail="Jin10 ETF DataCenter staged enrich route executed",
@@ -164,23 +164,23 @@ def enrich_d17_global_core(target_context: TargetContext, global_inputs: dict[st
         provider_attempts.append(etf_attempt)
         if etf_bundle is not None:
             enriched_inputs["etf_flows"] = list((etf_bundle or {}).get("etf_flows") or [])
-        if runtime_live_fetch._provider_attempt_outcome_value(etf_attempt) in {
-            runtime_live_fetch.ProviderAttemptOutcome.AVAILABLE.value,
-            runtime_live_fetch.ProviderAttemptOutcome.INSUFFICIENT.value,
+        if runtime_live_support._provider_attempt_outcome_value(etf_attempt) in {
+            runtime_live_support.ProviderAttemptOutcome.AVAILABLE.value,
+            runtime_live_support.ProviderAttemptOutcome.INSUFFICIENT.value,
         }:
-            sync_deferred_blocks = runtime_live_fetch._remove_string_flag(sync_deferred_blocks, "etf_flows")
-            uncertainty_flags = runtime_live_fetch._remove_string_flag(uncertainty_flags, "sync_deferred_block:etf_flows")
+            sync_deferred_blocks = runtime_live_support._remove_string_flag(sync_deferred_blocks, "etf_flows")
+            uncertainty_flags = runtime_live_support._remove_string_flag(uncertainty_flags, "sync_deferred_block:etf_flows")
 
     derived_metrics["sync_deferred_blocks"] = sync_deferred_blocks
     enriched_inputs["derived_metrics"] = derived_metrics
     enriched_inputs["uncertainty_flags"] = uncertainty_flags
     enriched_inputs["target_context"] = target_context
-    enriched_inputs["provider_stack"] = runtime_live_fetch._unique_non_empty_strings(
+    enriched_inputs["provider_stack"] = runtime_live_support._unique_non_empty_strings(
         enriched_inputs.get("provider_stack"),
         ["yfinance", "fred", "akshare", "jin10_etf_flows", "local_derived"],
     )
 
-    return runtime_live_fetch.D17RuntimePayload(
+    return runtime_live_support.D17RuntimePayload(
         global_inputs=enriched_inputs,
         provider_attempts=provider_attempts,
         source_providers=runtime_surface._global_input_providers(enriched_inputs),

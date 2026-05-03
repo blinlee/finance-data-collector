@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Any
 
 from finance_data_collector.models.identity import TargetContext
-from finance_data_collector.runtime.live_fetch import (
+from finance_data_collector.runtime.live_support import (
     _akshare_module,
     _clean_text,
     _format_date_text,

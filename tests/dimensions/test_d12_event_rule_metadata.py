@@ -5,7 +5,12 @@ from datetime import datetime
 
 import pytest
 
-from finance_data_collector.dimensions.d12_event_rule_metadata import D12_PUBLIC_ADAPTER, build_d12, build_d12_from_public
+from finance_data_collector.dimensions.d12_event_rule_metadata import (
+    D12_PUBLIC_ADAPTER,
+    build_d12,
+    build_d12_from_public,
+    fetch_a_share_d12_runtime_payload,
+)
 from finance_data_collector.enums import AssetType, CoverageStatus, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.providers.base import ActivationPolicy, ProviderRole, ProvenanceClass
@@ -199,6 +204,65 @@ def test_d12_equity_trading_rules_only_does_not_claim_provider_backed_coverage(
         "trading_rules": ["local_market_rules"],
     }
     assert artifact.derived_metrics["provider_governance"]["akshare"]["activation_policy"] == "default_enabled"
+
+
+def test_d12_dimension_owned_runtime_entrypoint_preserves_fetch_contract(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_a_share_equity: TargetContext,
+) -> None:
+    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.dimensions import d12_event_rule_metadata_runtime as runtime_surface
+
+    runtime_live_fetch._ROUTE_FAILURE_MEMORY.clear()
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_a_share_actions",
+        lambda _: [{"action_type": "dividend", "effective_date": "2026-04-20"}],
+    )
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_a_share_earnings_calendar",
+        lambda _: {"next_disclosure_date": "2026-04-25", "schedule": [{"report_period": "2026-03-31"}]},
+    )
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_a_share_notice_corporate_actions_bundle",
+        lambda _: {
+            "buybacks": [{"announcement_date": "2026-04-03", "action_type": "repurchase_progress"}],
+            "other_corporate_actions": [{"announcement_date": "2025-12-30", "action_type": "shareholder_increase"}],
+        },
+    )
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_a_share_share_unlocks_bundle",
+        lambda _: {"events": [], "checked_at": "2026-04-29T09:30:00+08:00"},
+    )
+    monkeypatch.setattr(
+        runtime_surface,
+        "_fetch_a_share_trading_rules_bundle",
+        lambda _: {
+            "lot_size": 100,
+            "price_limit_pct": 0.1,
+            "marginable": True,
+            "short_selling_allowed": True,
+            "risk_warning_board": False,
+            "provider_backed_fields": ["marginable", "short_selling_allowed", "risk_warning_board"],
+        },
+    )
+
+    payload = fetch_a_share_d12_runtime_payload(fake_a_share_equity)
+
+    assert payload.actions[0]["action_type"] == "dividend"
+    assert payload.buybacks[0]["action_type"] == "repurchase_progress"
+    assert payload.other_corporate_actions[0]["action_type"] == "shareholder_increase"
+    assert payload.share_unlocks == []
+    assert payload.earnings_calendar["next_disclosure_date"] == "2026-04-25"
+    assert payload.trading_rules["lot_size"] == 100
+    assert payload.trading_rules["marginable"] is True
+    assert payload.derived_metrics["block_coverage"] == _D12_AVAILABLE_BLOCK_COVERAGE
+    assert payload.derived_metrics["block_sources"] == _D12_AVAILABLE_BLOCK_SOURCES
+    assert payload.source_providers == ["akshare"]
+
 
 
 def test_d12_futures_contract_scaffolds_no_longer_count_as_d12_payload(as_of: datetime):

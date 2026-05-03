@@ -17,7 +17,7 @@ from finance_data_collector.providers.ah_public import clean_public_mapping, cle
 from finance_data_collector.providers.governance import provider_governance_details
 
 if TYPE_CHECKING:
-    from finance_data_collector.runtime.live_fetch import D7RuntimePayload
+    from finance_data_collector.runtime.live_support import D7RuntimePayload
 
 
 D7_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
@@ -227,11 +227,11 @@ def build_d7(
 
 
 def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7RuntimePayload":
-    from finance_data_collector.runtime import live_fetch as runtime_live_fetch
+    from finance_data_collector.runtime import live_support as runtime_live_support
     from finance_data_collector.dimensions import d7_market_structure_runtime as runtime_surface
 
-    if target_context.market is not runtime_live_fetch.Market.CN_A or target_context.asset_type is not runtime_live_fetch.AssetType.EQUITY:
-        return runtime_live_fetch.D7RuntimePayload(
+    if target_context.market is not Market.CN_A or target_context.asset_type is not AssetType.EQUITY:
+        return runtime_live_support.D7RuntimePayload(
             northbound={},
             southbound=_d7_southbound_boundary(target_context, None),
             margin={},
@@ -251,7 +251,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
     with ThreadPoolExecutor(max_workers=5, thread_name_prefix="fdc-d7") as executor:
         northbound_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_northbound(target_context),
                 detail="AKShare A-share northbound route executed",
@@ -260,7 +260,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
         )
         margin_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_margin(target_context),
                 detail="AKShare A-share margin route executed",
@@ -269,7 +269,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
         )
         dragon_tiger_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_dragon_tiger(target_context, include_structure_meta=True),
                 detail="AKShare A-share dragon-tiger route executed",
@@ -278,7 +278,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
         )
         shareholder_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_shareholder_changes(target_context),
                 detail="AKShare A-share shareholder-change route executed",
@@ -287,7 +287,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
         )
         pledge_future = submit_with_context(
             executor,
-            lambda: runtime_live_fetch._attempt(
+            lambda: runtime_live_support._attempt(
                 "akshare",
                 lambda: runtime_surface._fetch_a_share_pledge(target_context),
                 detail="AKShare A-share pledge route executed",
@@ -329,8 +329,8 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
             "latest_disclosure_date": holder_disclosure_date,
         }
     if not seat_or_structure_meta.get("free_float_shares"):
-        holding_shares = runtime_live_fetch._to_float((northbound or {}).get("holding_shares"))
-        holding_ratio = runtime_live_fetch._to_float((northbound or {}).get("holding_ratio"))
+        holding_shares = runtime_live_support._to_float((northbound or {}).get("holding_shares"))
+        holding_ratio = runtime_live_support._to_float((northbound or {}).get("holding_ratio"))
         if holding_shares not in (None, 0) and holding_ratio not in (None, 0):
             seat_or_structure_meta = {
                 **seat_or_structure_meta,
@@ -383,7 +383,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
     }
 
     has_provider_payload = provider_backed_block_count > 0
-    return runtime_live_fetch.D7RuntimePayload(
+    return runtime_live_support.D7RuntimePayload(
         northbound=northbound or {},
         southbound=southbound,
         margin=margin or {},
