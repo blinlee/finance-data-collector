@@ -85,6 +85,7 @@ Produce a complete inventory of anything that still depends on `runtime/live_fet
 2. Symbol-level imports from `live_fetch.py`
 3. CLI / route / enrich / test callsites that still reference live_fetch symbols
 4. Any matrices/audits/docs that still treat `live_fetch.py` as a valid compatibility endpoint rather than a retirement candidate
+5. Separate **direct compatibility-forwarder callers** from callers that only consume `live_fetch.py` as a re-export shell for shared support symbols (for example payload dataclasses, route-governance state, or dimension-private helper hooks). These are different retirement moves and must not be conflated.
 
 ### Required outputs
 - `live_fetch_remaining_dependency_inventory.json`
@@ -99,7 +100,8 @@ Produce a complete inventory of anything that still depends on `runtime/live_fet
 We must be able to answer:
 - Who still imports `live_fetch.py`?
 - Why?
-- Can that dependency be removed, redirected, or deleted?
+- Is that dependency a forwarder call, a shared-support re-export dependency, or a doc/history reference?
+- Can that dependency be removed, redirected, support-extracted, or deleted?
 
 ---
 
@@ -110,12 +112,13 @@ Make `runtime/live_fetch.py` unnecessary.
 
 ### Required work
 1. Move any remaining legitimate shared low-semantic helpers from `live_fetch.py` into explicit support modules.
-2. Redirect any remaining callers to:
+2. Extract any remaining `from finance_data_collector.runtime.live_support import *` re-export dependencies that are currently being reached indirectly through `live_fetch.py`, so file deletion is not blocked by callers that never needed legacy runtime authority in the first place.
+3. Redirect any remaining callers to:
    - dimension-owned runtime modules, or
    - explicit support modules, or
    - `live_support` split modules.
-3. Update tests so they patch/assert against current owner/runtime surfaces, not legacy compatibility shims.
-4. Update CLI/runtime route code if any path still hits legacy shims.
+4. Update tests so they patch/assert against current owner/runtime surfaces, not legacy compatibility shims.
+5. Update CLI/runtime route code if any path still hits legacy shims.
 
 ### Important rule
 If a helper is:
