@@ -4,6 +4,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
+
 from finance_data_collector.enums import AssetType, Market
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.runtime.support.market import _market_label_for_margin_ratio
@@ -20,15 +22,6 @@ from finance_data_collector.runtime.support.parse import (
     _row_number,
     _row_text,
     _run_silently,
-)
-
-_D12_EARNINGS_DISCLOSURE_COLUMNS = (
-    "股票代码",
-    "实际披露",
-    "三次变更",
-    "二次变更",
-    "初次变更",
-    "首次预约",
 )
 
 _D12_ACTION_COLUMNS = (
@@ -102,6 +95,68 @@ def _report_period_to_date(period: str) -> str | None:
         return f"{year}-12-31"
     return None
 
+
+
+_CINFO_EARNINGS_URL = "http://www.cninfo.com.cn/new/information/getPrbookInfo"
+
+
+def _cninfo_section_time(period: str) -> str:
+    """Map report-period label to cninfo sectionTime, e.g. '2026一季' → '2026-03-31'."""
+    year = period[:4]
+    suffix = period[4:] if len(period) > 4 else period
+    mapping = {
+        "一季": "-03-31",
+        "半年报": "-06-30",
+        "三季": "-09-30",
+        "年报": "-12-31",
+    }
+    for key, end_date in mapping.items():
+        if suffix == key or period.endswith(key):
+            return f"{year}{end_date}"
+    return f"{year}-12-31"
+
+
+# cninfo API raw field → D12 column name (positional mapping from akshare source)
+_CINFO_FIELD_MAP: dict[str, str] = {
+    "seccode": "股票代码",
+    "secname": "股票简称",
+    "f002d_0102": "首次预约",
+    "f006d_0102": "实际披露",
+    "f003d_0102": "初次变更",
+    "f004d_0102": "二次变更",
+    "f005d_0102": "三次变更",
+}
+
+
+def _cninfo_earnings_row(code: str, period: str) -> dict[str, Any] | None:
+    """Fetch a single stock's earnings-disclosure record from cninfo.
+
+    Uses stockCode filter at the API level instead of pulling
+    full-market data and filtering locally.
+    """
+    section_time = _cninfo_section_time(period)
+    params = {
+        "sectionTime": section_time,
+        "firstTime": "",
+        "lastTime": "",
+        "market": "szsh",
+        "stockCode": code,
+        "orderClos": "",
+        "isDesc": "",
+        "pagesize": "10000",
+        "pagenum": "1",
+    }
+    try:
+        r = httpx.post(_CINFO_EARNINGS_URL, params=params, timeout=10.0, follow_redirects=True)
+        r.raise_for_status()
+        payload: dict[str, Any] = r.json()
+        items: list[dict[str, Any]] = payload.get("prbookinfos", [])
+    except Exception:
+        return None
+    if not items:
+        return None
+    raw = items[0]
+    return {cn_name: raw.get(raw_key) for raw_key, cn_name in _CINFO_FIELD_MAP.items()}
 
 
 def _current_report_period_candidates() -> list[str]:
@@ -334,18 +389,9 @@ def _fetch_a_share_earnings_calendar(target_context: TargetContext) -> dict[str,
     saw_disclosed = False
     saw_scheduled = False
     for period in _current_report_period_candidates():
-        disclosure_df = _run_silently(lambda current_period=period: ak.stock_report_disclosure(market="沪深京", period=current_period))
-        if disclosure_df is None or getattr(disclosure_df, "empty", True):
+        row = _run_silently(lambda cp=period: _cninfo_earnings_row(symbol, cp))
+        if row is None:
             continue
-        trimmed_df = disclosure_df
-        columns = list(getattr(trimmed_df, "columns", ()))
-        retained_columns = [column for column in _D12_EARNINGS_DISCLOSURE_COLUMNS if column in columns]
-        if retained_columns and hasattr(trimmed_df, "loc"):
-            trimmed_df = trimmed_df.loc[:, retained_columns]
-        rows = _dataframe_symbol_rows(trimmed_df, symbol)
-        if not rows:
-            continue
-        row = rows[0]
         actual_disclosure_date = _format_date_text(row.get("实际披露"))
         scheduled_disclosure_date = (
             _format_date_text(row.get("三次变更"))
@@ -476,7 +522,7 @@ def _fetch_a_share_trading_rules_bundle(target_context: TargetContext) -> dict[s
 
     ratio_fetcher = getattr(ak, "stock_margin_ratio_pa", None)
     if ratio_fetcher is not None:
-        for trade_date in _candidate_trade_dates():
+        for trade_date in _candidate_trade_dates(lookback_days=3):
             try:
                 ratio_df = _run_silently(
                     lambda current_date=trade_date: ratio_fetcher(

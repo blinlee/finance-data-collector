@@ -42,7 +42,6 @@ class RulePacket(ContractModel):
     dimension_states: dict[str, str] = Field(default_factory=dict)
     dimension_coverages: dict[str, str] = Field(default_factory=dict)
     dimension_messages: dict[str, str] = Field(default_factory=dict)
-    dimension_governance: dict[str, dict[str, Any]] = Field(default_factory=dict)
     uncertainty_flags: list[str] = Field(default_factory=list)
     missing_data_flags: list[str] = Field(default_factory=list)
 

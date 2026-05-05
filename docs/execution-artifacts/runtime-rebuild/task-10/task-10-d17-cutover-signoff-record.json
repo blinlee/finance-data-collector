@@ -1,0 +1,62 @@
+{
+  "artifact_name": "d17_cutover_signoff_record",
+  "originating_task": "Task 10",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Cutover record for treating D17 as canonical on the dimension-owned runtime path.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md",
+    "src/finance_data_collector/dimensions/d17_global_regime_factor_board.py",
+    "src/finance_data_collector/dimensions/registry.py",
+    "src/finance_data_collector/runtime/live_fetch.py",
+    "src/finance_data_collector/runtime/orchestrator.py",
+    "tests/dimensions/test_d17_global_regime_factor_board.py",
+    "tests/dimensions/test_registry_authority_surface.py",
+    "tests/runtime/test_runtime_remediation.py",
+    "tests/runtime/test_orchestrator.py"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "manual checked-in Task 10 artifact synthesis",
+      "invoked_at": "2026-05-02T02:26:00Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-10/task-10-d17-cutover-signoff-record.json"
+    },
+    "validate": {
+      "command": "scripts/test tests/dimensions/test_registry_authority_surface.py tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_runtime_remediation.py::test_fetch_d17_global_core_defers_etf_flows_out_of_sync_path tests/runtime/test_runtime_remediation.py::test_enrich_d17_global_core_executes_staged_etf_flow_fetch tests/runtime/test_runtime_remediation.py::test_d17_runtime_payload_preserves_deferred_etf_visibility_through_artifact_build tests/runtime/test_runtime_remediation.py::test_fetch_d17_global_core_uses_governed_single_try_on_real_call_path tests/runtime/test_runtime_remediation.py::test_fetch_d17_global_core_uses_global_failure_memory_across_targets tests/runtime/test_orchestrator.py::test_orchestrator_uses_dimension_owned_d1_fetch_entrypoint tests/runtime/test_orchestrator.py::test_run_collection_uses_real_d16_runtime_to_fetch_all_dates_touched_by_72h_window tests/runtime/test_orchestrator.py::test_run_collection_preserves_d17_sync_deferred_etf_truth_through_artifact_and_packet tests/runtime/test_orchestrator.py::test_enrich_run_refreshes_d16_d17_and_downstream_handoffs -q",
+      "invoked_at": "2026-05-02T02:26:00Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-10/task-10-d17-cutover-signoff-record.json"
+    }
+  },
+  "findings": {
+    "dimension": "D17",
+    "registry_cutover_state": "canonical_new",
+    "canonical_owner_binding": {
+      "module_path": "finance_data_collector.dimensions.d17_global_regime_factor_board",
+      "symbol_name": "build_d17"
+    },
+    "canonical_runtime_entrypoints": {
+      "fetch": "finance_data_collector.dimensions.d17_global_regime_factor_board.fetch_d17_global_core",
+      "enrich": "finance_data_collector.dimensions.d17_global_regime_factor_board.enrich_d17_global_core"
+    },
+    "legacy_bridge": {
+      "paths": [
+        "finance_data_collector.runtime.live_fetch.fetch_d17_global_core",
+        "finance_data_collector.runtime.live_fetch.enrich_d17_global_core"
+      ],
+      "state": "open_bounded_shim",
+      "reason": "Backwards-compatible import surfaces while callers converge on the dimension-owned D17 fetch/enrich entrypoints.",
+      "deletion_trigger": "Task 12 central-path retirement once compatibility callers no longer require the shim symbols."
+    },
+    "orchestrator_consumption": {
+      "path": "finance_data_collector.runtime.orchestrator",
+      "status": "dimension_owned_fetch_enrich_imports_active",
+      "evidence": "tests/runtime/test_orchestrator.py::test_orchestrator_uses_dimension_owned_d1_fetch_entrypoint"
+    },
+    "signoff": "approved_for_task_10"
+  }
+}

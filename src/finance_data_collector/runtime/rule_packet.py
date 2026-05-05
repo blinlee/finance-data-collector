@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from finance_data_collector.runtime.handoff import dimension_governance, dimension_states, missing_data_flags, uncertainty_flags
+from finance_data_collector.runtime.handoff import dimension_states, missing_data_flags, uncertainty_flags
 
 
 def _deep_get(payload: Mapping[str, Any] | None, *path: str | int) -> Any:
@@ -121,6 +121,7 @@ def build_rule_packet_truth(
                 {
                     "last_price": _positive_or_fallback(_d1_quote_value(d1_payload, "last_price"), _d1_quote_value(d1_payload, "prev_close")),
                     "change_pct": _d1_quote_value(d1_payload, "change_pct"),
+                    "turnover_ratio": _d1_quote_value(d1_payload, "turnover_ratio"),
                 }
             ),
             "price_window": _compact_mapping(
@@ -232,7 +233,6 @@ def build_rule_packet_truth(
             for record in retained_records
             if getattr(record, "message", None)
         },
-        "dimension_governance": dimension_governance(retained_records),
         "missing_data_flags": missing_data_flags(retained_records),
         "uncertainty_flags": uncertainty_flags(retained_records),
         "key_metrics": key_metrics,

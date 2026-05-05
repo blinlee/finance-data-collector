@@ -1,0 +1,42 @@
+{
+  "artifact_name": "task_12_manifest",
+  "originating_task": "Task 12",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Manifest for Task 12 bridge review and central-path retirement inventory artifacts.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "manual checked-in Task 12 artifact synthesis",
+      "invoked_at": "2026-05-02T02:44:58Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-12/task-12-manifest.json"
+    },
+    "validate": {
+      "command": "scripts/runtime-rebuild-artifacts validate-artifact-root",
+      "invoked_at": "2026-05-02T02:44:58Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-12/task-12-manifest.json"
+    }
+  },
+  "findings": {
+    "artifacts": [
+      {
+        "artifact_key": "central_bridge_inventory",
+        "path": "task-12-central-bridge-inventory.json",
+        "validation_command": "python3 static bridge review (src/test caller inventory over compatibility shim symbols)"
+      },
+      {
+        "artifact_key": "old_central_path_deletion_inventory",
+        "path": "task-12-old-central-path-deletion-inventory.json",
+        "validation_command": "python3 static bridge review + orchestrator helper audit"
+      }
+    ],
+    "output_root": "docs/execution-artifacts/runtime-rebuild/task-12"
+  }
+}

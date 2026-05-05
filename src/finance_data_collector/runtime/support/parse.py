@@ -8,6 +8,10 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 from finance_data_collector.models.common import ProviderAttempt
+from finance_data_collector.runtime.support.trading_calendar import (
+    Market,
+    last_trading_day as _last_trading_day,
+)
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -213,19 +217,23 @@ def _is_known_public_data_route_error(exc: Exception) -> bool:
     )
 
 def _candidate_trade_dates(*, lookback_days: int = 10) -> list[str]:
-    now = datetime.now(timezone.utc)
+    """Return the most recent *lookback_days* A-share trading days as YYYYMMDD.
+
+    Uses exchange_calendars (XSHG) instead of blind weekday skip — holidays
+    are correctly excluded.
+    """
     dates: list[str] = []
-    for offset in range(lookback_days):
-        candidate = now - timedelta(days=offset)
-        if candidate.weekday() >= 5:
-            continue
-        dates.append(candidate.strftime("%Y%m%d"))
+    cursor = _last_trading_day(Market.CN_A)
+    while len(dates) < lookback_days:
+        dates.append(cursor.strftime("%Y%m%d"))
+        cursor = _last_trading_day(Market.CN_A, before=cursor - timedelta(days=1))
     return dates
 
 def _recent_date_window(*, lookback_days: int) -> tuple[str, str]:
+    """Return (oldest, newest) trade-date strings for the last *lookback_days* A-share sessions."""
     dates = _candidate_trade_dates(lookback_days=lookback_days)
     if not dates:
-        today = datetime.now(timezone.utc).strftime("%Y%m%d")
+        today = _last_trading_day(Market.CN_A).strftime("%Y%m%d")
         return today, today
     return dates[-1], dates[0]
 

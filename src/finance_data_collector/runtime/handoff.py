@@ -18,13 +18,6 @@ def dimension_states(records: Iterable[object]) -> dict[str, str]:
     }
 
 
-def dimension_governance(records: Iterable[object]) -> dict[str, dict[str, object]]:
-    return {
-        getattr(record, "dimension_id"): dict(getattr(record, "governance", {}) or {})
-        for record in records
-        if getattr(record, "governance", None)
-    }
-
 
 def missing_data_flags(records: Iterable[object]) -> list[str]:
     flags: list[str] = []

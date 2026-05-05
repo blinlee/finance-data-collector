@@ -231,7 +231,7 @@ def test_d12_trading_rules_skip_empty_holiday_margin_ratio_payload(
             )
 
     monkeypatch.setattr(runtime_surface, "_akshare_module", lambda: FakeAk())
-    monkeypatch.setattr(runtime_surface, "_candidate_trade_dates", lambda: ["20260501", "20260430"])
+    monkeypatch.setattr(runtime_surface, "_candidate_trade_dates", lambda lookback_days=None: ["20260501", "20260430"])
 
     rules = runtime_surface._fetch_a_share_trading_rules_bundle(fake_a_share_equity)
 

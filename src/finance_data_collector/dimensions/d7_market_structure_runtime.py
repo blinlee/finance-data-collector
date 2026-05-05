@@ -487,7 +487,7 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
     previous_row: dict[str, Any] | None = None
     previous_trade_date: str | None = None
     if exchange in {"SSE", "SH"}:
-        for trade_date in _candidate_trade_dates():
+        for trade_date in _candidate_trade_dates(lookback_days=3):
             try:
                 row = _run_silently(lambda current_date=trade_date: _fetch_sse_margin_detail_row(query_target, current_date))
             except Exception as exc:
@@ -505,7 +505,7 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
             break
         if latest_row is None:
             detail_fetcher = ak.stock_margin_detail_sse
-            for trade_date in _candidate_trade_dates():
+            for trade_date in _candidate_trade_dates(lookback_days=3):
                 try:
                     df = _run_silently(lambda current_date=trade_date: detail_fetcher(date=current_date))
                 except Exception as exc:
@@ -526,7 +526,7 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
                 break
     else:
         detail_fetcher = ak.stock_margin_detail_szse
-        for trade_date in _candidate_trade_dates():
+        for trade_date in _candidate_trade_dates(lookback_days=3):
             try:
                 df = _run_silently(lambda current_date=trade_date: detail_fetcher(date=current_date))
             except Exception as exc:
@@ -550,7 +550,7 @@ def _fetch_a_share_margin(target_context: TargetContext) -> dict[str, Any]:
         ratio_fetcher = getattr(ak, "stock_margin_ratio_pa", None)
         if ratio_fetcher is None:
             return {}
-        for trade_date in _candidate_trade_dates():
+        for trade_date in _candidate_trade_dates(lookback_days=3):
             try:
                 ratio_df = _run_silently(
                     lambda current_date=trade_date: ratio_fetcher(
@@ -699,7 +699,7 @@ def _fetch_a_share_dragon_tiger(
         break
 
     if row is None:
-        start_date, end_date = _recent_date_window(lookback_days=90)
+        start_date, end_date = _recent_date_window(lookback_days=30)
         detail_overview_fetcher = getattr(ak, "stock_lhb_detail_em", None)
         if detail_overview_fetcher is not None:
             try:
@@ -796,7 +796,7 @@ def _fetch_a_share_dragon_tiger(
 
     if seat_stats_row is None:
         if provider_variant == "eastmoney":
-            start_date, end_date = _recent_date_window(lookback_days=90)
+            start_date, end_date = _recent_date_window(lookback_days=30)
             seat_daily_fetcher = getattr(ak, "stock_lhb_jgmmtj_em", None)
             if seat_daily_fetcher is not None:
                 try:
@@ -1063,8 +1063,8 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
             if payload:
                 return payload
 
-    candidate_trade_dates = _candidate_trade_dates()
-    for trade_date in candidate_trade_dates[:3]:
+    candidate_trade_dates = _candidate_trade_dates(lookback_days=3)
+    for trade_date in candidate_trade_dates:
         try:
             cninfo_df = _run_silently(lambda current_date=trade_date: ak.stock_cg_equity_mortgage_cninfo(date=current_date))
         except Exception as exc:

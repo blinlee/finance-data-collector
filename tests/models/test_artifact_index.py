@@ -111,6 +111,24 @@ def test_artifact_index_preserves_coverage_source_and_inclusion_semantics():
     assert artifact.sources == ["akshare"]
 
 
+def test_artifact_index_allows_missing_shared_snapshot_for_selected_dimension_runs():
+    index = ArtifactIndex.model_validate(
+        {
+            "schema_version": "2026-04-19.shared-runtime-v1",
+            "run_id": "run_001",
+            "generated_at": "2026-04-19T09:41:00+08:00",
+            "request_ref": "request.json",
+            "shared_snapshot_ref": None,
+            "artifacts": [{**BASE_ARTIFACT, "included_in_shared_snapshot": False}],
+            "dimensions": {"D1": {**BASE_DIMENSION, "included_in_shared_snapshot": False}},
+        }
+    )
+
+    assert index.shared_snapshot_ref is None
+    assert index.artifacts[0].included_in_shared_snapshot is False
+    assert index.dimensions["D1"].included_in_shared_snapshot is False
+
+
 @pytest.mark.parametrize("surfaced_status", ["not_attempted_yet", "gated_before_enablement"])
 def test_artifact_index_accepts_runtime_truth_coverage_states(surfaced_status: str):
     artifact = dict(BASE_ARTIFACT)

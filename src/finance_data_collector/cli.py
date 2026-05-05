@@ -10,7 +10,8 @@ from finance_data_collector.dev_guard import ensure_cli_import_guard
 
 ensure_cli_import_guard("finance_data_collector")
 
-from finance_data_collector.runtime.orchestrator import (
+from finance_data_collector.runtime.orchestrator import (  # noqa: E402
+    enrich_run,
     explain_artifact,
     locate_artifact,
     read_artifact,
@@ -18,7 +19,7 @@ from finance_data_collector.runtime.orchestrator import (
     run_collection,
     status_for_run,
 )
-from finance_data_collector.settings import ARTIFACTS_RELATIVE_ROOT, ARTIFACTS_ROOT
+from finance_data_collector.settings import ARTIFACTS_RELATIVE_ROOT, ARTIFACTS_ROOT  # noqa: E402
 
 app = typer.Typer(no_args_is_help=True, help="Finance Data Collector CLI.")
 
@@ -68,6 +69,25 @@ def run(
             selected_dimensions=dimension or None,
         )
     )
+
+
+@app.command()
+def enrich(
+    identifier: str,
+    out: Path = typer.Option(
+        ARTIFACTS_ROOT,
+        "--out",
+        help=f"Artifacts root directory. Defaults to project-root {ARTIFACTS_RELATIVE_ROOT.as_posix()}.",
+    ),
+    dimension: list[str] = typer.Option(
+        None,
+        "--dimension",
+        help="Restrict staged enrich execution to one or more dimensions. Repeat the option for multiple dimensions.",
+    ),
+) -> None:
+    """Run the staged enrich pass for an existing runtime execution."""
+
+    _echo_json(enrich_run(identifier, root=out, dimensions=dimension or None))
 
 
 @app.command()

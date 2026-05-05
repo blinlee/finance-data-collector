@@ -1,0 +1,212 @@
+{
+  "artifact_name": "owner_slot_baseline_matrix",
+  "originating_task": "Task 1",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Baseline 17-dimension owner-slot matrix before authority-surface cutover.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md",
+    "src/finance_data_collector/dimensions",
+    "src/finance_data_collector/runtime/orchestrator.py"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "scripts/runtime-rebuild-artifacts generate-task1",
+      "invoked_at": "2026-05-02T01:31:39Z",
+      "exit_status": 0,
+      "output_path": "task-01-owner-slot-baseline-matrix.json"
+    },
+    "validate": {
+      "command": "scripts/runtime-rebuild-artifacts validate-task1",
+      "invoked_at": "2026-05-02T01:31:39Z",
+      "exit_status": 0,
+      "output_path": "task-01-owner-slot-baseline-matrix.json"
+    }
+  },
+  "findings": {
+    "dimensions": [
+      {
+        "dimension": "D1",
+        "slug": "quote_snapshot",
+        "source_file": "src/finance_data_collector/dimensions/d1_quote_snapshot.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "live",
+        "live_wave": true,
+        "status": "present"
+      },
+      {
+        "dimension": "D2",
+        "slug": "price_window",
+        "source_file": "src/finance_data_collector/dimensions/d2_price_window.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "live",
+        "live_wave": true,
+        "status": "present"
+      },
+      {
+        "dimension": "D3",
+        "slug": "fundamentals",
+        "source_file": "src/finance_data_collector/dimensions/d3_fundamentals.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D4",
+        "slug": "valuation_ratios",
+        "source_file": "src/finance_data_collector/dimensions/d4_valuation_ratios.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D5",
+        "slug": "industry_board_concept",
+        "source_file": "src/finance_data_collector/dimensions/d5_industry_board_concept.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D6",
+        "slug": "fund_flow",
+        "source_file": "src/finance_data_collector/dimensions/d6_fund_flow.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D7",
+        "slug": "market_structure",
+        "source_file": "src/finance_data_collector/dimensions/d7_market_structure.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "live",
+        "live_wave": true,
+        "status": "present"
+      },
+      {
+        "dimension": "D8",
+        "slug": "market_heat",
+        "source_file": "src/finance_data_collector/dimensions/d8_market_heat.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D9",
+        "slug": "news_digest",
+        "source_file": "src/finance_data_collector/dimensions/d9_news_digest.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D10",
+        "slug": "research_digest",
+        "source_file": "src/finance_data_collector/dimensions/d10_research_digest.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "live",
+        "live_wave": true,
+        "status": "present"
+      },
+      {
+        "dimension": "D11",
+        "slug": "sentiment_digest",
+        "source_file": null,
+        "source_file_exists": false,
+        "owner_kind": "missing_dimension_module",
+        "execution_classification": "missing",
+        "live_wave": false,
+        "status": "gap"
+      },
+      {
+        "dimension": "D12",
+        "slug": "event_rule_metadata",
+        "source_file": "src/finance_data_collector/dimensions/d12_event_rule_metadata.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "live",
+        "live_wave": true,
+        "status": "present"
+      },
+      {
+        "dimension": "D13",
+        "slug": "commodity_special",
+        "source_file": null,
+        "source_file_exists": false,
+        "owner_kind": "orchestrator_only",
+        "execution_classification": "not_applicable",
+        "live_wave": false,
+        "status": "gap"
+      },
+      {
+        "dimension": "D14",
+        "slug": "index_benchmark",
+        "source_file": "src/finance_data_collector/dimensions/d14_index_benchmark.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D15",
+        "slug": "convertible_linkage",
+        "source_file": "src/finance_data_collector/dimensions/d15_convertible_linkage.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "stub",
+        "live_wave": false,
+        "status": "present"
+      },
+      {
+        "dimension": "D16",
+        "slug": "external_macro_geopolitical_context",
+        "source_file": "src/finance_data_collector/dimensions/d16_external_context.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "live",
+        "live_wave": true,
+        "status": "present"
+      },
+      {
+        "dimension": "D17",
+        "slug": "global_regime_factor_board",
+        "source_file": "src/finance_data_collector/dimensions/d17_global_regime_factor_board.py",
+        "source_file_exists": true,
+        "owner_kind": "dimension_module",
+        "execution_classification": "live",
+        "live_wave": true,
+        "status": "present"
+      }
+    ],
+    "summary": {
+      "dimension_module": 15,
+      "missing_dimension_module": 1,
+      "orchestrator_only": 1
+    },
+    "gaps": [
+      "D11",
+      "D13"
+    ]
+  }
+}

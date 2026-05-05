@@ -6,6 +6,8 @@
 
 **Architecture:** Execute the work in six layers: Phase 0 audit, D11 removal, Phase 1 decontamination for the delete-and-rebuild group, one-dimension-at-a-time rebuild tasks, shared governance/runtime truth realignment, and final acceptance. All retained/rebuilt dimensions get dedicated ownership tests; all delete-and-rebuild dimensions must first prove their old surfaces are removed before new builders are accepted.
 
+**Current cycle scope lock (binding):** Although V3 preserves a multi-market architecture, this rebuild cycle's **data acquisition implementation scope is A-share only**. HK / US / commodity target classes may remain in documentation, local governance matrices, canonical-id mappings, benchmark registries, applicability shells, and other non-fetching structural placeholders, but they are **not** acceptance targets for runtime data-fetch implementation in this cycle. No task in this plan may pull HK / US / commodity live-fetch lanes into acceptance unless that task explicitly overrides this rule with a written evidence packet.
+
 **Tech Stack:** Python 3, pytest, existing `finance_data_collector` runtime/provider/model layers, V3 frozen docs, public-source provider integrations already present in the repo (`akshare`, Tencent/Eastmoney public routes, Jin10, FRED, yfinance, governance helpers), git.
 
 ---
@@ -70,6 +72,23 @@
   - `tests/dimensions/test_d17_global_regime_factor_board.py`
 - Runtime/provider/model/e2e/cli suites to modify as listed below per task.
 
+## Global execution discipline for every task
+
+**Required frozen reading before touching code:**
+- `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md`
+- `docs/finance-data-collector-final-freeze-V3.md`
+- the task-relevant rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md`, `docs/audit/2026-04-24-v3-deletion-matrix.md`, and `docs/audit/2026-04-24-v3-acceptance-checklist.md`
+
+**Binding implementation rules for every task:**
+- Treat V3 as the only default truth. Current code/tests are presumed wrong when they disagree with V3.
+- Frozen routes are binding. Do **not** silently swap to neighboring route families, convenience wrappers, Tencent/Eastmoney substitutes, or heuristic-only local fallbacks.
+- If a frozen route/field cannot be implemented, stop and produce an explicit evidence packet in audit/review artifacts. Do not improvise a “close enough” replacement in code.
+- Use frozen field names and nesting exactly. A green suite that blesses drifted field names or drifted artifact shape does **not** count as success.
+- Prove route truth, schema truth, freshness, and honest partial/missing behavior in tests. Do not treat payload plausibility or approximate shape as acceptance.
+- Partial is acceptable only when expressed honestly. “Partial but acceptable” is not the same as “rebuild complete”.
+- Delete polluted runtime/consumer compatibility when the task says delete-and-rebuild. Do not preserve legacy truth through helper backfills or compatibility reads unless the task explicitly requires it and the spec allows it.
+- **Current-cycle market lock is binding:** runtime data-fetch implementation and acceptance in this cycle are scoped to **A-share only**. HK / US / commodity lanes may keep explicit local placeholders and governance shells, but must not be treated as current-cycle live-fetch acceptance targets unless the task text explicitly says otherwise.
+
 ---
 
 ### Task 1: Create the Phase 0 audit pack and fixed review template
@@ -80,6 +99,17 @@
 - Create: `docs/audit/2026-04-24-v3-deletion-matrix.md`
 - Create: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
 - Modify: `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md` (only if cross-link needed)
+
+**Required reading / binding context:**
+- Spec sections 5, 6, 10, 11, 12
+- V3 rows for all 17 dimensions
+- The audit pack is not a template dump. It is the controller artifact that later tasks must rely on without guessing hidden spec constraints.
+
+**This task must make explicit:**
+- per-dimension route-proof slots,
+- per-dimension freshness gates,
+- per-dimension schema/field acceptance hooks,
+- evidence-packet slots for any frozen requirement that later proves non-implementable.
 
 - [ ] **Step 1: Write the failing documentation skeleton**
 - [ ] **Step 2: Verify the template is still incomplete**
@@ -118,6 +148,16 @@ git commit -m "docs: add V3 rebuild audit pack"
 - Read during execution: `src/finance_data_collector/runtime/live_fetch.py`
 - Read during execution: `src/finance_data_collector/runtime/orchestrator.py`
 
+**Required reading / binding context:**
+- D7 / D10 / D12 / D16 / D17 rows and field matrices in V3
+- The relevant retained-dimension responsibilities and acceptance criteria in spec sections 4.1, 7, 9, 11, 12
+
+**Audit output must capture, per retained dimension:**
+- exact frozen route family and approved fallback chain,
+- exact frozen field families that must survive rebuild,
+- which current helpers/tests are safe to retain and which are polluted,
+- what later implementation must prove to count as route-correct / schema-correct / fresh / honest.
+
 - [ ] **Step 1: Fill D7/D10/D12/D16/D17 retained-assets sections with code evidence**
 - [ ] **Step 2: Record route proofs and freshness requirements for the retain group**
 - [ ] **Step 3: Mark polluted helpers/tests for deletion**
@@ -153,6 +193,16 @@ git commit -m "docs: audit retain-group dimensions for V3 rebuild"
 - Read during execution: `src/finance_data_collector/dimensions/d15_convertible_linkage.py`
 - Read during execution: `src/finance_data_collector/runtime/orchestrator.py`
 
+**Required reading / binding context:**
+- delete-and-rebuild rules in spec sections 4.2, 6, 8, 9, 10, 11
+- D1/D2/D3/D4/D5/D6/D8/D9/D13/D14/D15 rows in V3 and the artifact contract docs
+
+**This audit is not complete unless it records, per delete-group dimension:**
+- the exact polluted surfaces to delete,
+- the exact frozen route/field obligations the rebuild must later obey,
+- the exact legacy runtime/consumer branches that must die with the old implementation,
+- any present schema drift or route drift already visible before rebuild starts.
+
 - [ ] **Step 1: Mark D1-D6/D8/D9/D13/D14/D15 for delete-and-rebuild and capture the exact polluted surfaces**
 - [ ] **Step 2: Capture D11 deletion-only scope explicitly**
 - [ ] **Step 3: Record D13’s current inline-scaffold gap**
@@ -182,6 +232,15 @@ git commit -m "docs: audit rebuild-group and D11 deletion scope"
 - Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/cli/test_cli_smoke.py`
 - Modify: `tests/e2e/test_representative_targets.py`
+
+**Required reading / binding context:**
+- spec sections 4.3, 6.1-6.3, 10, 11, 12
+- the D11 entries in the audit pack
+
+**Passing deletion here means:**
+- D11 is gone from runnable code, route registry, runtime vocabulary, CLI messaging, and tests,
+- there is no residual compatibility branch that still treats D11 as a live or latent dimension,
+- later tasks do not need to guess whether D11 is still in scope.
 
 - [ ] **Step 1: Write failing tests that prove D11 is still present**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -213,6 +272,17 @@ git commit -m "refactor: remove D11 from the V3 rebuild cycle"
 - Delete: `tests/dimensions/test_d5_d8_context_family.py`
 - Delete: `tests/dimensions/test_d12_d15_metadata_family.py`
 - Create: all one-dimension files listed in the ownership map above
+
+**Required reading / binding context:**
+- spec section 9.2-9.3 and 11.7-11.10
+- the acceptance checklist rows for the dimensions whose suites are being split
+
+**These new suites are not mere file moves. They must be shaped so later tasks can assert:**
+- exact frozen schema/field names,
+- route/source truth,
+- anti-fake behavior,
+- honest partial/missing/not-applicable semantics,
+- removal of legacy surfaces that should no longer pass.
 
 - [ ] **Step 1: Write failing empty test modules with one explicit truth assertion per dimension**
 - [ ] **Step 2: Run dimension-only collection**
@@ -258,6 +328,15 @@ git commit -m "test: split dimension suites by V3 ownership"
 - Modify: `docs/audit/2026-04-24-v3-deletion-matrix.md`
 - Modify: `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
 
+**Required reading / binding context:**
+- spec sections 6, 8, 9.1-9.3, 10, 11
+- the delete-group entries in the deletion matrix and route-proof matrix
+
+**Decontamination is not complete unless it also removes:**
+- wrong future route defaults in shared registry/governance surfaces,
+- legacy consumer truth branches in runtime/rule-packet/orchestrator that would keep old schema alive,
+- compatibility helpers that make later rebuilds look green without actually obeying frozen V3.
+
 - [ ] **Step 1: Write failing tests that assert old delete-and-rebuild surfaces must be gone before rebuild starts**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -293,6 +372,25 @@ git commit -m "refactor: decontaminate delete-and-rebuild dimensions"
 - Modify: `tests/e2e/test_external_truth_validation.py`
 - Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 
+**Required reading / binding context:**
+- D16 sections in V3 and the rebuild spec
+- frozen expectations for Jin10-backed route plus the explicit search-backed evidence leg
+- D16 acceptance rows in the audit pack
+
+**Implementation must explicitly prove:**
+- route truth for the Jin10 path,
+- whether the search-backed evidence chain is implemented or blocked with evidence,
+- truthful `affected_markets` and event metadata (no hard-coded fake universals),
+- frozen entry fields such as `date`, coverage/freshness semantics, and honest partial behavior.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact legacy surfaces / retained assumptions that must not survive.
+
+Do not restate D16 from memory or from current retained code/tests. If V3 and current code/tests disagree, make the tests enforce V3 and treat current code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D16 route truth, section coverage, and freshness**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -323,6 +421,24 @@ git commit -m "feat: rebuild D16 external context"
 - Modify: `tests/models/test_rule_packet.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required reading / binding context:**
+- D17 sections in V3, the rebuild spec, and the route-proof matrix
+- the frozen block families (indices, futures, vol, FX, rates, commodities, ETF flows, relative-value legs)
+
+**Implementation must explicitly prove:**
+- block coverage and unresolved-items honesty,
+- provider-direct vs local-derived disclosure,
+- real/fresh regime inputs rather than representative approximations,
+- no silent fallback that preserves shape while hiding route/source drift.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact legacy surfaces / retained assumptions that must not survive.
+
+Do not restate D17 from memory or from current retained code/tests. If V3 and current code/tests disagree, make the tests enforce V3 and treat current code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D17 block coverage, unresolved-items, freshness, and local-derived disclosure**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -349,6 +465,23 @@ git commit -m "feat: rebuild D17 factor board"
 - Modify: `tests/dimensions/test_d12_event_rule_metadata.py`
 - Modify: `tests/runtime/test_live_fetch_d4_d12.py`
 - Modify: `tests/runtime/test_orchestrator.py`
+
+**Required reading / binding context:**
+- D12 sections in V3 and the rebuild spec
+- the metadata/rule-family obligations in the artifact contract and acceptance checklist
+
+**Implementation must explicitly prove:**
+- which rule/metadata families are in scope and which are blocked with evidence,
+- that missing families are surfaced honestly as partial/unavailable rather than silently dropped,
+- that tests do not bless “partial but acceptable” as the same thing as “rebuild complete”.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact legacy surfaces / retained assumptions that must not survive.
+
+Do not restate D12 from memory or from current retained code/tests. If V3 and current code/tests disagree, make the tests enforce V3 and treat current code/tests as wrong unless an evidence packet explicitly approves deviation.
 
 - [ ] **Step 1: Write failing tests for D12 metadata truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -378,6 +511,23 @@ git commit -m "feat: rebuild D12 metadata"
 - Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required reading / binding context:**
+- D7 sections in V3 and the rebuild spec
+- the D7 route-proof matrix rows, including HK-target applicability and southbound responsibility
+
+**Implementation must explicitly prove:**
+- HK targets are not globally marked `not_applicable` when frozen D7 still requires the southbound leg,
+- `seat_or_structure_meta` (or equivalent frozen field family) is backed by the correct structural metadata route rather than by dragon-tiger seat stats masquerading as structure truth,
+- route truth, freshness, and honest degradation are enforced by tests.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact legacy surfaces / retained assumptions that must not survive.
+
+Do not restate D7 from memory or from current retained code/tests. If V3 and current code/tests disagree, make the tests enforce V3 and treat current code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D7 route truth, freshness, and honest degradation**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -406,6 +556,23 @@ git commit -m "feat: rebuild D7 market structure"
 - Modify: `tests/providers/test_runtime_routes.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required reading / binding context:**
+- D10 sections in V3 and the rebuild spec
+- frozen research/report/rating/revision route families from the route-proof matrix
+
+**Implementation must explicitly prove:**
+- the frozen `stock_research_report_em` leg plus the required report-list/rating-action family or an evidence-backed exception,
+- heuristics are only local-derived enrichment and never a substitute for route truth,
+- tests fail if route proof is missing even when the payload looks plausible.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact legacy surfaces / retained assumptions that must not survive.
+
+Do not restate D10 from memory or from current retained code/tests. If V3 and current code/tests disagree, make the tests enforce V3 and treat current code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D10 route truth, freshness, and honest degradation**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -432,6 +599,18 @@ git commit -m "feat: rebuild D10 research digest"
 - Modify: `tests/dimensions/test_d1_quote_snapshot.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+
+**Required V3 reading before coding:**
+- Read the D1 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D1 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not paraphrase the whole dimension from memory. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
 
 - [ ] **Step 1: Write failing tests for D1 route truth, freshness, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -460,6 +639,18 @@ git commit -m "feat: rebuild D1 quote snapshot"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required V3 reading before coding:**
+- Read the D2-related sections and field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D2 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain and approved fallback semantics,
+- the exact required field names and nesting,
+- the exact provenance / freshness / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D2 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D2 route truth, freshness, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -486,6 +677,18 @@ git commit -m "feat: rebuild D2 price window"
 - Modify: `tests/dimensions/test_d3_fundamentals.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+
+**Required V3 reading before coding:**
+- Read the D3 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D3 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D3 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
 
 - [ ] **Step 1: Write failing tests for D3 route truth, freshness, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -514,6 +717,18 @@ git commit -m "feat: rebuild D3 fundamentals"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required V3 reading before coding:**
+- Read the D4 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D4 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D4 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D4 route truth, freshness, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -540,6 +755,18 @@ git commit -m "feat: rebuild D4 valuation ratios"
 - Modify: `tests/dimensions/test_d5_industry_board_concept.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+
+**Required V3 reading before coding:**
+- Read the D5 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D5 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D5 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
 
 - [ ] **Step 1: Write failing tests for D5 route truth, freshness, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -568,6 +795,18 @@ git commit -m "feat: rebuild D5 industry board concept"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required V3 reading before coding:**
+- Read the D6 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D6 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D6 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D6 route truth, freshness, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -595,6 +834,18 @@ git commit -m "feat: rebuild D6 fund flow"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required V3 reading before coding:**
+- Read the D8 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D8 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D8 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D8 route/source truth and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -621,6 +872,18 @@ git commit -m "feat: rebuild D8 market heat"
 - Modify: `tests/dimensions/test_d9_news_digest.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+
+**Required V3 reading before coding:**
+- Read the D9 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D9 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D9 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
 
 - [ ] **Step 1: Write failing tests for D9 route/source truth and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -650,6 +913,18 @@ git commit -m "feat: rebuild D9 news digest"
 - Modify: `tests/models/test_artifact_index.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 
+**Required V3 reading before coding:**
+- Read the D13 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D13 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen applicability / boundary semantics,
+- the exact required field names and nesting,
+- the exact honest `not_applicable` / `applicability_context` expectations for current scope,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D13 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D13 builder ownership, boundary truth, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -677,6 +952,18 @@ git commit -m "feat: rebuild D13 commodity special"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
 
+**Required V3 reading before coding:**
+- Read the D14 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D14 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact applicability / freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D14 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
+
 - [ ] **Step 1: Write failing tests for D14 route truth, applicability, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -703,6 +990,18 @@ git commit -m "feat: rebuild D14 index benchmark"
 - Modify: `tests/dimensions/test_d15_convertible_linkage.py`
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `tests/e2e/test_external_truth_validation.py`
+
+**Required V3 reading before coding:**
+- Read the D15 sections / field matrix in `docs/finance-data-collector-final-freeze-V3.md`.
+- Read the D15 rows in `docs/audit/2026-04-24-v3-route-proof-matrix.md` and `docs/audit/2026-04-24-v3-acceptance-checklist.md`.
+
+**Before writing production code, first extract from V3 into the failing tests and task notes:**
+- the exact frozen route / function chain,
+- the exact required field names and nesting,
+- the exact applicability / freshness / provenance / honest-partial expectations,
+- the exact old surfaces that must disappear from consumer/runtime truth.
+
+Do not restate D15 from memory or from current code. If V3 and current code/tests disagree, make the tests enforce V3 and treat code/tests as wrong unless an evidence packet explicitly approves deviation.
 
 - [ ] **Step 1: Write failing tests for D15 applicability, route truth, and old-surface removal**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -732,6 +1031,15 @@ git commit -m "feat: rebuild D15 convertible linkage"
 - Modify: `tests/runtime/test_orchestrator.py`
 - Modify: `docs/audit/2026-04-24-v3-route-proof-matrix.md`
 - Modify: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
+
+**Required reading / binding context:**
+- the provider/governance sections of the rebuild spec
+- the full route-proof matrix and acceptance checklist after Tasks 1-22 have populated them
+
+**This task must make shared truth obey the already-frozen per-dimension facts:**
+- shared registry/governance cannot invent future defaults that contradict V3 or the rebuild audit,
+- provider attempts / route disclosure / runtime-state derivation must surface actual execution truth,
+- tests must fail if shared truth keeps legacy semantics alive after per-dimension rebuilds have corrected them.
 
 - [ ] **Step 1: Write failing tests for shared route ownership, attempt evidence, and runtime-state derivation**
 - [ ] **Step 2: Run targeted tests to verify failure**
@@ -769,6 +1077,16 @@ git commit -m "feat: realign provider registry and governance truth"
 - Modify: `tests/models/test_artifact_index.py`
 - Modify: `tests/cli/test_cli_smoke.py`
 
+**Required reading / binding context:**
+- the runtime/consumer sections of the rebuild spec
+- the completed acceptance checklist and route-proof matrix
+- the per-dimension truths established by Tasks 7-23
+
+**This task must not reintroduce legacy truth through consumers:**
+- runtime/handoff/CLI/model surfaces must expose the rebuilt V3 semantics rather than old compatibility names or old consumer expectations,
+- provenance / freshness / honest-partial state must remain visible through downstream handoff surfaces,
+- tests must fail if legacy consumer fields silently backfill over rebuilt truth.
+
 - [ ] **Step 1: Write failing tests for runtime provenance, freshness surfacing, and handoff truth**
 - [ ] **Step 2: Run targeted tests to verify failure**
 
@@ -793,6 +1111,16 @@ git commit -m "feat: align runtime consumer chain with V3 rebuild truth"
 - Modify: `docs/audit/2026-04-24-v3-deletion-matrix.md`
 - Modify: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
 - Modify: `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md` (only if a post-implementation cross-reference is needed)
+
+**Required reading / binding context:**
+- the rebuild spec success conditions and hard acceptance criteria
+- the fully populated audit pack after all implementation tasks
+
+**Final acceptance must prove repository truth, not just green tests:**
+- every retained/rebuilt dimension is route-correct, real, fresh, correct, and honest for its claimed scope,
+- every exception or partial case is backed by explicit audit evidence,
+- no fake-complete / pseudo-live / representative-fixture path survives in production surfaces,
+- the audit pack states final facts rather than stale plan-era assumptions.
 
 - [ ] **Step 1: Run the focused non-network suite**
 

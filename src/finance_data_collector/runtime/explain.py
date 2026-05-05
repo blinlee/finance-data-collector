@@ -46,18 +46,31 @@ def _partial_gap_suffix(missing_reasons: list[str] | None = None) -> str:
 
 def _not_applicable_message(missing_reasons: list[str] | None = None) -> str:
     reasons = _clean_reasons(missing_reasons)
-    if any("convertible bond mapping is not available for this target" in reason for reason in reasons):
-        return (
-            "not_applicable: target is CN A-share, but convertible bond mapping is unavailable "
-            "for this name, so convertible linkage cannot run in P1"
-        )
     if any(
-        "commodity-special semantics are not part of the current A/H runtime scope" in reason
+        "convertible bond mapping is not available for this target" in reason
+        or "no trusted CN A-share convertible mapping is available in the decontaminated baseline" in reason
         for reason in reasons
     ):
         return (
-            "not_applicable: commodity-special semantics are outside the current frozen v2 "
-            "A/H runtime scope, so D13 remains intentionally closed in P1"
+            "not_applicable: target is CN A-share, but convertible bond mapping is unavailable "
+            "for this name, so convertible linkage cannot run in the current decontaminated baseline"
+        )
+    if any(
+        "outside CN A-share equity targets during the V3 decontamination baseline" in reason
+        for reason in reasons
+    ):
+        return (
+            "not_applicable: target is outside CN A-share equity scope, so D15 convertible linkage "
+            "remains intentionally closed in the V3 decontamination baseline"
+        )
+    if any(
+        "commodity-special semantics are not part of the current A/H runtime scope" in reason
+        or "commodity-special semantics are intentionally limited to the applicability_context skeleton during Task 6 decontamination" in reason
+        for reason in reasons
+    ):
+        return (
+            "not_applicable: D13 commodity-special semantics remain intentionally closed "
+            "during Task 6 decontamination"
         )
     if reasons:
         return f"not_applicable: {reasons[0].rstrip('.')}"
@@ -224,11 +237,6 @@ def explain_runtime_state(
             f"source_gap: attempted providers {', '.join(attempted_providers)} did not return usable coverage"
             f"{detail_suffix}"
         )
-
-    if runtime_state == CoverageStatus.SOURCE_GAP.value:
-        reasons = _clean_reasons(missing_reasons)
-        if reasons:
-            return f"source_gap: {reasons[0].rstrip('.')}"
 
     if runtime_state == CoverageStatus.PARTIAL.value and attempted_providers:
         details = [

@@ -1,0 +1,88 @@
+{
+  "artifact_name": "d2_parity_report",
+  "originating_task": "Task 5",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Before/after parity evidence for the D2 cutover from central runtime entrypoint usage to the dimension-owned fetch/build path.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md",
+    "src/finance_data_collector/dimensions/d2_price_window.py",
+    "src/finance_data_collector/dimensions/registry.py",
+    "src/finance_data_collector/runtime/live_fetch.py",
+    "src/finance_data_collector/runtime/orchestrator.py",
+    "tests/dimensions/test_d2_price_window.py",
+    "tests/dimensions/test_registry_authority_surface.py",
+    "tests/runtime/test_orchestrator.py"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "manual checked-in Task 5 artifact synthesis",
+      "invoked_at": "2026-05-02T01:55:29Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-05/task-05-d2-parity-report.json"
+    },
+    "validate": {
+      "command": "scripts/test tests/dimensions/test_registry_authority_surface.py tests/dimensions/test_d1_quote_snapshot.py tests/dimensions/test_d2_price_window.py tests/runtime/test_runtime_remediation.py tests/runtime/test_d1_authority_remediation.py tests/runtime/test_orchestrator.py -q",
+      "invoked_at": "2026-05-02T01:55:29Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-05/task-05-d2-parity-report.json"
+    }
+  },
+  "findings": {
+    "dimension": "D2",
+    "compared_inputs": {
+      "legacy_path": "finance_data_collector.runtime.live_fetch.fetch_d2_runtime_payload (compatibility shim)",
+      "new_canonical_path": "finance_data_collector.dimensions.d2_price_window.fetch_d2_runtime_payload",
+      "downstream_builder": "finance_data_collector.dimensions.d2_price_window.build_d2",
+      "orchestrator_binding": "finance_data_collector.runtime.orchestrator.fetch_d2_runtime_payload"
+    },
+    "categories": [
+      {
+        "category": "artifact_schema_parity",
+        "result": "identical",
+        "evidence": [
+          "tests/dimensions/test_d2_price_window.py::test_d2_public_entry_point_rebuilds_v3_surface_and_removes_legacy_shape",
+          "tests/runtime/test_orchestrator.py::test_runtime_restores_d2_price_window_with_real_fetch_payloads"
+        ],
+        "notes": "The D2 artifact remains recent_bars/intraday_window plus derived_metrics, with legacy history_bars/window_meta excluded."
+      },
+      {
+        "category": "required_business_field_parity",
+        "result": "identical",
+        "evidence": [
+          "tests/dimensions/test_d2_price_window.py::test_d2_dimension_owned_runtime_entrypoint_preserves_fetch_contract",
+          "tests/runtime/test_orchestrator.py::test_runtime_restores_d2_price_window_with_real_fetch_payloads"
+        ],
+        "notes": "Dimension-owned fetch preserves the daily/intraday payload blocks and derived metric calculation contract."
+      },
+      {
+        "category": "empty_missing_uncertainty_semantics_parity",
+        "result": "identical",
+        "evidence": [
+          "tests/dimensions/test_d2_price_window.py::test_d2_builder_marks_partial_when_recent_bars_truth_exists_but_intraday_is_missing"
+        ],
+        "notes": "Partial/source-gap behavior and missing_block semantics remain unchanged on the new entrypoint."
+      },
+      {
+        "category": "provider_governance_visibility_parity",
+        "result": "identical",
+        "evidence": [
+          "tests/runtime/test_orchestrator.py::test_runtime_restores_d2_price_window_with_real_fetch_payloads"
+        ],
+        "notes": "Provider attempts and source-provider surfacing remain visible to downstream status/read surfaces."
+      },
+      {
+        "category": "packet_snapshot_index_consumption",
+        "result": "identical",
+        "evidence": [
+          "tests/runtime/test_orchestrator.py::test_run_collection_preserves_required_runtime_order_and_returns_lightweight_payload",
+          "tests/runtime/test_orchestrator.py::test_runtime_restores_d2_price_window_with_real_fetch_payloads"
+        ],
+        "notes": "The D2 artifact continues to flow through the same run/index/control-plane path after the cutover."
+      }
+    ]
+  }
+}

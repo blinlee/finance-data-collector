@@ -213,11 +213,8 @@ def attempted_providers(attempts: Iterable[ProviderAttempt]) -> list[str]:
 def derive_runtime_state(
     coverage_status: CoverageStatus | None,
     attempts: Iterable[ProviderAttempt],
-    *,
-    missing_reasons: Iterable[str] | None = None,
 ) -> str:
     attempts = list(attempts)
-    missing_reasons = [str(reason) for reason in (missing_reasons or []) if reason]
     attempted = attempted_providers(attempts)
     outcomes = {
         attempt.outcome.value if hasattr(attempt.outcome, "value") else str(attempt.outcome)
@@ -239,12 +236,6 @@ def derive_runtime_state(
         coverage_status is CoverageStatus.AVAILABLE
         and ProviderAttemptOutcome.AVAILABLE.value in attempted_outcomes
         and ProviderAttemptOutcome.INSUFFICIENT.value in attempted_outcomes
-    ):
-        return CoverageStatus.PARTIAL.value
-    if (
-        coverage_status is CoverageStatus.SOURCE_GAP
-        and ProviderAttemptOutcome.AVAILABLE.value in attempted_outcomes
-        and any(reason.startswith("missing_block:") for reason in missing_reasons)
     ):
         return CoverageStatus.PARTIAL.value
     if ProviderAttemptOutcome.INSUFFICIENT.value in attempted_outcomes:
@@ -288,7 +279,6 @@ def provider_governance_details(
             "notes": "provider is intentionally retained without formal registry metadata",
             "auto_activate": False,
             "limitation": "provider remains outside the formal governance registry",
-            "runtime_guard": {"concurrency_cap": 1, "failure_memory_seconds": 0},
         }
 
     return {
@@ -302,8 +292,4 @@ def provider_governance_details(
         "notes": meta.notes,
         "auto_activate": can_auto_activate(meta),
         "limitation": activation_limitation(meta),
-        "runtime_guard": {
-            "concurrency_cap": meta.concurrency_cap,
-            "failure_memory_seconds": meta.failure_memory_seconds,
-        },
     }

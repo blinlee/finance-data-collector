@@ -18,24 +18,6 @@ BASE_PACKET = {
     },
     "sub_analyses": {"trend": {"signal": "bullish"}},
     "key_metrics": {"close": 1700.0},
-    "dimension_governance": {
-        "D16": {
-            "path_governance": {"fast_path": "available", "enrich_path": "runtime_failed"},
-            "delivery_governance": {
-                "artifact_contract": {
-                    "dimension_id": "D16",
-                    "mode": "single_artifact_plus_enrich_governance",
-                    "separate_fast_path_artifact": False,
-                    "separate_enrich_artifact": False,
-                    "standard_run_artifacts": {
-                        "digest": "dimensions/D16_external_macro_geopolitical_context.md",
-                        "sidecar": "dimensions/D16_external_macro_events_index.json",
-                    },
-                    "reason": "standard run keeps the frozen digest+sidecar pair",
-                }
-            },
-        }
-    },
     "uncertainty_flags": ["news_latency"],
     "missing_data_flags": [],
 }
@@ -88,5 +70,4 @@ def test_rule_packet_keeps_allowlisted_artifact_refs_and_flags():
 
     assert packet.master_id == "technical_analyst"
     assert packet.input_refs.artifacts == ["dimensions/D1_quote_snapshot.json"]
-    assert packet.dimension_governance["D16"]["path_governance"]["fast_path"] == "available"
     assert packet.uncertainty_flags == ["news_latency"]

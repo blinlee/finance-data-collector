@@ -1,0 +1,56 @@
+{
+  "artifact_name": "d7_cutover_signoff_record",
+  "originating_task": "Task 6",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Cutover record for treating D7 as canonical on the dimension-owned runtime path.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md",
+    "src/finance_data_collector/dimensions/d7_market_structure.py",
+    "src/finance_data_collector/dimensions/registry.py",
+    "src/finance_data_collector/runtime/live_fetch.py",
+    "src/finance_data_collector/runtime/orchestrator.py",
+    "tests/dimensions/test_d7_market_structure.py",
+    "tests/dimensions/test_registry_authority_surface.py",
+    "tests/runtime/test_live_fetch_d7.py",
+    "tests/runtime/test_orchestrator.py"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "manual checked-in Task 6 artifact synthesis",
+      "invoked_at": "2026-05-02T01:59:57Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-06/task-06-d7-cutover-signoff-record.json"
+    },
+    "validate": {
+      "command": "scripts/test tests/dimensions/test_registry_authority_surface.py tests/dimensions/test_d7_market_structure.py tests/runtime/test_live_fetch_d7.py tests/runtime/test_orchestrator.py -q",
+      "invoked_at": "2026-05-02T01:59:57Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-06/task-06-d7-cutover-signoff-record.json"
+    }
+  },
+  "findings": {
+    "dimension": "D7",
+    "registry_cutover_state": "canonical_new",
+    "canonical_owner_binding": {
+      "module_path": "finance_data_collector.dimensions.d7_market_structure",
+      "symbol_name": "build_d7"
+    },
+    "canonical_runtime_entrypoint": "finance_data_collector.dimensions.d7_market_structure.fetch_a_share_d7_runtime_payload",
+    "legacy_bridge": {
+      "path": "finance_data_collector.runtime.live_fetch.fetch_a_share_d7_runtime_payload",
+      "state": "open_bounded_shim",
+      "reason": "Backwards-compatible import surface while callers converge on the dimension-owned entrypoint.",
+      "deletion_trigger": "Task 12 central-path retirement once compatibility callers no longer require the shim symbol."
+    },
+    "orchestrator_consumption": {
+      "path": "finance_data_collector.runtime.orchestrator",
+      "status": "dimension_owned_fetch_import_active",
+      "evidence": "tests/runtime/test_orchestrator.py::test_orchestrator_uses_dimension_owned_d1_fetch_entrypoint"
+    },
+    "signoff": "approved_for_task_06"
+  }
+}

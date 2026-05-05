@@ -63,8 +63,6 @@ class ProviderMeta(ContractModel):
     risk_tags: list[str] = Field(default_factory=list)
     coverage_scope: list[str] = Field(default_factory=list)
     notes: str | None = None
-    concurrency_cap: int = 1
-    failure_memory_seconds: int = 30
 
     @field_validator("provider_id", "family_name")
     @classmethod
