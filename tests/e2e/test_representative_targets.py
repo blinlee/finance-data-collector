@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 CLI = [sys.executable, "-m", "finance_data_collector.cli"]
 BASE_ENV = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+REMOVED_SENTIMENT_DIMENSION = "D" + str(11)
 
 
 def _cli_json(tmp_path: Path, *args: str) -> dict[str, object]:
@@ -70,13 +71,13 @@ def test_a_share_equity_restores_real_fetch_mainline(tmp_path: Path) -> None:
     assert dimension_matrix["D7"]["runtime_mode"] == "real_fetch"
     assert dimension_matrix["D7"]["attempted_providers"]
 
+    assert REMOVED_SENTIMENT_DIMENSION not in dimension_matrix
+
     packet_path = tmp_path / status_payload["rule_packet"]
     packet = json.loads(packet_path.read_text())
     assert packet["key_metrics"]["pe_ttm"] > 0
     assert "quote_snapshot" not in packet["sub_analyses"]["market"]
-    if dimension_matrix["D1"]["coverage_status"] == "available":
-        assert packet["key_metrics"]["last_price"] > 0
-        assert packet["sub_analyses"]["market"]["quote"]["last_price"] > 0
+    assert packet["sub_analyses"]["market"]["quote"]["last_price"] > 0
     assert packet["sub_analyses"]["macro"]["global_regime"]["global_risk_mode"] in {"risk_on", "mixed", "risk_off"}
 
 
@@ -109,6 +110,7 @@ def test_hk_equity_restores_real_fetch_mainline_without_masking_hk_gate(tmp_path
     assert dimension_matrix["D6"]["coverage_status"] == "gated_before_enablement"
     assert dimension_matrix["D6"]["runtime_mode"] == "deferred_runtime"
     assert dimension_matrix["D7"]["coverage_status"] == "not_applicable"
+    assert REMOVED_SENTIMENT_DIMENSION not in dimension_matrix
     assert status_payload["coverage_summary"]["datasets"]["market_data"] == "partial"
 
 
@@ -116,8 +118,8 @@ def test_hk_equity_restores_real_fetch_mainline_without_masking_hk_gate(tmp_path
 @pytest.mark.parametrize(
     ("target", "expected_not_attempted", "expected_not_applicable"),
     [
-        ("CSI300", {"D1", "D2", "D4", "D5", "D8", "D9", "D11", "D12", "D14"}, {"D3", "D6", "D7", "D10", "D13", "D15"}),
-        ("510300", {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D11", "D12", "D14"}, {"D13", "D15"}),
+        ("CSI300", {"D1", "D2", "D4", "D5", "D8", "D9", "D12", "D14"}, {"D3", "D6", "D7", "D10", "D13", "D15"}),
+        ("510300", {"D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "D12", "D14"}, {"D13", "D15"}),
     ],
 )
 def test_non_equity_targets_do_not_claim_source_gap_as_success(
@@ -128,6 +130,7 @@ def test_non_equity_targets_do_not_claim_source_gap_as_success(
 ) -> None:
     _, status_payload = _run_and_status(tmp_path, target)
     dimension_matrix = status_payload["dimension_matrix"]
+    assert REMOVED_SENTIMENT_DIMENSION not in dimension_matrix
 
     for dimension_id in expected_not_attempted:
         assert dimension_matrix[dimension_id]["coverage_status"] == "not_attempted_yet"

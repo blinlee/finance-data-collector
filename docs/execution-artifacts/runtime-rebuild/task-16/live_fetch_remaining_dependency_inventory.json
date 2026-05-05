@@ -1,0 +1,389 @@
+{
+  "artifact_name": "live_fetch_remaining_dependency_inventory",
+  "originating_task": "Task 16 / Phase 1 legacy runtime dependency audit",
+  "date": "2026-05-03",
+  "worktree": "/home/ubuntu/.openclaw/.workspace/project/finance-data-collector/.worktrees/fdc-v3-rebuild-20260426",
+  "scope": "Current remaining dependencies on src/finance_data_collector/runtime/live_fetch.py before physical retirement.",
+  "audit_basis": [
+    "docs/audit/2026-05-03-legacy-runtime-physical-retirement-plan.md",
+    "docs/superpowers/prd/prd-2026-05-01-runtime-rebuild.md",
+    "docs/superpowers/specs/test-spec-2026-05-01-runtime-rebuild.md",
+    "docs/audit/2026-05-03-runtime-rebuild-prd-spec-source-audit.md"
+  ],
+  "key_findings": {
+    "production_source_importers": [],
+    "blocking_dependency_summary": [
+      "No current production runtime path imports runtime.live_fetch as execution authority.",
+      "Real blockers are test/tooling/bootstrap imports, plus a small set of source/doc artifacts that still encode live_fetch as an explicit compatibility bridge.",
+      "Most remaining symbol consumers do not need live_fetch authority; they need payload contracts, route-governance state, or dimension-runtime helper hooks that should move to explicit support or dimension runtime modules."
+    ],
+    "counts_by_kind": {
+      "source": 2,
+      "cli": 3,
+      "test": 14,
+      "doc": 7
+    },
+    "capability_sensitive_dimensions": [
+      "D1",
+      "D2",
+      "D7",
+      "D10",
+      "D12",
+      "D16",
+      "D17"
+    ]
+  },
+  "retirement_order": [
+    {
+      "order": 1,
+      "label": "retire forwarder-only tests",
+      "goal": "Replace or delete tests whose whole purpose is proving live_fetch forwarders delegate correctly."
+    },
+    {
+      "order": 2,
+      "label": "migrate test/tooling imports off live_fetch re-exports",
+      "goal": "Move payload dataclasses, route-governance state, and dimension-private helper patch points to explicit support modules or dimension runtime modules."
+    },
+    {
+      "order": 3,
+      "label": "drop bootstrap guard references",
+      "goal": "Remove dev-guard extra_modules references only after no CLI/test bootstrap path imports runtime.live_fetch."
+    },
+    {
+      "order": 4,
+      "label": "refresh source/doc governance artifacts",
+      "goal": "Rewrite generator/doc surfaces that still present live_fetch as an open bridge or current fetch owner."
+    },
+    {
+      "order": 5,
+      "label": "physical deletion",
+      "goal": "Delete runtime/live_fetch.py together with final-audit test rewrites proving retirement-complete state."
+    }
+  ],
+  "inventory": [
+    {
+      "caller_path": "scripts/fdc",
+      "dependency_kind": "cli",
+      "imported_symbols": [
+        "finance_data_collector.runtime.live_fetch (extra_modules import guard string)"
+      ],
+      "current_purpose": "CLI bootstrap guard explicitly whitelists live_fetch as a worktree-root import target before running finance_data_collector.cli.",
+      "proposed_destination": "delete",
+      "capability_risk_if_removed_blindly": "CLI bootstrap fails before runtime rebuild validation can execute; not a live-wave truth loss, but it blocks operator entry.",
+      "recommended_retirement_order": 3
+    },
+    {
+      "caller_path": "scripts/test",
+      "dependency_kind": "cli",
+      "imported_symbols": [
+        "finance_data_collector.runtime.live_fetch (extra_modules import guard string)"
+      ],
+      "current_purpose": "pytest wrapper forces the legacy module to resolve inside the active worktree before test execution.",
+      "proposed_destination": "delete",
+      "capability_risk_if_removed_blindly": "Test bootstrap fails even if runtime capability is intact; blocks acceptance evidence generation.",
+      "recommended_retirement_order": 3
+    },
+    {
+      "caller_path": "scripts/doctor",
+      "dependency_kind": "cli",
+      "imported_symbols": [
+        "finance_data_collector.runtime.live_fetch (extra_modules import guard string)"
+      ],
+      "current_purpose": "doctor/import guard still treats live_fetch as a module that must resolve from the active worktree.",
+      "proposed_destination": "delete",
+      "capability_risk_if_removed_blindly": "Doctor/import report breaks and misdiagnoses the worktree after deletion.",
+      "recommended_retirement_order": 3
+    },
+    {
+      "caller_path": "tests/conftest.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "finance_data_collector.runtime.live_fetch (extra_modules import guard string)"
+      ],
+      "current_purpose": "Global pytest bootstrap guard still requires the legacy module to import from the active worktree.",
+      "proposed_destination": "delete",
+      "capability_risk_if_removed_blindly": "Entire test suite bootstrapping fails before any dimension/runtime evidence can run.",
+      "recommended_retirement_order": 3
+    },
+    {
+      "caller_path": "tests/runtime/test_runtime_remediation.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_fetch_a_share_northbound",
+        "_fetch_a_share_actions",
+        "_fetch_yfinance_bundle"
+      ],
+      "current_purpose": "Bounded compatibility suite proving three representative live_fetch forwarders delegate into current dimension runtime modules.",
+      "proposed_destination": "delete",
+      "capability_risk_if_removed_blindly": "Low production risk, but loses the thin-forwarder safety proof and makes retirement less reviewable unless replaced in the same lane.",
+      "recommended_retirement_order": 1
+    },
+    {
+      "caller_path": "tests/runtime/test_runtime_rebuild_final_audit.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "src/finance_data_collector/runtime/live_fetch.py path",
+        "forwarder symbol name list"
+      ],
+      "current_purpose": "Final audit currently asserts live_fetch still exists as a <400-line forwarder shell and that dimension modules no longer import its privates.",
+      "proposed_destination": "delete",
+      "capability_risk_if_removed_blindly": "Retirement commit will fail the final-audit suite unless this test is rewritten from 'thin forwarder exists' to 'legacy file is gone and replacements are explicit'.",
+      "recommended_retirement_order": 5
+    },
+    {
+      "caller_path": "tests/runtime/test_orchestrator.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "D16RuntimePayload",
+        "D17RuntimePayload"
+      ],
+      "current_purpose": "Runtime orchestration tests use live_fetch-exported payload contracts to stub D16/D17 fetch/enrich responses.",
+      "proposed_destination": "move to live_support split",
+      "capability_risk_if_removed_blindly": "Medium; orchestration tests lose typed payload fixtures for D16/D17 and acceptance coverage for enrich handoff can silently drop.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/providers/test_runtime_routes.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "D1RuntimePayload",
+        "D7RuntimePayload",
+        "D10RuntimePayload",
+        "D12RuntimePayload",
+        "D16RuntimePayload",
+        "D17RuntimePayload",
+        "_fetch_jin10_macro_bundle",
+        "datetime",
+        "fetch_jin10_calendar",
+        "fetch_jin10_events",
+        "fetch_jin10_jiedu",
+        "fetch_jin10_flash",
+        "fetch_jin10_holidays",
+        "fetch_jin10_xnews_listing"
+      ],
+      "current_purpose": "Provider-route governance tests depend on payload contracts plus D16 macro-bundle helper patch points still surfaced through live_fetch.",
+      "proposed_destination": "split: payload contracts -> live_support split; D16 helper hooks -> move to dimension runtime",
+      "capability_risk_if_removed_blindly": "High for D16 acceptance: route-proof tests lose the only direct patch surface proving coverage-window/date-fanout semantics and provider-attempt honesty.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/cli/test_cli_smoke.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "D1RuntimePayload",
+        "D2RuntimePayload",
+        "D7RuntimePayload",
+        "D10RuntimePayload",
+        "D12RuntimePayload",
+        "D16RuntimePayload",
+        "D17RuntimePayload",
+        "_ROUTE_FAILURE_MEMORY",
+        "fetch_jin10_jiedu"
+      ],
+      "current_purpose": "CLI smoke tests use live_fetch-exported payload contracts, route failure memory resets, and one D16 enrich helper patch point.",
+      "proposed_destination": "split: payload contracts + route state -> live_support split; D16 helper hook -> move to dimension runtime",
+      "capability_risk_if_removed_blindly": "High for operator confidence: CLI run/enrich/status smoke coverage for live-wave dimensions breaks even if core code still works.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/e2e/test_external_truth_validation.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "fetch_d2_runtime_payload",
+        "fetch_a_share_d7_runtime_payload",
+        "fetch_a_share_d10_runtime_payload",
+        "_fetch_akshare_cn_a_daily_price_window",
+        "_fetch_akshare_cn_a_intraday_price_window",
+        "_fetch_eastmoney_research_report_page"
+      ],
+      "current_purpose": "E2E truth tests still call live_fetch compatibility entrypoints directly and monkeypatch low-level D2/D10 helper hooks through the legacy module namespace.",
+      "proposed_destination": "split: public fetch entrypoints -> move to dimension owner modules; private hooks -> move to dimension runtime",
+      "capability_risk_if_removed_blindly": "High for PRD/SPEC capability preservation because D2/D7/D10 parity evidence disappears or starts failing without replacement assertions on the canonical owner path.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/dimensions/test_d1_quote_snapshot.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_ROUTE_FAILURE_MEMORY"
+      ],
+      "current_purpose": "Resets shared route-governance failure memory so D1 dimension tests remain deterministic across retries/fallback cases.",
+      "proposed_destination": "move to live_support split",
+      "capability_risk_if_removed_blindly": "Medium; D1 tests become order-dependent/flaky and stop proving quote/halt fallback behavior honestly.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/dimensions/test_d2_price_window.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_ROUTE_FAILURE_MEMORY"
+      ],
+      "current_purpose": "Resets shared route-governance state for deterministic D2 window tests.",
+      "proposed_destination": "move to live_support split",
+      "capability_risk_if_removed_blindly": "Medium; D2 tests can leak route-memory state and stop giving trustworthy parity evidence.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/dimensions/test_d7_market_structure.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_ROUTE_FAILURE_MEMORY",
+        "D7RuntimePayload"
+      ],
+      "current_purpose": "Uses shared route-state reset plus legacy-exported payload contract when monkeypatching the D7 owner fetch path.",
+      "proposed_destination": "move to live_support split",
+      "capability_risk_if_removed_blindly": "High enough to matter: D7 southbound/pledge/coverage-honesty tests lose deterministic setup or typed payload stubs.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/dimensions/test_d10_research_digest.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_ROUTE_FAILURE_MEMORY"
+      ],
+      "current_purpose": "Resets shared route-governance memory for D10 route retry/fallback tests.",
+      "proposed_destination": "move to live_support split",
+      "capability_risk_if_removed_blindly": "Medium; D10 digest tests can become nondeterministic and weaken live-wave capability evidence.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/dimensions/test_d12_event_rule_metadata.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_ROUTE_FAILURE_MEMORY"
+      ],
+      "current_purpose": "Resets shared route-governance memory for D12 provider-shape / coverage tests.",
+      "proposed_destination": "move to live_support split",
+      "capability_risk_if_removed_blindly": "Medium; D12 contract tests lose deterministic retry-state isolation.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/dimensions/test_d16_external_context.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_ROUTE_FAILURE_MEMORY",
+        "D16RuntimePayload"
+      ],
+      "current_purpose": "Uses shared route-state reset and payload contract stubs for D16 fetch/enrich owner-path tests.",
+      "proposed_destination": "move to live_support split",
+      "capability_risk_if_removed_blindly": "High for D16 because enrich-path and coverage-window acceptance tests lose deterministic stubs or start patching the wrong surface.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "tests/dimensions/test_d17_global_regime_factor_board.py",
+      "dependency_kind": "test",
+      "imported_symbols": [
+        "_ROUTE_FAILURE_MEMORY",
+        "_fetch_yfinance_bundle",
+        "_fetch_fred_bundle",
+        "_fetch_akshare_bundle",
+        "_fetch_jin10_etf_bundle"
+      ],
+      "current_purpose": "Patches legacy-exported D17 helper hooks to prove sync vs enrich split behavior and ETF-flow deferment semantics.",
+      "proposed_destination": "split: route state -> live_support split; D17 helper hooks -> move to dimension runtime",
+      "capability_risk_if_removed_blindly": "High for D17 capability preservation because sync/enrich separation and provider-governance parity tests lose their executable patch surface.",
+      "recommended_retirement_order": 2
+    },
+    {
+      "caller_path": "src/finance_data_collector/runtime_rebuild_artifacts.py",
+      "dependency_kind": "source",
+      "imported_symbols": [
+        "src/finance_data_collector/runtime/live_fetch.py path literals",
+        "current_fetch_owner = runtime/live_fetch.py",
+        "legacy truth path inventory strings"
+      ],
+      "current_purpose": "Artifact generator still emits baseline inventories that name live_fetch as the current fetch owner / central legacy path.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "Low runtime risk, high audit-fidelity risk: future generated artifacts will lie about authority ownership or crash on missing paths.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "src/finance_data_collector/dimensions/registry.py",
+      "dependency_kind": "source",
+      "imported_symbols": [
+        "registry notes referencing runtime.live_fetch compatibility bridges"
+      ],
+      "current_purpose": "Human-readable registry notes still describe D12/D16/D17 as keeping bounded live_fetch compatibility shims.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "Low runtime risk, but stale authority notes will mislead later architectural review after physical retirement.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "docs/audit/2026-05-03-runtime-rebuild-prd-spec-source-audit.md",
+      "dependency_kind": "doc",
+      "imported_symbols": [
+        "compatibility-forwarder status narrative"
+      ],
+      "current_purpose": "Current architect pass document explicitly records the repo as PASS with live_fetch retained as bounded forwarders.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "No direct capability loss, but closure record becomes stale and can wrongly bless a post-deletion tree without updated evidence.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "docs/execution-artifacts/runtime-rebuild/task-12/task-12-central-bridge-inventory.json",
+      "dependency_kind": "doc",
+      "imported_symbols": [
+        "bridge inventory rows for D1/D2/D7/D10/D12/D16/D17 live_fetch shims"
+      ],
+      "current_purpose": "Active bridge inventory still treats live_fetch compatibility shims as open bounded bridges.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "No runtime loss, but retirement governance loses the explicit bridge-to-deletion chain unless replaced with a closed inventory.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "docs/execution-artifacts/runtime-rebuild/task-13/task-13-legacy-runtime-test-monolith-disposition-inventory.json",
+      "dependency_kind": "doc",
+      "imported_symbols": [
+        "thin_forwarder_suite state for tests/runtime/test_runtime_remediation.py"
+      ],
+      "current_purpose": "Test-topology artifact still keeps the thin forwarder suite alive until live_fetch retirement.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "Low runtime risk, medium governance risk because test-retirement rationale loses traceability.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "docs/execution-artifacts/runtime-rebuild/task-15/task-15-runtime-authority-retirement-matrix.json",
+      "dependency_kind": "doc",
+      "imported_symbols": [
+        "legacy_runtime_forwarders arrays for D1/D2/D7/D10/D12/D16/D17"
+      ],
+      "current_purpose": "Current retirement matrix still lists live_fetch forwarders as retained open surfaces under a migrated-authority state.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "Low runtime risk, but phase sequencing and reviewer expectations for authority retirement become inconsistent.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "docs/execution-artifacts/runtime-rebuild/task-15/task-15-legacy-runtime-test-retirement-matrix.json",
+      "dependency_kind": "doc",
+      "imported_symbols": [
+        "thin_forwarder_suite retention rationale"
+      ],
+      "current_purpose": "Tracks which runtime tests remain only because live_fetch forwarders still exist.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "Low runtime risk, medium audit risk because the final retirement story loses its test-deletion rationale.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "tests/runtime/runtime_test_topology_freeze_rules.json",
+      "dependency_kind": "doc",
+      "imported_symbols": [
+        "live_fetch forwarder-retention freeze rule for tests/runtime/test_runtime_remediation.py"
+      ],
+      "current_purpose": "Freeze rules still explicitly preserve a thin live_fetch forwarder suite until shim retirement.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "Low runtime risk, but topology freeze policy becomes outdated and can conflict with post-retirement test layout.",
+      "recommended_retirement_order": 4
+    },
+    {
+      "caller_path": "docs/execution-artifacts/runtime-rebuild/task-{04,05,06,07,08,09,10}/*parity-report.json + *cutover-signoff-record.json",
+      "dependency_kind": "doc",
+      "imported_symbols": [
+        "historical legacy_path / legacy_fetch_path compatibility-shim evidence"
+      ],
+      "current_purpose": "Historical cutover evidence preserves where live_fetch compatibility symbols existed during dimension-by-dimension migration.",
+      "proposed_destination": "move elsewhere",
+      "capability_risk_if_removed_blindly": "No runtime risk. Historical evidence should generally stay archived; do not spend Phase 2 effort rewriting these unless a final retirement index wants backlinks.",
+      "recommended_retirement_order": 4
+    }
+  ]
+}

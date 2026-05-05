@@ -6,7 +6,12 @@ from typing import Any
 
 import typer
 
-from finance_data_collector.runtime.orchestrator import (
+from finance_data_collector.dev_guard import ensure_cli_import_guard
+
+ensure_cli_import_guard("finance_data_collector")
+
+from finance_data_collector.runtime.orchestrator import (  # noqa: E402
+    enrich_run,
     explain_artifact,
     locate_artifact,
     read_artifact,
@@ -14,7 +19,7 @@ from finance_data_collector.runtime.orchestrator import (
     run_collection,
     status_for_run,
 )
-from finance_data_collector.settings import ARTIFACTS_RELATIVE_ROOT, ARTIFACTS_ROOT
+from finance_data_collector.settings import ARTIFACTS_RELATIVE_ROOT, ARTIFACTS_ROOT  # noqa: E402
 
 app = typer.Typer(no_args_is_help=True, help="Finance Data Collector CLI.")
 
@@ -44,8 +49,16 @@ def run(
         "--packet-master-id",
         help="Master/consumer id used when --packet is enabled.",
     ),
+    dimension: list[str] = typer.Option(
+        None,
+        "--dimension",
+        help="Restrict execution to one or more dimensions. Repeat the option for multiple dimensions.",
+    ),
 ) -> None:
-    """Run the skeleton orchestration flow for a target."""
+    """Run the representative orchestration flow for a target."""
+
+    if dimension and (include_packet or packet_master_id != "default.packet"):
+        raise typer.BadParameter("selected_dimensions runs do not support packet generation")
 
     _echo_json(
         run_collection(
@@ -53,8 +66,28 @@ def run(
             root=out,
             include_packet=include_packet,
             packet_master_id=packet_master_id,
+            selected_dimensions=dimension or None,
         )
     )
+
+
+@app.command()
+def enrich(
+    identifier: str,
+    out: Path = typer.Option(
+        ARTIFACTS_ROOT,
+        "--out",
+        help=f"Artifacts root directory. Defaults to project-root {ARTIFACTS_RELATIVE_ROOT.as_posix()}.",
+    ),
+    dimension: list[str] = typer.Option(
+        None,
+        "--dimension",
+        help="Restrict staged enrich execution to one or more dimensions. Repeat the option for multiple dimensions.",
+    ),
+) -> None:
+    """Run the staged enrich pass for an existing runtime execution."""
+
+    _echo_json(enrich_run(identifier, root=out, dimensions=dimension or None))
 
 
 @app.command()

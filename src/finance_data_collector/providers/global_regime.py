@@ -33,10 +33,11 @@ BOARD_DERIVED_METRIC_KEYS = (
     "asia_open_pressure",
     "commodity_shock_signal",
 )
-BASE_UNCERTAINTY_FLAGS = (
-    "exact_dxy_history_partial",
-    "vix_backup_partial",
-)
+UNRESOLVED_ITEM_FLAG_MAP = {
+    "exact_dxy_history": "exact_dxy_history_partial",
+    "vix_backup_depth": "vix_backup_partial",
+    "wti_history_stability": "wti_history_partial",
+}
 
 
 class GlobalRegimeBoard(ContractModel):
@@ -116,6 +117,134 @@ def _price_like_payload(value: Any) -> dict[str, Any]:
     return price_like
 
 
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return []
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        provider_id = _string_or_none(item)
+        if provider_id is None or provider_id in seen:
+            continue
+        seen.add(provider_id)
+        normalized.append(provider_id)
+    return normalized
+
+
+def _normalized_price_like_field_provenance(
+    price_like: Mapping[str, Any],
+    *,
+    provider: str | None,
+) -> dict[str, str]:
+    provenance = _mapping_or_empty(price_like.get("field_provenance"))
+    normalized: dict[str, str] = {}
+    for field, value in price_like.items():
+        if field == "field_provenance" or value is None:
+            continue
+        provider_id = _string_or_none(provenance.get(field)) or provider
+        if provider_id is not None:
+            normalized[field] = provider_id
+    return normalized
+
+
+def _normalize_equity_provider_resolution(
+    entry: Mapping[str, Any],
+    *,
+    provider: str | None,
+    field_provenance: Mapping[str, str],
+) -> dict[str, Any]:
+    resolution = _mapping_or_empty(entry.get("provider_resolution"))
+    primary_provider = _string_or_none(resolution.get("primary_provider")) or provider
+    selected_provider = (
+        _string_or_none(resolution.get("selected_provider"))
+        or _string_or_none(field_provenance.get("latest_value"))
+        or primary_provider
+    )
+    fallback_providers = _string_list(resolution.get("fallback_providers"))
+    seen_fallbacks = set(fallback_providers)
+    for provider_id in field_provenance.values():
+        normalized_provider = _string_or_none(provider_id)
+        if normalized_provider is None or normalized_provider == primary_provider or normalized_provider in seen_fallbacks:
+            continue
+        seen_fallbacks.add(normalized_provider)
+        fallback_providers.append(normalized_provider)
+
+    if primary_provider is None and selected_provider is None and not fallback_providers:
+        return {}
+
+    explicit_fallback_used = resolution.get("fallback_used")
+    fallback_used = bool(explicit_fallback_used) if isinstance(explicit_fallback_used, bool) else bool(fallback_providers)
+    return {
+        "primary_provider": primary_provider,
+        "selected_provider": selected_provider,
+        "fallback_providers": fallback_providers,
+        "fallback_used": fallback_used,
+    }
+
+
+def _normalize_volatility_source_resolution(block: Mapping[str, Any], normalized: Mapping[str, Any]) -> dict[str, Any]:
+    resolution = _mapping_or_empty(block.get("source_resolution"))
+    vix = _mapping_or_empty(normalized.get("vix"))
+    vix_backup = _mapping_or_empty(normalized.get("vix_backup"))
+    if not (vix or vix_backup or resolution):
+        return {}
+
+    primary_provider = _string_or_none(resolution.get("primary_provider")) or "yfinance"
+    fallback_provider = _string_or_none(resolution.get("fallback_provider")) or _string_or_none(vix_backup.get("provider"))
+    selected_provider = (
+        _string_or_none(resolution.get("selected_provider"))
+        or _string_or_none(vix.get("provider"))
+        or _string_or_none(vix_backup.get("provider"))
+    )
+    explicit_fallback_used = resolution.get("fallback_used")
+    fallback_used = (
+        bool(explicit_fallback_used)
+        if isinstance(explicit_fallback_used, bool)
+        else bool(selected_provider and primary_provider and selected_provider != primary_provider)
+    )
+    return {
+        "primary_provider": primary_provider,
+        "fallback_provider": fallback_provider,
+        "selected_provider": selected_provider,
+        "fallback_used": fallback_used,
+    }
+
+
+def _normalize_fx_source_resolution(block: Mapping[str, Any], normalized: Mapping[str, Any]) -> dict[str, Any]:
+    resolution = _mapping_or_empty(block.get("source_resolution"))
+    dxy = _mapping_or_empty(normalized.get("dxy"))
+    broad_usd_proxy = _mapping_or_empty(normalized.get("broad_usd_proxy"))
+    if not (dxy or broad_usd_proxy or resolution):
+        return {}
+
+    primary_provider = _string_or_none(resolution.get("primary_provider")) or "akshare"
+    fallback_provider = _string_or_none(resolution.get("fallback_provider")) or _string_or_none(broad_usd_proxy.get("provider"))
+    selected_provider = (
+        _string_or_none(resolution.get("selected_provider"))
+        or _string_or_none(dxy.get("provider"))
+        or _string_or_none(broad_usd_proxy.get("provider"))
+    )
+    explicit_uses_proxy_history = resolution.get("uses_proxy_history")
+    uses_proxy_history = (
+        bool(explicit_uses_proxy_history)
+        if isinstance(explicit_uses_proxy_history, bool)
+        else bool(broad_usd_proxy)
+    )
+    explicit_fallback_used = resolution.get("fallback_used")
+    fallback_used = (
+        bool(explicit_fallback_used)
+        if isinstance(explicit_fallback_used, bool)
+        else bool((selected_provider and primary_provider and selected_provider != primary_provider) or uses_proxy_history)
+    )
+    return {
+        "primary_provider": primary_provider,
+        "fallback_provider": fallback_provider,
+        "selected_provider": selected_provider,
+        "fallback_used": fallback_used,
+        "uses_proxy_history": uses_proxy_history,
+    }
+
+
 def _normalize_equity_indices(entries: Any) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for item in _list_of_mappings(entries):
@@ -130,7 +259,19 @@ def _normalize_equity_indices(entries: Any) -> list[dict[str, Any]]:
         provider = _string_or_none(item.get("provider"))
         if provider is not None:
             payload["provider"] = provider
+        field_provenance = _normalized_price_like_field_provenance(price_like, provider=provider)
+        if field_provenance:
+            price_like["field_provenance"] = field_provenance
+        else:
+            price_like.pop("field_provenance", None)
         payload["price_like"] = price_like
+        provider_resolution = _normalize_equity_provider_resolution(
+            item,
+            provider=provider,
+            field_provenance=field_provenance,
+        )
+        if provider_resolution:
+            payload["provider_resolution"] = provider_resolution
         normalized.append(payload)
     return normalized
 
@@ -195,15 +336,18 @@ def _normalize_volatility_block(block: Any) -> dict[str, Any]:
     if payload.get("vix"):
         normalized["vix"] = _normalize_single_entry(
             payload["vix"],
-            metric_fields=("last", "change_pct", "provider_observed_at"),
+            metric_fields=("last", "change_pct", "provider_observed_at", "as_of_date"),
             required_metric_fields=("last",),
         )
     if payload.get("vix_backup"):
         normalized["vix_backup"] = _normalize_single_entry(
             payload["vix_backup"],
-            metric_fields=("last", "change_pct", "provider_observed_at"),
+            metric_fields=("last", "change_pct", "provider_observed_at", "as_of_date"),
             required_metric_fields=("last",),
         )
+    source_resolution = _normalize_volatility_source_resolution(payload, normalized)
+    if source_resolution:
+        normalized["source_resolution"] = source_resolution
     return normalized
 
 
@@ -217,7 +361,7 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
     if dxy_payload:
         dxy = _normalize_single_entry(
             dxy_payload,
-            metric_fields=("last", "change_pct", "provider_observed_at"),
+            metric_fields=("last", "change_pct", "provider_observed_at", "history_status", "history_as_of_date"),
             required_metric_fields=("last",),
         )
         if dxy:
@@ -233,6 +377,9 @@ def _normalize_fx_block(block: Any) -> dict[str, Any]:
         if proxy:
             proxy["is_proxy"] = bool(proxy_payload.get("is_proxy", True))
             normalized["broad_usd_proxy"] = proxy
+    source_resolution = _normalize_fx_source_resolution(payload, normalized)
+    if source_resolution:
+        normalized["source_resolution"] = source_resolution
     return normalized
 
 
@@ -305,12 +452,39 @@ def _derive_relative_value_factors(
     }
 
 
+def _append_provider_id(value: Any, sink: list[str], seen: set[str]) -> None:
+    provider = _string_or_none(value)
+    if provider is None or provider in seen:
+        return
+    seen.add(provider)
+    sink.append(provider)
+
+
+
+def _append_provider_ids_from_metadata(value: Any, sink: list[str], seen: set[str]) -> None:
+    if isinstance(value, Mapping):
+        for key in ("primary_provider", "selected_provider", "fallback_provider"):
+            _append_provider_id(value.get(key), sink, seen)
+        fallback_providers = value.get("fallback_providers")
+        if isinstance(fallback_providers, Sequence) and not isinstance(fallback_providers, (str, bytes, bytearray)):
+            for provider in fallback_providers:
+                _append_provider_id(provider, sink, seen)
+        for provider in value.values():
+            _append_provider_id(provider, sink, seen)
+        return
+
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        for provider in value:
+            _append_provider_id(provider, sink, seen)
+
+
+
 def _collect_provider_ids(value: Any, sink: list[str], seen: set[str]) -> None:
     if isinstance(value, Mapping):
-        provider = _string_or_none(value.get("provider"))
-        if provider is not None and provider not in seen:
-            seen.add(provider)
-            sink.append(provider)
+        _append_provider_id(value.get("provider"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("field_provenance"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("provider_resolution"), sink, seen)
+        _append_provider_ids_from_metadata(value.get("source_resolution"), sink, seen)
         for child in value.values():
             _collect_provider_ids(child, sink, seen)
         return
@@ -361,23 +535,35 @@ def _equity_index_window_profile(entries: Sequence[Mapping[str, Any]]) -> tuple[
     return latest_count, window_any_count, window_complete_count
 
 
-def _build_unresolved_items(commodities: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    unresolved = {
-        "exact_dxy_history": {
+def _build_unresolved_items(
+    *,
+    volatility: Mapping[str, Any],
+    fx: Mapping[str, Any],
+    commodities: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    unresolved: dict[str, Any] = {}
+
+    dxy = _mapping_or_empty(fx.get("dxy"))
+    if _string_or_none(dxy.get("history_status")) != "available":
+        unresolved["exact_dxy_history"] = {
             "status": "partial",
             "activation_policy": ActivationPolicy.DEFAULT_PARTIAL.value,
-            "primary_provider": "akshare",
+            "primary_provider": _string_or_none(dxy.get("provider")) or "akshare",
             "fallback_provider": "fred",
             "note": "Exact DXY history remains unresolved; broad USD proxy must stay labeled as proxy.",
-        },
-        "vix_backup_depth": {
+        }
+
+    vix = _mapping_or_empty(volatility.get("vix"))
+    vix_backup = _mapping_or_empty(volatility.get("vix_backup"))
+    selected_provider = _string_or_none(_mapping_or_empty(volatility.get("source_resolution")).get("selected_provider"))
+    if vix and selected_provider == "yfinance" and not vix_backup:
+        unresolved["vix_backup_depth"] = {
             "status": "partial",
             "activation_policy": ActivationPolicy.DEFAULT_PARTIAL.value,
             "primary_provider": "yfinance",
-            "fallback_provider": "finance_data_reader",
-            "note": "VIX backup remains weaker than the primary Yahoo-family path.",
-        },
-    }
+            "fallback_provider": "fred",
+            "note": "VIX fallback depth remains thinner than the preferred Yahoo-family path when only the primary quote is present.",
+        }
 
     wti = _find_entry(commodities, names=("wti", "cl=f"))
     if _string_or_none(wti.get("history_status")) == "partial":
@@ -414,7 +600,7 @@ def _block_coverage_status(block_name: str, payload: Any, *, unresolved_items: M
         vix = _mapping_or_empty(payload.get("vix") if isinstance(payload, Mapping) else None)
         if not vix:
             return CoverageStatus.SOURCE_GAP.value
-        if _mapping_or_empty(payload.get("vix_backup")):
+        if vix.get("last") is not None and vix.get("change_pct") is not None:
             return CoverageStatus.AVAILABLE.value
         return CoverageStatus.PARTIAL.value
 
@@ -536,7 +722,11 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
         provider_id: provider_governance_details(provider_id, allow_unknown=True)
         for provider_id in provider_stack
     }
-    unresolved_items = _build_unresolved_items(commodities)
+    unresolved_items = _build_unresolved_items(
+        volatility=volatility,
+        fx=fx,
+        commodities=commodities,
+    )
     block_coverage = {
         block_name: _block_coverage_status(block_name, data[block_name], unresolved_items=unresolved_items)
         for block_name in REQUIRED_BLOCKS
@@ -549,28 +739,44 @@ def build_global_regime_board(global_inputs: Mapping[str, Any]) -> GlobalRegimeB
         _mapping_or_empty(global_inputs.get("derived_metrics")),
         reserve_keys=BOARD_DERIVED_METRIC_KEYS,
     )
+    sync_deferred_blocks = {
+        block_name
+        for block_name in derived_metrics.get("sync_deferred_blocks", [])
+        if isinstance(block_name, str) and block_name
+    }
 
     coverage_status = _overall_coverage_status(block_coverage)
     missing_reasons: list[str] = []
     if coverage_status is CoverageStatus.SOURCE_GAP:
         missing_reasons = ["global regime board did not return usable payload"]
+        missing_reasons.extend(
+            f"sync_deferred_block:{block_name}"
+            for block_name in sorted(sync_deferred_blocks)
+        )
     elif coverage_status is CoverageStatus.PARTIAL:
         missing_reasons = [
-            f"{block_name} remains {status} against the frozen D17 floor"
+            (
+                f"sync_deferred_block:{block_name}"
+                if block_name in sync_deferred_blocks
+                else f"{block_name} remains {status} against the frozen D17 floor"
+            )
             for block_name, status in block_coverage.items()
             if status != CoverageStatus.AVAILABLE.value
         ]
 
     uncertainty_flags: list[str] = []
     seen_flags: set[str] = set()
-    for flag in [*BASE_UNCERTAINTY_FLAGS, *global_inputs.get("uncertainty_flags", [])]:
+    dynamic_flags = [
+        UNRESOLVED_ITEM_FLAG_MAP[key]
+        for key in UNRESOLVED_ITEM_FLAG_MAP
+        if key in unresolved_items
+    ]
+    for flag in [*dynamic_flags, *global_inputs.get("uncertainty_flags", [])]:
         normalized_flag = _string_or_none(flag)
         if normalized_flag is None or normalized_flag in seen_flags:
             continue
         seen_flags.add(normalized_flag)
         uncertainty_flags.append(normalized_flag)
-    if "wti_history_stability" in unresolved_items and "wti_history_partial" not in seen_flags:
-        uncertainty_flags.append("wti_history_partial")
 
     return GlobalRegimeBoard(
         coverage_status=coverage_status,

@@ -30,3 +30,7 @@ raw/
 
 # Git worktrees
 .worktrees/
+
+# IDE / tooling
+.codex
+.supervisor/

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VENV_PY="$ROOT/.venv/bin/python"
+echo "ROOT=$ROOT"
+echo "BRANCH=$(git -C "$ROOT" branch --show-current)"
+echo "PWD=$(pwd)"
+if [[ ! -x "$VENV_PY" ]]; then
+  echo "VENV_MISSING=$ROOT/.venv"
+  exit 1
+fi
+export FDC_PROJECT_ROOT="$ROOT"
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+echo "PYTHON=$VENV_PY"
+echo "PYTHONPATH=$PYTHONPATH"
+"$VENV_PY" - <<'PY'
+import os
+from finance_data_collector.dev_guard import emit_import_guard_report
+emit_import_guard_report(
+    "finance_data_collector",
+    os.environ["FDC_PROJECT_ROOT"]
+)
+PY
+"$VENV_PY" -m pip show finance-data-collector || true

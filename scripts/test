@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VENV_PY="$ROOT/.venv/bin/python"
+if [[ ! -x "$VENV_PY" ]]; then
+  echo "ERROR: missing worktree venv at $ROOT/.venv" >&2
+  echo "Run: cd $ROOT && python -m venv .venv && source .venv/bin/activate && python -m pip install -U pip && python -m pip install -e '.[dev]'" >&2
+  exit 1
+fi
+export FDC_PROJECT_ROOT="$ROOT"
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+"$VENV_PY" - <<'PY'
+import os
+from pathlib import Path
+from finance_data_collector.dev_guard import ensure_package_within_root
+root = Path(os.environ["FDC_PROJECT_ROOT"]).resolve()
+ensure_package_within_root(
+    "finance_data_collector",
+    root
+)
+print("IMPORT_OK")
+PY
+exec "$VENV_PY" -m pytest "$@"

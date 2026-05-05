@@ -1,0 +1,72 @@
+{
+  "task": "task-15",
+  "updated_at": "2026-05-03T15:40:00+08:00",
+  "summary": "Runtime semantic ownership remains in dimension-owned suites; legacy runtime forwarder coverage is fully retired after physical deletion.",
+  "findings": {
+    "retired": [
+      {
+        "path": "tests/runtime/test_live_fetch_d10.py",
+        "status": "deleted",
+        "replacement": [
+          "tests/dimensions/test_d10_research_digest.py"
+        ],
+        "reason": "D10 business truth moved to dimension-owned runtime + digest tests."
+      },
+      {
+        "path": "tests/runtime/test_live_fetch_d17.py",
+        "status": "deleted",
+        "replacement": [
+          "tests/dimensions/test_d17_global_regime_factor_board.py"
+        ],
+        "reason": "D17 merge/provenance/global-board semantics now live under dimension-owned tests."
+      },
+      {
+        "path": "tests/runtime/test_live_fetch_d7.py",
+        "status": "deleted",
+        "replacement": [
+          "tests/dimensions/test_d7_market_structure.py"
+        ],
+        "reason": "D7 market-structure semantics and pledge behavior migrated to dimension-owned tests."
+      },
+      {
+        "path": "tests/runtime/test_d16_runtime_remediation.py",
+        "status": "deleted",
+        "replacement": [
+          "tests/dimensions/test_d16_external_context.py"
+        ],
+        "reason": "D16 Jin10 semantic truth and enrich behavior now live in dimension-owned tests."
+      },
+      {
+        "path": "tests/runtime/test_d1_authority_remediation.py",
+        "status": "deleted",
+        "replacement": [
+          "tests/dimensions/test_d1_quote_snapshot.py",
+          "tests/providers/test_runtime_routes.py",
+          "tests/providers/test_governance.py"
+        ],
+        "reason": "D1 quote-snapshot fallback truth and route contract no longer need a runtime semantic suite."
+      },
+      {
+        "path": "tests/runtime/test_runtime_remediation.py",
+        "status": "deleted",
+        "replacement": [
+          "tests/runtime/test_runtime_rebuild_final_audit.py",
+          "tests/dimensions/test_d16_external_context.py",
+          "tests/dimensions/test_d17_global_regime_factor_board.py"
+        ],
+        "reason": "Forwarder-only coverage retired together with the physical deletion of runtime/live_fetch.py."
+      }
+    ],
+    "retained": [
+      {
+        "path": "tests/runtime/test_orchestrator.py",
+        "status": "thin_integration_suite",
+        "retained_scope": [
+          "registry dispatch",
+          "D11 owner-slot integration",
+          "D16/D17 enrich control-plane integration"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "artifact_name": "task_09_manifest",
+  "originating_task": "Task 9",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Manifest for Task 9 D16 parity and cutover signoff artifacts.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "manual checked-in Task 9 artifact synthesis",
+      "invoked_at": "2026-05-02T02:19:54Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-09/task-09-manifest.json"
+    },
+    "validate": {
+      "command": "scripts/runtime-rebuild-artifacts validate-artifact-root",
+      "invoked_at": "2026-05-02T02:19:54Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-09/task-09-manifest.json"
+    }
+  },
+  "findings": {
+    "artifacts": [
+      {
+        "artifact_key": "d16_parity_report",
+        "path": "task-09-d16-parity-report.json",
+        "validation_command": "scripts/test tests/dimensions/test_registry_authority_surface.py tests/dimensions/test_d16_external_context.py tests/runtime/test_d16_runtime_remediation.py tests/runtime/test_orchestrator.py::test_orchestrator_uses_dimension_owned_d1_fetch_entrypoint tests/runtime/test_orchestrator.py::test_runtime_decontaminates_delete_and_rebuild_dimensions_before_rebuild tests/runtime/test_orchestrator.py::test_run_collection_filters_d16_entries_to_coverage_window_before_section_honesty tests/runtime/test_orchestrator.py::test_run_collection_uses_real_d16_runtime_to_fetch_all_dates_touched_by_72h_window tests/runtime/test_orchestrator.py::test_d16_digest_sidecar_persists_route_breakdown_topics_window_and_honest_d9_linkage_status tests/runtime/test_orchestrator.py::test_run_collection_selected_dimensions_preserves_d7_d12_d16_governance_fields tests/runtime/test_orchestrator.py::test_enrich_run_refreshes_d16_d17_and_downstream_handoffs -q"
+      },
+      {
+        "artifact_key": "d16_cutover_signoff_record",
+        "path": "task-09-d16-cutover-signoff-record.json",
+        "validation_command": "scripts/test tests/dimensions/test_registry_authority_surface.py tests/dimensions/test_d16_external_context.py tests/runtime/test_d16_runtime_remediation.py tests/runtime/test_orchestrator.py::test_orchestrator_uses_dimension_owned_d1_fetch_entrypoint tests/runtime/test_orchestrator.py::test_runtime_decontaminates_delete_and_rebuild_dimensions_before_rebuild tests/runtime/test_orchestrator.py::test_run_collection_filters_d16_entries_to_coverage_window_before_section_honesty tests/runtime/test_orchestrator.py::test_run_collection_uses_real_d16_runtime_to_fetch_all_dates_touched_by_72h_window tests/runtime/test_orchestrator.py::test_d16_digest_sidecar_persists_route_breakdown_topics_window_and_honest_d9_linkage_status tests/runtime/test_orchestrator.py::test_run_collection_selected_dimensions_preserves_d7_d12_d16_governance_fields tests/runtime/test_orchestrator.py::test_enrich_run_refreshes_d16_d17_and_downstream_handoffs -q"
+      }
+    ],
+    "output_root": "docs/execution-artifacts/runtime-rebuild/task-09"
+  }
+}

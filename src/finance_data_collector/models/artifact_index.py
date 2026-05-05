@@ -80,6 +80,8 @@ class ArtifactDimensionEntry(ContractModel):
     provider_attempts: list[ProviderAttempt] = Field(default_factory=list)
     missing_reasons: list[str] = Field(default_factory=list)
     uncertainty_flags: list[str] = Field(default_factory=list)
+    enrich_pending: list[str] = Field(default_factory=list)
+    provider_governance: dict[str, object] = Field(default_factory=dict)
     message: str
     included_in_shared_snapshot: bool = True
 
@@ -141,13 +143,23 @@ class ArtifactIndex(ContractModel):
     run_id: str
     generated_at: datetime
     request_ref: str
-    shared_snapshot_ref: str
+    shared_snapshot_ref: str | None
     artifacts: list[ArtifactIndexEntry] = Field(default_factory=list)
     dimensions: dict[str, ArtifactDimensionEntry] = Field(default_factory=dict)
 
-    @field_validator("schema_version", "run_id", "request_ref", "shared_snapshot_ref")
+    @field_validator("schema_version", "run_id", "request_ref")
     @classmethod
     def validate_non_blank(cls, value: str) -> str:
+        if not value:
+            msg = "artifact index fields must not be blank"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("shared_snapshot_ref")
+    @classmethod
+    def validate_optional_shared_snapshot_ref(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not value:
             msg = "artifact index fields must not be blank"
             raise ValueError(msg)

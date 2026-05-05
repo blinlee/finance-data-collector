@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
 import html
 import json
 import re
@@ -219,16 +220,25 @@ def fetch_jin10_xnews_detail(article_id: int | str) -> dict[str, Any]:
     )
     title_match = re.search(r"<title>(.*?)</title>", html_text, re.S)
     description_match = re.search(r'name="description" content="(.*?)"', html_text, re.S)
+    published_match = re.search(r"display_datetime[^0-9]*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", html_text)
 
     title = clean_jin10_text(html.unescape(title_match.group(1)).replace("-市场参考-金十数据", "")) if title_match else None
     description = clean_jin10_text(html.unescape(description_match.group(1))) if description_match else None
+    published_at = None
+    if published_match:
+        try:
+            published_at = datetime.strptime(published_match.group(1), "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone(timedelta(hours=8))
+            ).isoformat()
+        except ValueError:
+            published_at = None
 
     return {
         "article_id": str(article_id),
         "url": f"https://xnews.jin10.com/details/{article_id}",
         "title": title,
         "summary": description,
-        "published_at": None,
+        "published_at": published_at,
         "source": "金十数据",
         "content": description,
     }

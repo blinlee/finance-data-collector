@@ -117,7 +117,7 @@ def test_registry_exposes_runtime_route_plan_surface_for_task3_dimensions():
 def test_registry_exposes_mainline_public_route_plan_for_default_dimensions():
     routes = resolve_runtime_routes("D1", "a_share_equity")
 
-    assert [route.provider for route in routes] == ["akshare"]
+    assert [route.provider for route in routes] == ["akshare", "eastmoney_public", "tencent_quote"]
     assert all(route.route_role == "mainline_public" for route in routes)
     assert all(route.attempt_evidence == "coverage_status" for route in routes)
 

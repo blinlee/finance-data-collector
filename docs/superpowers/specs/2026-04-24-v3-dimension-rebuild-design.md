@@ -149,13 +149,7 @@ Success requires proving that the resulting implementation, runtime outputs, and
 
 Any implementation or test that passes while drifting away from the frozen design must be treated as a failure of the rebuild process, not as acceptable progress.
 
-Acceptance must therefore answer three questions per rebuilt surface:
-
-1. does the implementation conform to the V3-frozen schema and route truth,
-2. does the test suite prove that conformance instead of merely proving shape compatibility,
-3. if something in V3 cannot be implemented, is there explicit evidence explaining why.
-
-If the answer to any of those is no, the surface is not accepted.
+For the current cycle, this acceptance rule is further constrained by the market-scope lock: unless a task explicitly says otherwise, conformance review for runtime data acquisition is judged against the **A-share phase-1 validated subtree**, not against unfinished HK / US / commodity fetch lanes.
 
 ---
 
@@ -169,6 +163,19 @@ This rebuild covers only:
 - their direct provider routes,
 - runtime assembly and handoff code that consumes dimension outputs,
 - tests that validate those outputs.
+
+### 3.1.1 Current-cycle market scope lock
+
+Although V3 preserves a multi-market product architecture, the **current rebuild cycle's runtime data-acquisition implementation scope is A-share only**.
+
+That means:
+
+- A-share live-fetch lanes are in active acceptance scope.
+- HK / US / commodity target classes may still appear in design docs, applicability matrices, canonical identity registries, benchmark registries, and other local governance or structural placeholders.
+- Those non-A-share surfaces are allowed to remain only as **explicit non-fetching placeholders or future-scope shells**.
+- They are **not** current-cycle acceptance targets for runtime provider execution, representative live-fetch e2e, or task-level rebuild completion.
+
+If a task needs to pull HK / US / commodity live-fetch behavior into acceptance, it must say so explicitly and justify the override with a written evidence packet. Otherwise reviewers and implementers must default to: **this cycle validates A-share data acquisition only**.
 
 Primary code scope:
 
@@ -304,6 +311,13 @@ Phase 0 must produce four explicit outputs:
 2. retain-and-rebuild assets list,
 3. direct deletion list,
 4. mandatory companion rewrite list for runtime scripts and tests.
+
+For this cycle, those outputs are tracked through the dedicated audit pack:
+
+- `docs/audit/2026-04-24-v3-phase0-audit-summary.md`
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md`
+- `docs/audit/2026-04-24-v3-deletion-matrix.md`
+- `docs/audit/2026-04-24-v3-acceptance-checklist.md`
 
 In addition, the audit must explicitly identify every place where the current repository diverges from `finance-data-collector-final-freeze-V3.md`, so later rebuild work is anchored to the frozen design instead of anchored to the current codebase.
 

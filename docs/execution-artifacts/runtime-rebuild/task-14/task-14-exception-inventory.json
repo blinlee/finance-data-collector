@@ -1,0 +1,189 @@
+{
+  "artifact_name": "task14_exception_inventory",
+  "originating_task": "Task 14",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Canonical checked-in exception record set for final-cutover closure blockers that remain intentionally open at Task 14.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md",
+    "docs/execution-artifacts/runtime-rebuild/task-12/task-12-central-bridge-inventory.json",
+    "docs/execution-artifacts/runtime-rebuild/task-13/task-13-legacy-runtime-test-monolith-disposition-inventory.json"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "manual checked-in Task 14 exception synthesis",
+      "invoked_at": "2026-05-02T02:54:36Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-14/task-14-exception-inventory.json"
+    },
+    "validate": {
+      "command": "scripts/test tests/runtime/test_runtime_rebuild_final_audit.py -q",
+      "invoked_at": "2026-05-02T03:03:02Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-14/task-14-exception-inventory.json"
+    }
+  },
+  "findings": {
+    "exceptions": [
+      {
+        "exception_id": "bridge-D1-live-fetch-shim-final-closure",
+        "subject_type": "bridge",
+        "subject_refs": [
+          "D1_live_fetch_compat_fetch"
+        ],
+        "owner": "finance_data_collector.dimensions.d1_quote_snapshot",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Compatibility shim remains because runtime/CLI migration-safety tests still call the symbol directly; deleting it during final closure would mix cleanup with behavior-locked verification.",
+        "status": "active"
+      },
+      {
+        "exception_id": "bridge-D2-live-fetch-shim-final-closure",
+        "subject_type": "bridge",
+        "subject_refs": [
+          "D2_live_fetch_compat_fetch"
+        ],
+        "owner": "finance_data_collector.dimensions.d2_price_window",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Compatibility shim remains because external-truth and orchestrator regression tests still reference the symbol directly.",
+        "status": "active"
+      },
+      {
+        "exception_id": "bridge-D7-live-fetch-shim-final-closure",
+        "subject_type": "bridge",
+        "subject_refs": [
+          "D7_live_fetch_compat_fetch"
+        ],
+        "owner": "finance_data_collector.dimensions.d7_market_structure",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Compatibility shim remains because CLI/e2e/runtime migration-safety coverage still references the symbol directly.",
+        "status": "active"
+      },
+      {
+        "exception_id": "bridge-D10-live-fetch-shim-final-closure",
+        "subject_type": "bridge",
+        "subject_refs": [
+          "D10_live_fetch_compat_fetch"
+        ],
+        "owner": "finance_data_collector.dimensions.d10_research_digest",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Compatibility shim remains because migration-safety coverage still references the symbol directly.",
+        "status": "active"
+      },
+      {
+        "exception_id": "bridge-D12-live-fetch-shim-final-closure",
+        "subject_type": "bridge",
+        "subject_refs": [
+          "D12_live_fetch_compat_fetch"
+        ],
+        "owner": "finance_data_collector.dimensions.d12_event_rule_metadata",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Compatibility shim remains because runtime/CLI migration-safety coverage still references the symbol directly.",
+        "status": "active"
+      },
+      {
+        "exception_id": "bridge-D16-live-fetch-shim-final-closure",
+        "subject_type": "bridge",
+        "subject_refs": [
+          "D16_live_fetch_compat_fetch_enrich"
+        ],
+        "owner": "finance_data_collector.dimensions.d16_external_context",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Compatibility fetch/enrich shims remain because CLI/runtime-remediation coverage still references the symbols directly.",
+        "status": "active"
+      },
+      {
+        "exception_id": "bridge-D17-live-fetch-shim-final-closure",
+        "subject_type": "bridge",
+        "subject_refs": [
+          "D17_live_fetch_compat_fetch_enrich"
+        ],
+        "owner": "finance_data_collector.dimensions.d17_global_regime_factor_board",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Compatibility fetch/enrich shims remain because runtime-remediation and integration coverage still references the symbols directly.",
+        "status": "active"
+      },
+      {
+        "exception_id": "retained-test-monolith-orchestrator-final-closure",
+        "subject_type": "test_monolith",
+        "subject_refs": [
+          "tests/runtime/test_orchestrator.py"
+        ],
+        "owner": "runtime-orchestration",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Retained temporarily under freeze because cross-cutting orchestration integration coverage has not yet been fully split into smaller topology-aligned files.",
+        "status": "active"
+      },
+      {
+        "exception_id": "retained-test-monolith-live-fetch-d4-d12-final-closure",
+        "subject_type": "test_monolith",
+        "subject_refs": [
+          "tests/runtime/test_live_fetch_d4_d12.py"
+        ],
+        "owner": "dimension-runtime-migration",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Retained temporarily under freeze because mixed live-fetch migration-safety coverage still needs a later split without disturbing behavior-locked assertions.",
+        "status": "active"
+      },
+      {
+        "exception_id": "retained-test-monolith-runtime-remediation-final-closure",
+        "subject_type": "test_monolith",
+        "subject_refs": [
+          "tests/runtime/test_runtime_remediation.py"
+        ],
+        "owner": "runtime-remediation",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "Retained temporarily under freeze because bridge/remediation assertions remain grouped pending a later topology-only reduction pass.",
+        "status": "active"
+      },
+      {
+        "exception_id": "runtime-file-size-governance-live-fetch",
+        "subject_type": "runtime_file_size",
+        "subject_refs": [
+          "src/finance_data_collector/runtime/live_fetch.py"
+        ],
+        "owner": "runtime-live-fetch",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "The file still hosts thin compatibility shims and shared fetch helpers; post-rebuild size reduction is deferred to a later cleanup lane to avoid mixing topology closure with helper extraction.",
+        "status": "active"
+      },
+      {
+        "exception_id": "runtime-file-size-governance-orchestrator",
+        "subject_type": "runtime_file_size",
+        "subject_refs": [
+          "src/finance_data_collector/runtime/orchestrator.py"
+        ],
+        "owner": "runtime-orchestration",
+        "approver_or_reviewer": "ralph",
+        "review_date": "2026-05-02",
+        "next_review_date": "2026-05-30",
+        "reason": "The file remains large because final closure preserved behavior-locked integration and delivery coordination while central truth helpers were removed; further shrink work is deferred to a later cleanup lane.",
+        "status": "active"
+      }
+    ]
+  }
+}

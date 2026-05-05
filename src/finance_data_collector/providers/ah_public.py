@@ -74,6 +74,13 @@ _META_ONLY_PUBLIC_KEYS = {
     "status",
 }
 
+AKSHARE_D1_QUOTE_SOURCE_FAMILY = "akshare.stock_bid_ask_em"
+AKSHARE_D1_TRADING_STATUS_SOURCE_FAMILY = "akshare.stock_bid_ask_em+stock_tfp_em"
+EASTMONEY_D1_QUOTE_SOURCE_FAMILY = "eastmoney.push2delay.stock.get"
+EASTMONEY_D1_TRADING_STATUS_SOURCE_FAMILY = "eastmoney.push2delay.stock.get+stock_tfp_em"
+TENCENT_D1_QUOTE_SOURCE_FAMILY = "tencent.qt.gtimg.cn"
+TENCENT_D1_TRADING_STATUS_SOURCE_FAMILY = "tencent.qt.gtimg.cn+stock_tfp_em"
+
 
 def build_ah_public_route(
     *,
@@ -125,6 +132,13 @@ def clean_public_string_list(value: Any) -> list[str]:
     if not isinstance(cleaned, list):
         return []
     return [item for item in cleaned if isinstance(item, str) and item]
+
+
+def clean_public_scalar(value: Any) -> Any | None:
+    cleaned = _clean_public_value(value)
+    if isinstance(cleaned, (dict, list)):
+        return None
+    return cleaned
 
 
 def has_placeholder_literal(value: Any) -> bool:

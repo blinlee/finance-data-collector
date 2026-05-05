@@ -52,7 +52,7 @@ What you get back:
 - `artifact_index_ref`
 - `shared_snapshot_ref`
 - `artifact_refs`
-- `artifact_count` (currently `17`, including the persisted D13 `not_applicable` artifact)
+- `artifact_count` (currently `16`, including the persisted D13 `not_applicable` artifact)
 
 ### Inspect the run envelope
 
@@ -94,7 +94,7 @@ fdc explain 600519 D13
 
 Representative expectations:
 
-- `D1/D2/D3/D4/D5/D8/D10/D11/D14` now default to provider-backed runtime surfaces for A-share equity; `D11` is derived from retained AKShare / Eastmoney research entries into a topic-first sentiment digest
+- `D1/D2/D3/D4/D5/D8/D10/D14` now default to provider-backed runtime surfaces for A-share equity
 - `D16/D17` now default to `partial + real_fetch`; status/read/explain agree on the same partial truth instead of claiming `available + source_gap`
 - `D7` now restores provider-backed A-share market-structure payloads; `D6/D9` still stay honest until their own provider-backed route is actually restored, and `D12` carries provider-backed A-share actions / earnings calendar / trading rules payloads
 - `D13` persists as a `not_applicable` artifact with a real ref/path, because commodity-special semantics are outside the current frozen v2 A/H runtime scope

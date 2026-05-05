@@ -88,6 +88,22 @@ V3 冻结文档里的 schema 细节粒度并不统一，这些细节不能漂浮
   - `tests/dimensions/test_d12_d15_metadata_family.py`
 - 所有维度改成一维一文件：D1 / D2 / D3 / D4 / D5 / D6 / D7 / D8 / D9 / D10 / D12 / D13 / D14 / D15 / D16 / D17 各自对应 `tests/dimensions/test_*.py`
 
+## 全局执行纪律（适用于每个 task）
+
+**动代码前必须读的冻结资产：**
+- `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md`
+- `docs/finance-data-collector-final-freeze-V3.md`
+- 当前 task 对应的 `docs/audit/2026-04-24-v3-route-proof-matrix.md`、`docs/audit/2026-04-24-v3-deletion-matrix.md`、`docs/audit/2026-04-24-v3-acceptance-checklist.md` 条目
+
+**每个 task 都必须遵守的硬规则：**
+- 以 V3 为唯一默认真相。当前 code/tests 与 V3 冲突时，默认是 code/tests 错，不是 V3 错。
+- frozen route 具有约束力。**禁止**静默换到邻近 route family、方便的 wrapper、Tencent/Eastmoney 替代链，或仅凭本地 heuristic 拼出来的“近似实现”。
+- 如果 frozen route / field 真做不出来，必须停下并补显式 evidence packet；不能在代码里私下 improvising 一个“差不多”的实现。
+- frozen 字段名与 nesting 必须逐字遵守。tests 给 drifted field / drifted shape 发绿灯，不算成功。
+- tests 必须证明 route truth、schema truth、freshness、honest partial/missing；不能只证明 payload 看起来像真的。
+- partial 只在诚实表达时才可接受；“partial but acceptable” 不等于 “rebuild complete”。
+- delete-and-rebuild task 要连 polluted runtime / consumer compatibility 一起删；除非 spec 明确允许，否则不要靠 legacy helper/backfill 保住旧 truth。
+
 ---
 
 ### Task 1：建立 Phase 0 审计包与固定模板
@@ -98,6 +114,17 @@ V3 冻结文档里的 schema 细节粒度并不统一，这些细节不能漂浮
 - Create: `docs/audit/2026-04-24-v3-deletion-matrix.md`
 - Create: `docs/audit/2026-04-24-v3-acceptance-checklist.md`
 - Modify: `docs/superpowers/specs/2026-04-24-v3-dimension-rebuild-design.md`（仅在需要互链时）
+
+**必读 / 绑定上下文：**
+- spec 的第 5、6、10、11、12 节
+- V3 里全部 17 个维度的 rows / field matrix
+- 这份 audit pack 不是模板占位，而是后续所有 task 不能靠猜来补 spec 约束的正式控制资产。
+
+**本 task 产物必须显式容纳：**
+- 每维度的 route-proof 栏位；
+- 每维度的 freshness gate；
+- 每维度的 schema/field 验收钩子；
+- 后续若 frozen requirement 无法实现时要落的 evidence-packet 栏位。
 
 - [ ] **Step 1：先写失败版文档骨架**
 - [ ] **Step 2：验证模板仍未完成**
@@ -125,6 +152,16 @@ git commit -m "docs: add V3 rebuild audit pack"
 
 目标维度：D7 / D10 / D12 / D16 / D17
 
+**必读 / 绑定上下文：**
+- V3 中 D7 / D10 / D12 / D16 / D17 的 rows / field matrix
+- spec 第 4.1、7、9、11、12 节
+
+**审计输出必须逐维写清：**
+- frozen route family 与批准 fallback 链；
+- 必须保留/重建的 frozen field families；
+- 当前哪些 helper/tests 可留、哪些是污染源；
+- 后续实现要怎样证明 route-correct / schema-correct / fresh / honest 才算过关。
+
 - [ ] **Step 1：把 retained assets / route proof / freshness 要求写进 audit 包**
 - [ ] **Step 2：把不能保留的 helper/tests 填进 deletion matrix**
 - [ ] **Step 3：检查五个维度 section 是否齐全**
@@ -139,6 +176,16 @@ git commit -m "docs: audit retain-group dimensions for V3 rebuild"
 ```
 
 ### Task 3：执行 delete-and-rebuild 维度 + D11 的 Phase 0 审计
+
+**必读 / 绑定上下文：**
+- spec 第 4.2、6、8、9、10、11 节
+- V3 中 D1/D2/D3/D4/D5/D6/D8/D9/D13/D14/D15 的 rows / field matrix
+
+**这份审计只有在逐维写清以下内容时才算完成：**
+- 要删的 exact polluted surfaces；
+- 后续 rebuild 必须 obey 的 frozen route / field obligations；
+- 必须一起清掉的 legacy runtime / consumer branches；
+- 重建前已能看到的 schema drift / route drift 现状。
 
 - [ ] **Step 1：把 D1-D6 / D8 / D9 / D13 / D14 / D15 的污染面逐条记清**
 - [ ] **Step 2：把 D11 删除范围单独列清**
@@ -155,6 +202,15 @@ git commit -m "docs: audit rebuild-group and D11 deletion scope"
 ```
 
 ### Task 4：删除 D11
+
+**必读 / 绑定上下文：**
+- spec 第 4.3、6.1-6.3、10、11、12 节
+- audit pack 中 D11 的条目
+
+**这里的“删除完成”必须同时满足：**
+- D11 不再存在于 runnable code、route registry、runtime vocabulary、CLI messaging、tests；
+- 没有残留 compatibility branch 把 D11 当 latent/live dimension 留着；
+- 后续 task 不需要再猜 D11 是否仍在 scope。
 
 - [ ] **Step 1：写失败测试，证明 D11 还活着**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -177,6 +233,17 @@ git commit -m "refactor: remove D11 from the V3 rebuild cycle"
 
 ### Task 5：把 grouped family tests 拆成一维一文件
 
+**必读 / 绑定上下文：**
+- spec 第 9.2-9.3、11.7-11.10 节
+- acceptance checklist 中对应维度的 rows
+
+**这些新测试文件不是纯文件移动，后续必须能承载：**
+- frozen schema / field names 的精确断言；
+- route/source truth 断言；
+- anti-fake 行为断言；
+- honest partial/missing/not-applicable 断言；
+- 旧表面已被删除的断言。
+
 - [ ] **Step 1：先建各维度的失败测试文件**
 - [ ] **Step 2：跑 `pytest tests/dimensions -q`，确认现在 fail**
 - [ ] **Step 3：删掉 grouped family files**
@@ -191,6 +258,15 @@ git commit -m "test: split dimension suites by V3 ownership"
 ```
 
 ### Task 6：执行 delete-and-rebuild 组的 Phase-1 排毒
+
+**必读 / 绑定上下文：**
+- spec 第 6、8、9.1-9.3、10、11 节
+- deletion matrix 与 route-proof matrix 里 delete-group 的条目
+
+**排毒完成不只意味着删 builder，还必须连带清掉：**
+- shared registry/governance 里错误的 future route defaults；
+- runtime/rule-packet/orchestrator 中继续制度化旧 schema 的 consumer truth 分支；
+- 会让后续 rebuild 看起来绿，但其实没 obey V3 的 compatibility helper。
 
 - [ ] **Step 1：写失败测试，锁旧实现必须先消失**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -212,7 +288,26 @@ git commit -m "refactor: decontaminate delete-and-rebuild dimensions"
 
 ### Task 7：重建 D16 external context
 
-- [ ] **Step 1：写失败测试，锁 D16 的 route truth / coverage / freshness，以及 Jin10 + search-backed evidence-chain ownership**
+**必读 / 绑定上下文：**
+- V3 与 rebuild spec 里 D16 的 sections
+- frozen Jin10 主链与 search-backed evidence leg 要求
+- audit pack 中 D16 的 acceptance / route-proof 条目
+
+**实现必须显式证明：**
+- Jin10 路由本身的 route truth；
+- search-backed evidence chain 是已实现还是有 evidence packet 才能偏离；
+- `affected_markets`、event metadata 等字段是真实推导，不是硬编码 universal 值；
+- `date` 等 frozen fields、coverage/freshness 语义、honest partial 行为都被 tests 卡住。
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact legacy surfaces / retained assumptions that must not survive。
+
+不要凭记忆或当前 retained code/tests 重述 D16。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
+- [ ] **Step 1：写失败测试，锁 D16 的 route truth / coverage / freshness**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 
 Run: `pytest tests/dimensions/test_d16_external_context.py tests/providers/test_runtime_routes.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -230,7 +325,25 @@ git commit -m "feat: rebuild D16 external context"
 
 ### Task 8：重建 D17 global regime factor board
 
-- [ ] **Step 1：写失败测试，锁 D17 全部冻结腿的 block coverage、unresolved、freshness、local-derived disclosure，以及 D17-specific route truth**
+**必读 / 绑定上下文：**
+- V3 / rebuild spec / route-proof matrix 中 D17 的 block-family 要求
+- frozen block families：indices / futures / vol / FX / rates / commodities / ETF flows / relative-value legs
+
+**实现必须显式证明：**
+- block coverage 与 unresolved-items 是诚实的；
+- provider-direct vs local-derived 边界有披露；
+- regime 输入是真实/新鲜的，而不是 representative approximation；
+- 不存在“保住 shape 但隐藏 route/source drift”的静默 fallback。
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact legacy surfaces / retained assumptions that must not survive。
+
+不要凭记忆或当前 retained code/tests 重述 D17。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
+- [ ] **Step 1：写失败测试，锁 block_coverage / unresolved / freshness / local-derived disclosure**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 
 Run: `pytest tests/dimensions/test_d17_global_regime_factor_board.py tests/runtime/test_live_fetch_d17.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/models/test_rule_packet.py tests/e2e/test_external_truth_validation.py -v`
@@ -248,6 +361,23 @@ git commit -m "feat: rebuild D17 factor board"
 
 ### Task 9：重建 D12 event rule metadata
 
+**必读 / 绑定上下文：**
+- V3 / rebuild spec 中 D12 的 sections
+- artifact contract 与 acceptance checklist 中 rule/metadata family 的 obligations
+
+**实现必须显式证明：**
+- 哪些 rule/metadata families 已覆盖，哪些因为证据不足而 blocked；
+- 缺失 family 被 honest 地表达成 partial/unavailable，而不是静默丢掉；
+- tests 不会把“partial but acceptable”直接当成“rebuild complete”。
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact legacy surfaces / retained assumptions that must not survive。
+
+不要凭记忆或当前 retained code/tests 重述 D12。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
 - [ ] **Step 1：写失败测试，锁 D12 metadata truth**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 
@@ -263,6 +393,23 @@ git commit -m "feat: rebuild D12 metadata"
 ```
 
 ### Task 10：重建 D7 market structure
+
+**必读 / 绑定上下文：**
+- V3 / rebuild spec 中 D7 的 sections
+- route-proof matrix 里 D7 的 HK applicability / southbound / structure-metadata 要求
+
+**实现必须显式证明：**
+- HK targets 不能在 frozen D7 仍要求 southbound leg 时被整体判成 `not_applicable`；
+- `seat_or_structure_meta`（或等价 frozen field family）必须由真正结构元数据 route 支撑，不能用龙虎榜席位 stats 伪装；
+- route truth、freshness、honest degradation 都被 tests 卡住。
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact legacy surfaces / retained assumptions that must not survive。
+
+不要凭记忆或当前 retained code/tests 重述 D7。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
 
 - [ ] **Step 1：写失败测试，锁 D7 route truth / freshness / honest degradation**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -280,7 +427,24 @@ git commit -m "feat: rebuild D7 market structure"
 
 ### Task 11：重建 D10 research digest
 
-- [ ] **Step 1：写失败测试，锁 D10 route truth / freshness / honest degradation，以及冻结 search-backed route ownership**
+**必读 / 绑定上下文：**
+- V3 / rebuild spec 中 D10 的 sections
+- route-proof matrix 里 frozen research/report/rating/revision 路线
+
+**实现必须显式证明：**
+- `stock_research_report_em` 主腿 + 需要的 report-list / rating-action family 已真正落地，或有 evidence-backed 偏离说明；
+- heuristic 只能作为 local-derived enrichment，不能代替 route truth；
+- 就算 payload 看起来 plausibility 很高，只要 route proof 缺失，tests 也必须 fail。
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact legacy surfaces / retained assumptions that must not survive。
+
+不要凭记忆或当前 retained code/tests 重述 D10。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
+- [ ] **Step 1：写失败测试，锁 D10 route truth / freshness / honest degradation**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 
 Run: `pytest tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
@@ -298,6 +462,18 @@ git commit -m "feat: rebuild D10 research digest"
 
 ### Task 12：重建 D1 quote snapshot
 
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D1 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D1 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆重述整个维度。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
 - [ ] **Step 1：写失败测试，锁 D1 route truth / freshness / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/dimensions/test_d1_quote_snapshot.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -311,6 +487,18 @@ git commit -m "feat: rebuild D1 quote snapshot"
 ```
 
 ### Task 13：重建 D2 price window
+
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D2 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D2 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain 与 approved fallback semantics；
+- exact required field names / nesting；
+- exact provenance / freshness / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D2。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
 
 - [ ] **Step 1：写失败测试，锁 D2 route truth / freshness / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -326,6 +514,18 @@ git commit -m "feat: rebuild D2 price window"
 
 ### Task 14：重建 D3 fundamentals
 
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D3 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D3 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D3。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
 - [ ] **Step 1：写失败测试，锁 D3 route truth / freshness / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/dimensions/test_d3_fundamentals.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -339,6 +539,18 @@ git commit -m "feat: rebuild D3 fundamentals"
 ```
 
 ### Task 15：重建 D4 valuation ratios
+
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D4 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D4 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D4。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
 
 - [ ] **Step 1：写失败测试，锁 D4 route truth / freshness / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -354,6 +566,18 @@ git commit -m "feat: rebuild D4 valuation ratios"
 
 ### Task 16：重建 D5 industry / board / concept
 
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D5 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D5 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D5。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
 - [ ] **Step 1：写失败测试，锁 D5 route truth / freshness / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/dimensions/test_d5_industry_board_concept.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -367,6 +591,18 @@ git commit -m "feat: rebuild D5 industry board concept"
 ```
 
 ### Task 17：重建 D6 fund flow
+
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D6 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D6 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D6。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
 
 - [ ] **Step 1：写失败测试，锁 D6 route truth / freshness / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -382,6 +618,18 @@ git commit -m "feat: rebuild D6 fund flow"
 
 ### Task 18：重建 D8 market heat
 
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D8 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D8 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D8。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
 - [ ] **Step 1：写失败测试，锁 D8 route/source truth / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/dimensions/test_d8_market_heat.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -396,7 +644,19 @@ git commit -m "feat: rebuild D8 market heat"
 
 ### Task 19：重建 D9 news digest
 
-- [ ] **Step 1：写失败测试，锁 D9 route/source truth / old-surface removal，以及冻结 search-backed news-route ownership**
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D9 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D9 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D9。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
+- [ ] **Step 1：写失败测试，锁 D9 route/source truth / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/dimensions/test_d9_news_digest.py tests/runtime/test_orchestrator.py tests/providers/test_runtime_routes.py tests/e2e/test_external_truth_validation.py -v`
 - [ ] **Step 3：在排毒后的基线上重建 D9**
@@ -411,17 +671,19 @@ git commit -m "feat: rebuild D9 news digest"
 
 ### Task 20：重建 D13 commodity-special
 
-**执行前必须回看 V3：** 重新阅读 `docs/finance-data-collector-final-freeze-V3.md` 里 D13 相关段落、applicability 规则、contract-boundary 说明与 D13 field matrix。实现必须服从冻结的 library/route/function-chain 与字段语义。如果目标路径现实不可达或不合理，必须先把证据写进 audit/review 资产，再提出精确替代路径，不能现场即兴改口径。
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D13 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D13 条目
 
-**V3 section refs：** 6.13（17 维表中的 D13 行）、D13 contract-boundary notes、D13 `not_applicable + applicability_context` notes、3.3 unified handoff contract。
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen applicability / boundary semantics；
+- exact required field names / nesting；
+- exact honest `not_applicable` / `applicability_context` expectations for current scope；
+- exact old surfaces that must disappear from consumer/runtime truth。
 
-**Deviation evidence shape：** 冻结 route/function-chain → 实际尝试的实现路径 → 可复现 blocker 证据 → 受影响的 applicability/contract 字段 → 建议替代路径 → 面向 reviewer 的 recommendation。
+不要凭记忆或当前代码重述 D13。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
 
-**Field-family checklist：** `not_applicable`；`applicability_context`；外层 contract 槽位仍然保留；当前 A-share phase-1 scope 下不允许编造 commodity payload。
-
-**额外口径说明：** D13 在当前仓库里应视为“先保持缺失，再到本任务中正式重建”的维度，而不是为了形式完整，在排毒阶段硬做一个字面删除动作。
-
-- [ ] **Step 1：写失败测试，锁 D13 builder ownership / boundary truth / old-surface removal / `not_applicable + applicability_context` contract 保真**
+- [ ] **Step 1：写失败测试，锁 D13 builder ownership / boundary truth / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/dimensions/test_d13_commodity_special.py tests/models/test_dimension_artifact_contracts.py tests/models/test_artifact_index.py tests/runtime/test_orchestrator.py -v`
 - [ ] **Step 3：把 D13 重建成 first-class builder，当前 scope 只输出 honest `not_applicable + applicability_context`**
@@ -434,6 +696,18 @@ git commit -m "feat: rebuild D13 commodity special"
 ```
 
 ### Task 21：重建 D14 index benchmark
+
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D14 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D14 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact applicability / freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D14。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
 
 - [ ] **Step 1：写失败测试，锁 D14 route truth / applicability / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -449,6 +723,18 @@ git commit -m "feat: rebuild D14 index benchmark"
 
 ### Task 22：重建 D15 convertible linkage
 
+**编码前必须读：**
+- `docs/finance-data-collector-final-freeze-V3.md` 中 D15 的 sections / field matrix
+- `docs/audit/2026-04-24-v3-route-proof-matrix.md` 与 `docs/audit/2026-04-24-v3-acceptance-checklist.md` 中 D15 条目
+
+**写生产代码前，必须先从 V3 原文抽到失败测试和 task notes 里的内容：**
+- exact frozen route / function chain；
+- exact required field names / nesting；
+- exact applicability / freshness / provenance / honest-partial expectations；
+- exact old surfaces that must disappear from consumer/runtime truth。
+
+不要凭记忆或当前代码重述 D15。只要 V3 与当前 code/tests 冲突，就让 tests 站在 V3 一边，并把 code/tests 视为错误，除非 evidence packet 明确批准偏离。
+
 - [ ] **Step 1：写失败测试，锁 D15 applicability / route truth / old-surface removal**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/dimensions/test_d15_convertible_linkage.py tests/runtime/test_orchestrator.py tests/e2e/test_external_truth_validation.py -v`
@@ -462,6 +748,15 @@ git commit -m "feat: rebuild D15 convertible linkage"
 ```
 
 ### Task 23：校准共享 provider registry 与 governance truth
+
+**必读 / 绑定上下文：**
+- rebuild spec 中 provider/governance 相关章节
+- 在 Task 1-22 完成后，完整的 route-proof matrix 与 acceptance checklist
+
+**这一 task 的目标是让共享真相服从已经冻结好的逐维事实：**
+- shared registry/governance 不能再私自发明与 V3 或审计结论冲突的 future defaults；
+- provider attempts / route disclosure / runtime-state derivation 必须暴露真实执行链；
+- 如果共享真相层继续把 legacy semantics 保活，tests 必须 fail。
 
 - [ ] **Step 1：写失败测试，锁 shared route ownership / attempt evidence / runtime-state derivation**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
@@ -477,6 +772,16 @@ git commit -m "feat: realign provider registry and governance truth"
 
 ### Task 24：重建 runtime consumer chain / handoff truth / CLI messaging
 
+**必读 / 绑定上下文：**
+- rebuild spec 中 runtime/consumer 相关章节
+- 已完成的 acceptance checklist / route-proof matrix
+- Task 7-23 已经建立的逐维真相
+
+**这一 task 不能把 legacy truth 从 consumer 面偷偷带回来：**
+- runtime / handoff / CLI / model surfaces 必须暴露 rebuilt V3 semantics，而不是旧 compatibility names / 旧 consumer expectations；
+- provenance / freshness / honest-partial state 必须一路穿透到下游 handoff surfaces；
+- 如果 legacy consumer fields 静默 backfill 覆盖 rebuilt truth，tests 必须 fail。
+
 - [ ] **Step 1：写失败测试，锁 provenance / freshness surfacing / handoff truth**
 - [ ] **Step 2：跑 targeted tests，看它 fail**
 Run: `pytest tests/runtime/test_orchestrator.py tests/runtime/test_explain.py tests/models/test_shared_snapshot.py tests/models/test_rule_packet.py tests/models/test_artifact_index.py tests/cli/test_cli_smoke.py -v`
@@ -490,6 +795,16 @@ git commit -m "feat: align runtime consumer chain with V3 rebuild truth"
 ```
 
 ### Task 25：跑全量验收，回填 audit pack，并冻结本轮重建
+
+**必读 / 绑定上下文：**
+- rebuild spec 中 success conditions 与 hard acceptance criteria
+- 在全部实现 task 完成后更新过的 audit pack
+
+**最终验收要证明的是仓库真相，不是单纯 tests 变绿：**
+- 每个 retained / rebuilt 维度都对其声明 scope 做到 route-correct、real、fresh、correct、honest；
+- 每个 exception / partial case 都有显式 audit evidence；
+- production surfaces 里不存在 fake-complete / pseudo-live / representative-fixture 残留；
+- audit pack 写的是最终事实，而不是过时计划期假设。
 
 - [ ] **Step 1：跑 focused non-network suite**
 Run: `pytest tests/dimensions tests/runtime tests/providers tests/models tests/cli -v`

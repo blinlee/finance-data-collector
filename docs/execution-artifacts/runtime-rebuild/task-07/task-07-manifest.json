@@ -1,0 +1,42 @@
+{
+  "artifact_name": "task_07_manifest",
+  "originating_task": "Task 7",
+  "date": "2026-05-02",
+  "owner": "ralph",
+  "scope": "Manifest for Task 7 D10 parity and cutover signoff artifacts.",
+  "source_inputs": [
+    ".omx/plans/prd-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/test-spec-2026-05-01-runtime-rebuild.md",
+    ".omx/plans/plan-2026-05-01-runtime-rebuild.md"
+  ],
+  "completion_status": "complete",
+  "command_records": {
+    "generate": {
+      "command": "manual checked-in Task 7 artifact synthesis",
+      "invoked_at": "2026-05-02T02:04:11Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-07/task-07-manifest.json"
+    },
+    "validate": {
+      "command": "scripts/runtime-rebuild-artifacts validate-artifact-root",
+      "invoked_at": "2026-05-02T02:04:11Z",
+      "exit_status": 0,
+      "output_path": "docs/execution-artifacts/runtime-rebuild/task-07/task-07-manifest.json"
+    }
+  },
+  "findings": {
+    "artifacts": [
+      {
+        "artifact_key": "d10_parity_report",
+        "path": "task-07-d10-parity-report.json",
+        "validation_command": "scripts/test tests/dimensions/test_registry_authority_surface.py tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_runtime_remediation.py tests/runtime/test_orchestrator.py -q"
+      },
+      {
+        "artifact_key": "d10_cutover_signoff_record",
+        "path": "task-07-d10-cutover-signoff-record.json",
+        "validation_command": "scripts/test tests/dimensions/test_registry_authority_surface.py tests/dimensions/test_d10_research_digest.py tests/runtime/test_live_fetch_d10.py tests/runtime/test_runtime_remediation.py tests/runtime/test_orchestrator.py -q"
+      }
+    ],
+    "output_root": "docs/execution-artifacts/runtime-rebuild/task-07"
+  }
+}

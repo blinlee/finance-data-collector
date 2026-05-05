@@ -180,7 +180,6 @@ _DEFAULT_MAINLINE_DIMENSIONS = frozenset(
         "D8",
         "D9",
         "D10",
-        "D11",
         "D12",
         "D14",
         "D15",
@@ -190,8 +189,8 @@ _DEFAULT_MAINLINE_DIMENSIONS = frozenset(
 )
 
 _DEFAULT_ROUTE_PROVIDERS_BY_DIMENSION: dict[str, tuple[str, ...]] = {
-    "D1": ("akshare",),
-    "D2": ("tencent_quote",),
+    "D1": ("akshare", "eastmoney_public", "tencent_quote"),
+    "D2": ("akshare",),
     "D3": ("eastmoney_public",),
     "D4": ("eastmoney_public", "tencent_quote"),
     "D5": ("eastmoney_public",),
