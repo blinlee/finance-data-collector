@@ -123,7 +123,7 @@ def _d7_governance_metrics(
         "pledge": ["akshare"] if projected["pledge"] else [],
         "seat_or_structure_meta": ["akshare"] if projected["seat_or_structure_meta"] else [],
     }
-    normalized["fallback_used"] = False
+    normalized["fallback_used"] = bool(normalized.get("fallback_used"))
     normalized["provider_governance"] = {
         "akshare": provider_governance_details("akshare")
     }
@@ -200,7 +200,12 @@ def build_d7(
             for block_name in ("northbound", "margin", "dragon_tiger", "shareholder_changes", "pledge", "seat_or_structure_meta")
             if block_name not in provider_backed_blocks and block_name not in partial_blocks
         ]
-        missing_reasons = ["public market-structure retained path is only partially rebuilt"]
+        if not (
+            partial_blocks == ["northbound"] and not missing_blocks
+        ) and not (
+            not partial_blocks and missing_blocks == ["northbound"]
+        ):
+            missing_reasons = ["public market-structure retained path is only partially rebuilt"]
         for block_name in partial_blocks:
             missing_reasons.append(f"sync_partial_block:{block_name}")
             uncertainty_flags.append(f"sync_partial_block:{block_name}")
@@ -315,6 +320,12 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
 
     top10_shareholders, holder_disclosure_date = runtime_surface._fetch_a_share_top10_shareholders(target_context)
     restricted_unlock_calendar = runtime_surface._fetch_a_share_restricted_unlock_calendar(target_context)
+    if not northbound:
+        northbound = runtime_surface._northbound_anchor_from_top10_shareholders(
+            target_context,
+            top10_shareholders,
+            holder_disclosure_date,
+        )
 
     southbound = _d7_southbound_boundary(target_context, None)
     seat_or_structure_meta = _normalize_seat_or_structure_meta(seat_or_structure_meta)
@@ -383,7 +394,7 @@ def fetch_a_share_d7_runtime_payload(target_context: TargetContext) -> "D7Runtim
             "pledge": ["akshare"] if pledge else [],
             "seat_or_structure_meta": ["akshare"] if seat_or_structure_meta else [],
         },
-        "fallback_used": False,
+        "fallback_used": northbound_partial,
         "provider_governance": {
             "akshare": provider_governance_details("akshare")
         },
@@ -435,4 +446,3 @@ def execute_d7_owner(context):
             runtime_mode=RuntimeMode.REAL_FETCH,
         ),
     )
-

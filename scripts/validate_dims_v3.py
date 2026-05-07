@@ -866,11 +866,20 @@ def validate_d17() -> dict:
 
         # --- rates (FRED) ---
         try:
-            import pandas_datareader.data as web
-            us10y = web.DataReader("DGS10", "fred", (NOW - timedelta(days=10)).strftime("%Y-%m-%d"), NOW.strftime("%Y-%m-%d"))
-            if not us10y.empty:
-                val = us10y.iloc[-1].values[0] if hasattr(us10y, "values") else us10y.iloc[-1]
-                result["fields_checked"]["rates.us10y.last"] = round(float(val), 4)
+            import csv
+            import io
+
+            import requests
+
+            fred_resp = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10", timeout=15)
+            fred_resp.raise_for_status()
+            rows = list(csv.DictReader(io.StringIO(fred_resp.text)))
+            latest_value = next(
+                (row.get("DGS10") for row in reversed(rows) if row.get("DGS10") not in (None, ".", "")),
+                None,
+            )
+            if latest_value is not None:
+                result["fields_checked"]["rates.us10y.last"] = round(float(latest_value), 4)
         except Exception as e:
             try:
                 t10 = yf.Ticker("^TNX")

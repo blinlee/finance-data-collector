@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import io
+import re
 from contextlib import redirect_stderr, redirect_stdout
 from typing import Any
 
 from finance_data_collector.providers.jin10 import fetch_jin10_etf_dates, fetch_jin10_etf_report
-from finance_data_collector.runtime.support.http import _EASTMONEY_HEADERS, LiveFetchError
+from finance_data_collector.runtime.support.http import _EASTMONEY_HEADERS, _GENERIC_HEADERS, LiveFetchError, _http_get_json, _http_get_text
 from finance_data_collector.runtime.support.parse import _now_iso, _to_float
 
 _D17_YFINANCE_EQUITY_SPECS = (
@@ -203,6 +204,108 @@ def _fetch_fred_bundle() -> dict[str, Any]:
             },
             "vix_backup": {},
         },
+    }
+
+
+def _fetch_exact_dxy_public_bundle() -> dict[str, Any]:
+    spot_payload = _http_get_json(
+        "https://push2.eastmoney.com/api/qt/clist/get",
+        headers=_EASTMONEY_HEADERS,
+        timeout=10.0,
+        params={
+            "np": "2",
+            "fltt": "1",
+            "invt": "2",
+            "fs": "i:100.UDI",
+            "fields": "f12,f14,f2,f3,f124",
+            "fid": "f3",
+            "pn": "1",
+            "pz": "10",
+            "po": "1",
+            "dect": "1",
+            "wbp2u": "|0|0|0|web",
+        },
+    )
+    diff = ((spot_payload or {}).get("data") or {}).get("diff") or []
+    row = next(
+        (
+            item
+            for item in diff
+            if isinstance(item, dict) and (str(item.get("f12")) == "UDI" or str(item.get("f14")) == "美元指数")
+        ),
+        None,
+    )
+    if row is None:
+        raise LiveFetchError("eastmoney exact DXY spot route returned no usable payload")
+
+    history_payload = _http_get_json(
+        "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+        headers=_EASTMONEY_HEADERS,
+        timeout=10.0,
+        params={
+            "secid": "100.UDI",
+            "klt": "101",
+            "fqt": "1",
+            "lmt": "50000",
+            "end": "20500000",
+            "iscca": "1",
+            "fields1": "f1,f2,f3,f4,f5,f6,f7,f8",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64",
+            "ut": "f057cbcbce2a86e2866ab8877db1d059",
+            "forcect": "1",
+        },
+    )
+    klines = (((history_payload or {}).get("data") or {}).get("klines")) or []
+    history_status = "available" if len(klines) >= 60 else ("partial" if klines else None)
+    history_as_of_date = str(klines[-1]).split(",", 1)[0] if klines else None
+    last = _to_float(row.get("f2"))
+    change_pct = _to_float(row.get("f3"))
+
+    return {
+        "fx": {
+            "dxy": {
+                "canonical_id": "fx.us.dxy",
+                "symbol": "DXY",
+                "display_name": "US Dollar Index",
+                "last": None if last is None else last / 100,
+                "change_pct": None if change_pct is None else change_pct / 100,
+                "provider_observed_at": _now_iso(),
+                "provider": "eastmoney_public",
+                "history_status": history_status,
+                "history_as_of_date": history_as_of_date,
+            }
+        }
+    }
+
+
+def _fetch_exact_dxy_stooq_bundle() -> dict[str, Any]:
+    html = _http_get_text(
+        "https://stooq.com/q/?s=dx.f",
+        headers=_GENERIC_HEADERS,
+        timeout=10.0,
+    )
+    last_match = re.search(r">Last<br><b><span[^>]*>([^<]+)</span>", html, flags=re.IGNORECASE)
+    change_match = re.search(r"<title>DX\.F \(([+-]?[0-9.,]+)%\)", html, flags=re.IGNORECASE)
+    date_match = re.search(r"id=aq_dx\.f_d2>([^<]+)</span>", html, flags=re.IGNORECASE)
+    last = _to_float(last_match.group(1)) if last_match else None
+    change_pct = _to_float(change_match.group(1)) if change_match else None
+    history_as_of_date = date_match.group(1).strip() if date_match else None
+    if last is None or change_pct is None:
+        raise LiveFetchError("stooq exact DXY page returned no usable payload")
+    return {
+        "fx": {
+            "dxy": {
+                "canonical_id": "fx.us.dxy",
+                "symbol": "DXY",
+                "display_name": "US Dollar Index",
+                "last": last,
+                "change_pct": change_pct,
+                "provider_observed_at": _now_iso(),
+                "provider": "stooq_public",
+                "history_status": "partial",
+                "history_as_of_date": history_as_of_date,
+            }
+        }
     }
 
 

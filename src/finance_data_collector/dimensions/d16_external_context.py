@@ -120,8 +120,30 @@ def _event_anchor(event_id: str, title: str) -> str:
     return f"#{_anchor_name(base)}"
 
 
+def _entry_summary(value: Any, *, title: str | None) -> str | None:
+    summary = _string_or_none(value)
+    if summary is not None:
+        return summary
+    return _string_or_none(title)
+
+
 def _metrics(value: Any) -> dict[str, Any]:
     return ensure_derived_metrics_reserve(mapping_or_empty(value), reserve_keys=D16_DERIVED_KEYS)
+
+
+def _neutral_holiday_context_item(
+    *,
+    target_context: TargetContext,
+    coverage_window: Mapping[str, Any] | None,
+) -> dict[str, str | None]:
+    return {
+        "text": (
+            "未来72小时未观察到影响A/H交易时段的主要节假日休市安排。"
+            if target_context.market.value in {"cn_a", "hk"}
+            else "No major market-holiday timing mismatch was observed within the next 72 hours."
+        ),
+        "event_time": _string_or_none((coverage_window or {}).get("end")),
+    }
 
 
 def _non_negative_int(value: Any) -> int:
@@ -317,7 +339,7 @@ def _normalize_event_entries(events: Sequence[Mapping[str, Any]] | None) -> list
                 event_time=_string_or_none(item.get("event_time")),
                 region=_string_or_none(item.get("region")),
                 category=_string_or_none(item.get("category")),
-                summary=_string_or_none(item.get("summary")),
+                summary=_entry_summary(item.get("summary"), title=title),
                 impact_channels=_normalize_string_list(item.get("impact_channels")),
                 affected_markets=_normalize_string_list(item.get("affected_markets")),
                 evidence_refs=_normalize_string_list(item.get("evidence_refs")),
@@ -513,6 +535,8 @@ def build_d16(
         coverage_window=coverage_window,
         include_key_upcoming=True,
     )
+    if not holiday_context and _normalize_section_items(macro_bundle.get("holiday_context")):
+        holiday_context = [_neutral_holiday_context_item(target_context=target_context, coverage_window=coverage_window)]
     background_explainers = _filter_section_items(
         _normalize_section_items(macro_bundle.get("background_explainers")),
         coverage_window=coverage_window,
@@ -851,7 +875,7 @@ def enrich_d16_fast_context(target_context: TargetContext, macro_bundle: dict[st
 
 def execute_d16_owner(context):
     from finance_data_collector.dimensions.contracts import DimensionExecutionTruth, DimensionOwnerResult
-    from finance_data_collector.enums import CoverageStatus, RuntimeMode
+    from finance_data_collector.enums import RuntimeMode
 
     payload = fetch_d16_fast_context(context.target_context)
     macro_bundle = dict(payload.macro_bundle)
@@ -860,12 +884,6 @@ def execute_d16_owner(context):
         'attempted_providers',
         [attempt.provider for attempt in payload.provider_attempts if getattr(attempt, 'provider', None)],
     )
-    if not macro_bundle.get('linked_d9_event_ids') and not macro_bundle.get('linked_d9_event_ids_status'):
-        macro_bundle['linked_d9_event_ids_status'] = (
-            'd9_digest_unavailable'
-            if context.upstream_dimension_status.get('D9') is not CoverageStatus.AVAILABLE
-            else 'linker_not_implemented'
-        )
     _, sidecar = build_d16(
         macro_bundle,
         run_id=context.run_id,
@@ -880,4 +898,3 @@ def execute_d16_owner(context):
             runtime_mode=RuntimeMode.REAL_FETCH,
         ),
     )
-

@@ -628,22 +628,35 @@ def _block_coverage_status(block_name: str, payload: Any, *, unresolved_items: M
         entries = payload if isinstance(payload, Sequence) else []
         if not entries:
             return CoverageStatus.SOURCE_GAP.value
-        found = {
-            name
-            for name, aliases in {
-                "gold": ("gold", "gc=f"),
-                "silver": ("silver", "si=f"),
-                "brent": ("brent", "bz=f"),
-                "wti": ("wti", "cl=f"),
-            }.items()
-            if _find_entry(entries, names=aliases)
-        }
+        found = set()
+        for name, aliases in {
+            "gold": ("gold", "gc=f"),
+            "silver": ("silver", "si=f"),
+            "brent": ("brent", "bz=f"),
+            "wti": ("wti", "cl=f"),
+        }.items():
+            entry = _find_entry(entries, names=aliases)
+            if not entry:
+                continue
+            if _number_or_none(entry.get("last")) is None or _number_or_none(entry.get("change_pct")) is None:
+                continue
+            found.add(name)
         return CoverageStatus.AVAILABLE.value if len(found) == 4 else CoverageStatus.PARTIAL.value
 
     if block_name == "etf_flows":
         entries = payload if isinstance(payload, Sequence) else []
         if entries:
-            return CoverageStatus.AVAILABLE.value if len(entries) >= 2 else CoverageStatus.PARTIAL.value
+            complete_entries = [
+                entry
+                for entry in entries
+                if _string_or_none(entry.get("symbol")) is not None
+                and _string_or_none(entry.get("display_name")) is not None
+                and _string_or_none(entry.get("metric")) is not None
+                and _number_or_none(entry.get("latest_value")) is not None
+                and _number_or_none(entry.get("change_1d")) is not None
+                and _string_or_none(entry.get("as_of_date")) is not None
+            ]
+            return CoverageStatus.AVAILABLE.value if len(complete_entries) >= 2 else CoverageStatus.PARTIAL.value
         return CoverageStatus.SOURCE_GAP.value
 
     if block_name == "relative_value_factors":

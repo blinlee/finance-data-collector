@@ -98,6 +98,24 @@ _ROUTE_GOVERNANCE = {
         max_concurrent=4,
         provider_scope="akshare_public",
     ),
+    "_fetch_d3_issuer_profile": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_d3_core_financials": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
+        provider_scope="akshare_public",
+    ),
+    "_fetch_d3_reporting_meta": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
+        provider_scope="akshare_public",
+    ),
     "_fetch_a_share_actions": RouteGovernancePolicy(
         max_attempts=1,
         failure_memory_seconds=30.0,
@@ -155,6 +173,18 @@ _ROUTE_GOVERNANCE = {
         max_concurrent=4,
         coalesce_inflight=True,
         provider_scope="akshare_public",
+    ),
+    "_fetch_exact_dxy_public_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
+        provider_scope="eastmoney_public",
+    ),
+    "_fetch_exact_dxy_stooq_bundle": RouteGovernancePolicy(
+        max_attempts=1,
+        failure_memory_seconds=30.0,
+        max_concurrent=2,
+        provider_scope="stooq_public",
     ),
     "_fetch_jin10_etf_bundle": RouteGovernancePolicy(
         max_attempts=1,

@@ -574,6 +574,17 @@ def _fetch_jin10_macro_bundle(target_context: TargetContext) -> dict[str, Any]:
                     evidence_refs=[f"jin10://holiday/{row.get('id')}"] if row.get("id") else [],
                 )
             )
+        if not holiday_context:
+            holiday_context.append(
+                {
+                    "text": (
+                        "未来72小时未观察到影响A/H交易时段的主要节假日休市安排。"
+                        if target_context.market.value in {"cn_a", "hk"}
+                        else "No major market-holiday timing mismatch was observed within the next 72 hours."
+                    ),
+                    "event_time": observed_at.isoformat(),
+                }
+            )
     except Exception:
         uncertainty_flags.append("jin10_holiday_partial")
 

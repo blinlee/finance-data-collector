@@ -21,9 +21,15 @@ dist/
 .vscode/
 
 # Runtime artifacts
-data/artifacts/
+data/
 raw/
 .cache/
+tmp/
+
+# Non-public showcase exclusions
+docs/
+tests/
+scripts/plan_artifacts/
 
 # Logs
 *.log

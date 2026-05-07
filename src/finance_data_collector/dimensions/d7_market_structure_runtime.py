@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import math
 from typing import Any
 
-from finance_data_collector.dimensions.d1_quote_snapshot import _eastmoney_quote_payload, _fetch_eastmoney_quote
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.runtime.support.http import _EASTMONEY_HEADERS, _http_get_json, _mx_api_key, _mx_rows_for_query
 from finance_data_collector.runtime.support.market import _market_label_for_margin_ratio
@@ -88,89 +88,121 @@ def _clean_northbound_payload(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _equity_snapshot_metrics(target_context: TargetContext) -> dict[str, float]:
+    ak = _akshare_module()
+    fetcher = getattr(ak, "stock_individual_info_em", None)
+    if fetcher is None:
+        return {}
+    try:
+        frame = _run_silently(lambda: fetcher(symbol=_numeric_code(target_context.symbol), timeout=20))
+    except Exception:
+        return {}
+    if frame is None or getattr(frame, "empty", True):
+        return {}
+    metrics: dict[str, float] = {}
+    for row in _dataframe_records(frame):
+        item = _row_text(row, "item", "项目")
+        value = _finite_number(row.get("value"))
+        if item == "总股本" and value is not None:
+            metrics["total_shares"] = value
+        elif item == "最新" and value is not None:
+            metrics["last_price"] = value
+    return metrics
+
+
+def _northbound_payload_from_row(
+    row: dict[str, Any],
+    *,
+    previous_row: dict[str, Any] | None,
+    data_basis: str,
+    provider_variant: str,
+) -> dict[str, Any]:
+    current_trade_date = _row_text(row, "持股日期")
+    if not _trade_date_within_days(current_trade_date, max_age_days=31):
+        return {}
+
+    holding_shares = _finite_number(_row_number(row, "持股数量"))
+    holding_value = _finite_number(_row_number(row, "持股市值"))
+    holding_ratio = _finite_number(_row_number(row, "持股数量占A股百分比", scale=100))
+    holding_change_shares_1d = _finite_number(_row_number(row, "今日增持股数"))
+    if holding_change_shares_1d is None and previous_row is not None:
+        previous_holding_shares = _finite_number(_row_number(previous_row, "持股数量"))
+        if holding_shares is not None and previous_holding_shares is not None:
+            holding_change_shares_1d = round(holding_shares - previous_holding_shares, 4)
+
+    return _clean_northbound_payload(
+        {
+            "applicable": True,
+            "trade_date": current_trade_date,
+            "disclosure_date": current_trade_date,
+            "market_scope": "北向",
+            "holding_shares": holding_shares,
+            "holding_value": holding_value,
+            "holding_ratio": holding_ratio,
+            "holding_pct_total_shares": holding_ratio,
+            "holding_change_shares_1d": holding_change_shares_1d,
+            "holding_change_value_1d": _finite_number(
+                _row_number(row, "今日增持资金", "今日持股市值变化", "持股市值变化-1日")
+            ),
+            "data_basis": data_basis,
+            "provider_variant": provider_variant,
+            "provider_observed_at": _now_iso(),
+        }
+    )
+
+
+def _northbound_anchor_from_top10_shareholders(
+    target_context: TargetContext,
+    top10_shareholders: list[dict[str, Any]],
+    disclosure_date: str | None,
+) -> dict[str, Any]:
+    target_row: dict[str, Any] | None = None
+    for row in top10_shareholders:
+        if not isinstance(row, dict):
+            continue
+        holder_name = _clean_text(row.get("holder_name"))
+        if holder_name == "香港中央结算有限公司":
+            target_row = row
+            break
+    if target_row is None:
+        return {}
+
+    holding_ratio = _finite_number(_to_float(target_row.get("holding_pct")))
+    holding_shares = _finite_number(_to_float(target_row.get("holding_shares")))
+    snapshot_metrics = _equity_snapshot_metrics(target_context) if holding_shares is None or holding_ratio is not None else {}
+    if holding_shares is None and holding_ratio not in (None, 0):
+        total_shares = _finite_number(snapshot_metrics.get("total_shares"))
+        if total_shares not in (None, 0):
+            holding_shares = round(total_shares * holding_ratio, 4)
+    holding_value = None
+    if holding_shares not in (None, 0):
+        last_price = _finite_number(snapshot_metrics.get("last_price"))
+        if last_price not in (None, 0):
+            holding_value = round(holding_shares * last_price, 4)
+
+    payload = _clean_northbound_payload(
+        {
+            "applicable": True,
+            "trade_date": disclosure_date or _clean_text(target_row.get("as_of_date")) or _clean_text(target_row.get("announcement_date")),
+            "disclosure_date": disclosure_date or _clean_text(target_row.get("announcement_date")) or _clean_text(target_row.get("as_of_date")),
+            "market_scope": "北向",
+            "holding_shares": holding_shares,
+            "holding_value": holding_value,
+            "holding_ratio": holding_ratio,
+            "holding_pct_total_shares": holding_ratio,
+            "data_basis": "latest_disclosed_holder_anchor",
+            "provider_variant": "akshare_stock_main_stock_holder_anchor",
+            "provider_observed_at": _now_iso(),
+        }
+    )
+    if payload.get("holding_shares") is None and payload.get("holding_value") is None and payload.get("holding_ratio") is None:
+        return {}
+    return payload
+
+
 def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
     query_target = _numeric_code(target_context.symbol)
-    mx_enabled = _mx_api_key() is not None
-    try:
-        ratio_rows = _mx_rows_for_query(f"{query_target} 北向持股占自由流通股比例 最新")
-        share_anchor_rows = _mx_rows_for_query(f"{query_target} 北向持股股数 最新")
-    except Exception as exc:
-        if _is_known_public_data_route_error(exc):
-            ratio_rows = []
-            share_anchor_rows = []
-        else:
-            raise
-    ratio_row = ratio_rows[0] if ratio_rows else {}
-    previous_ratio_row = ratio_rows[1] if len(ratio_rows) > 1 else {}
-    trade_date = _extract_date_text(ratio_row.get("date"))
-    previous_trade_date = _extract_date_text(previous_ratio_row.get("date"))
-    holding_ratio = _finite_number(_parse_text_number(ratio_row.get("北向持股占自由流通股比例"), percent=True))
-    previous_holding_ratio = _finite_number(_parse_text_number(previous_ratio_row.get("北向持股占自由流通股比例"), percent=True))
-
-    share_anchor_holder_key = next(
-        (
-            key
-            for row in share_anchor_rows
-            for key in row
-            if key != "date" and "香港中央结算" in str(key)
-        ),
-        None,
-    )
-    share_anchor_by_label = {
-        _clean_text(row.get("date")): row
-        for row in share_anchor_rows
-        if _clean_text(row.get("date"))
-    }
-    anchor_holding_shares = None
-    anchor_holding_pct_total = None
-    holder_record_date = None
-    if share_anchor_holder_key:
-        anchor_holding_shares = _finite_number(
-            _parse_text_number((share_anchor_by_label.get("持股数(股)") or {}).get(share_anchor_holder_key))
-        )
-        anchor_holding_pct_total = _finite_number(
-            _parse_text_number(
-                (share_anchor_by_label.get("持股占总股本比例") or {}).get(share_anchor_holder_key),
-                percent=True,
-            )
-        )
-
-    holder_disclosure_date = None
     ak = _akshare_module()
-    holder_fetcher = getattr(ak, "stock_main_stock_holder", None)
-    holder_df = _run_silently(lambda: holder_fetcher(stock=query_target)) if holder_fetcher is not None else None
-    if holder_df is not None and not getattr(holder_df, "empty", True):
-        holder_rows = _dataframe_records(
-            holder_df,
-            retained_columns=("股东名称", "持股数量", "持股比例", "截至日期", "公告日期", "股本性质"),
-        )
-        for row in holder_rows:
-            holder_name = _row_text(row, "股东名称") or ""
-            if "香港中央结算" not in holder_name:
-                continue
-            row_holding_shares = _finite_number(_row_number(row, "持股数量"))
-            row_holding_pct_total = _finite_number(_row_number(row, "持股比例", scale=100))
-            if row_holding_shares is None and row_holding_pct_total is None:
-                continue
-            anchor_holding_shares = anchor_holding_shares or row_holding_shares
-            anchor_holding_pct_total = anchor_holding_pct_total or row_holding_pct_total
-            holder_disclosure_date = _format_date_text(_row_text(row, "公告日期", "截至日期"))
-            holder_record_date = _format_date_text(_row_text(row, "截至日期"))
-            break
-
-    last_price = None
-    quote_trade_date = None
-    try:
-        eastmoney_data = _run_silently(lambda: _fetch_eastmoney_quote(target_context))
-    except Exception:
-        eastmoney_data = None
-    if isinstance(eastmoney_data, dict) and eastmoney_data:
-        quote_payload = _eastmoney_quote_payload(target_context, eastmoney_data, observed_at=_now_iso())
-        last_price = _finite_number(quote_payload.get("last_price"))
-        quote_trade_date = _format_date_text(quote_payload.get("trade_date"))
-
-    symbol = target_context.symbol
-    exchange = (target_context.exchange or "").upper()
 
     individual_fetcher = getattr(ak, "stock_hsgt_individual_em", None)
     if individual_fetcher is not None:
@@ -199,216 +231,64 @@ def _fetch_a_share_northbound(target_context: TargetContext) -> dict[str, Any]:
                 key=lambda current_row: _format_date_compact(_row_text(current_row, "持股日期")) or "",
                 reverse=True,
             )
-            for row in individual_rows:
-                current_trade_date = _row_text(row, "持股日期")
-                if not _trade_date_within_days(current_trade_date, max_age_days=31):
-                    continue
-                payload = _clean_northbound_payload(
-                    {
-                        "applicable": True,
-                        "trade_date": current_trade_date,
-                        "disclosure_date": current_trade_date,
-                        "market_scope": "北向",
-                        "holding_shares": _finite_number(_row_number(row, "持股数量")),
-                        "holding_value": _finite_number(_row_number(row, "持股市值")),
-                        "holding_ratio": _finite_number(_row_number(row, "持股数量占A股百分比", scale=100)),
-                        "holding_pct_total_shares": _finite_number(_row_number(row, "持股数量占A股百分比", scale=100)),
-                        "holding_change_shares_1d": _finite_number(_row_number(row, "今日增持股数")),
-                        "holding_change_value_1d": _finite_number(_row_number(row, "今日增持资金", "今日持股市值变化")),
-                        "data_basis": "stock_hsgt_individual_em",
-                        "provider_variant": "akshare_stock_hsgt_individual_em",
-                        "provider_observed_at": _now_iso(),
-                    }
+            for index, row in enumerate(individual_rows):
+                payload = _northbound_payload_from_row(
+                    row,
+                    previous_row=individual_rows[index + 1] if index + 1 < len(individual_rows) else None,
+                    data_basis="stock_hsgt_individual_em",
+                    provider_variant="akshare_stock_hsgt_individual_em",
                 )
                 if payload:
                     return payload
 
-    if holding_ratio is not None or trade_date is not None:
-        estimated_free_float_shares = None
-        if anchor_holding_shares is not None and holding_ratio not in (None, 0):
-            estimated_free_float_shares = anchor_holding_shares / holding_ratio
-
-        holding_change_shares_1d = None
-        if (
-            estimated_free_float_shares not in (None, 0)
-            and holding_ratio is not None
-            and previous_holding_ratio is not None
-        ):
-            holding_change_shares_1d = round(
-                (holding_ratio - previous_holding_ratio) * estimated_free_float_shares,
-                4,
-            )
-
-        holding_value = None
-        if anchor_holding_shares is not None and last_price is not None:
-            holding_value = round(anchor_holding_shares * last_price, 4)
-
-        holding_change_value_1d = None
-        if holding_change_shares_1d is not None and last_price is not None:
-            holding_change_value_1d = round(holding_change_shares_1d * last_price, 4)
-
-        payload = _clean_northbound_payload(
-            {
-                "applicable": True,
-                "trade_date": trade_date,
-                "disclosure_date": trade_date or holder_disclosure_date,
-                "previous_trade_date": previous_trade_date,
-                "market_scope": "北向",
-                "holding_ratio": holding_ratio,
-                "holding_pct_total_shares": anchor_holding_pct_total,
-                "holding_shares": anchor_holding_shares,
-                "holding_value": holding_value,
-                "holding_change_shares_1d": holding_change_shares_1d,
-                "holding_change_value_1d": holding_change_value_1d,
-                "free_float_shares_estimate": estimated_free_float_shares,
-                "data_basis": "mx_current_ratio_with_holder_anchor",
-                "provider_variant": "mx_data+top_holder_anchor",
-                "provider_observed_at": _now_iso(),
-            }
-        )
-        if payload:
-            return payload
-
-    statistics_fetcher = getattr(ak, "stock_hsgt_stock_statistics_em", None)
-    if statistics_fetcher is not None:
-        statistic_scopes = ["沪股通持股"] if exchange in {"SSE", "SH"} else ["深股通持股"] if exchange in {"SZSE", "SZ"} else []
-        statistic_scopes.append("北向持股")
-        start_date, end_date = _recent_date_window(lookback_days=10)
-        for scope in statistic_scopes:
-            try:
-                df = _run_silently(
-                    lambda current_scope=scope, current_start=start_date, current_end=end_date: statistics_fetcher(
-                        symbol=current_scope,
-                        start_date=current_start,
-                        end_date=current_end,
-                    )
+    detail_fetcher = getattr(ak, "stock_hsgt_individual_detail_em", None)
+    if detail_fetcher is not None:
+        end_date_obj = datetime.now().date()
+        start_date_obj = end_date_obj - timedelta(days=31)
+        start_date = start_date_obj.strftime("%Y%m%d")
+        end_date = end_date_obj.strftime("%Y%m%d")
+        try:
+            detail_df = _run_silently(
+                lambda current_start=start_date, current_end=end_date: detail_fetcher(
+                    symbol=query_target,
+                    start_date=current_start,
+                    end_date=current_end,
                 )
-            except Exception as exc:
-                if _is_known_public_data_route_error(exc):
-                    continue
+            )
+        except Exception as exc:
+            if _is_known_public_data_route_error(exc):
+                detail_df = None
+            else:
                 raise
-            if df is None or getattr(df, "empty", True):
-                continue
-            rows = _dataframe_symbol_rows(df, symbol)
-            if not rows:
-                continue
-            rows.sort(
-                key=lambda current_row: _format_date_compact(_row_text(current_row, "持股日期", "日期", "TRADE_DATE")) or "",
+        if detail_df is not None and not getattr(detail_df, "empty", True):
+            detail_rows = _dataframe_records(
+                detail_df,
+                retained_columns=(
+                    "持股日期",
+                    "当日收盘价",
+                    "当日涨跌幅",
+                    "机构名称",
+                    "持股数量",
+                    "持股市值",
+                    "持股数量占A股百分比",
+                    "持股市值变化-1日",
+                    "持股市值变化-5日",
+                    "持股市值变化-10日",
+                ),
+            )
+            detail_rows.sort(
+                key=lambda current_row: _format_date_compact(_row_text(current_row, "持股日期")) or "",
                 reverse=True,
             )
-            for row in rows:
-                current_trade_date = _row_text(row, "持股日期", "日期", "TRADE_DATE")
-                if not _trade_date_within_days(current_trade_date, max_age_days=31):
-                    continue
-                payload = _clean_northbound_payload(
-                    {
-                        "applicable": True,
-                        "trade_date": current_trade_date,
-                        "market_scope": scope.removesuffix("持股"),
-                        "holding_shares": _finite_number(_row_number(row, "持股数量")),
-                        "holding_value": _finite_number(_row_number(row, "持股市值")),
-                        "holding_ratio": _finite_number(_row_number(row, "持股数量占发行股百分比", scale=100)),
-                        "holding_change_value_1d": _finite_number(_row_number(row, "持股市值变化-1日")),
-                        "disclosure_date": current_trade_date,
-                        "data_basis": "eastmoney_stock_statistics",
-                        "provider_variant": "eastmoney_stock_statistics_em",
-                        "provider_observed_at": _now_iso(),
-                    }
+            for index, row in enumerate(detail_rows):
+                payload = _northbound_payload_from_row(
+                    row,
+                    previous_row=detail_rows[index + 1] if index + 1 < len(detail_rows) else None,
+                    data_basis="stock_hsgt_individual_detail_em",
+                    provider_variant="akshare_stock_hsgt_individual_detail_em",
                 )
                 if payload:
                     return payload
-
-    markets = ["沪股通"] if exchange in {"SSE", "SH"} else ["深股通"] if exchange in {"SZSE", "SZ"} else []
-    markets.append("北向")
-    for market in markets:
-        for indicator in ("今日排行", "5日排行", "10日排行", "月排行"):
-            try:
-                df = _run_silently(
-                    lambda current_market=market, current_indicator=indicator: ak.stock_hsgt_hold_stock_em(
-                        market=current_market,
-                        indicator=current_indicator,
-                    )
-                )
-            except Exception as exc:
-                if _is_known_public_data_route_error(exc):
-                    continue
-                raise
-            if df is None or getattr(df, "empty", True):
-                continue
-            rows = _dataframe_symbol_rows(df, symbol)
-            if not rows:
-                continue
-            row = rows[0]
-            current_trade_date = _row_text(row, "日期", "持股日期", "TRADE_DATE")
-            if not _trade_date_within_days(current_trade_date, max_age_days=31):
-                continue
-            payload = _clean_northbound_payload(
-                {
-                    "applicable": True,
-                    "trade_date": current_trade_date,
-                    "disclosure_date": current_trade_date,
-                    "ranking_window": indicator,
-                    "market_scope": market,
-                    "holding_shares": _finite_number(_row_number(row, "持股数", "持股股数", "今日持股-股数", "持股数量")),
-                    "holding_value": _finite_number(_row_number(row, "持股市值", "今日持股-市值", "持仓市值")),
-                    "holding_ratio": _finite_number(
-                        _row_number(
-                            row,
-                            "持股占流通股比",
-                            "持股占流通股比例",
-                            "持股占A股百分比",
-                            "持股占总股本比",
-                            scale=100,
-                        )
-                    ),
-                    "holding_change_shares_1d": _finite_number(_row_number(row, "今日增持股数", "增持股数", "持股变动股数")),
-                    "holding_change_value_1d": _finite_number(_row_number(row, "今日增持市值", "增持估计市值", "持股市值变化")),
-                    "holding_change_ratio": _finite_number(_row_number(row, "今日增持占流通股比", "增持占流通股比例", scale=100)),
-                    "data_basis": "stock_hsgt_hold_stock_em",
-                    "provider_variant": "akshare_stock_hsgt_hold_stock_em",
-                    "provider_observed_at": _now_iso(),
-                }
-            )
-            if payload:
-                return payload
-
-    if anchor_holding_shares is not None or anchor_holding_pct_total is not None:
-        holding_value = round(anchor_holding_shares * last_price, 4) if anchor_holding_shares is not None and last_price is not None else None
-        payload = _clean_northbound_payload(
-            {
-                "applicable": True,
-                "disclosure_date": holder_disclosure_date,
-                "market_scope": "北向",
-                "holding_pct_total_shares": anchor_holding_pct_total,
-                "holding_shares": anchor_holding_shares,
-                "holding_value": holding_value,
-                "share_anchor_record_date": holder_record_date,
-                "quote_trade_date": quote_trade_date,
-                "data_basis": "latest_disclosed_holder_anchor",
-                "provider_variant": "akshare_top_holder_anchor",
-                "holding_value_basis": "live_quote_estimate" if holding_value is not None else "source_gap",
-                "coverage_note": "current northbound holding routes unavailable; using latest disclosed non-null Hong Kong Securities Clearing holder row",
-                "provider_observed_at": _now_iso(),
-            }
-        )
-        if payload:
-            return payload
-
-    if mx_enabled and share_anchor_holder_key is not None:
-        payload = _clean_northbound_payload(
-            {
-                "applicable": True,
-                "disclosure_date": holder_disclosure_date,
-                "market_scope": "北向",
-                "holding_pct_total_shares": anchor_holding_pct_total,
-                "holding_shares": anchor_holding_shares,
-                "data_basis": "latest_disclosed_holder_anchor",
-                "provider_variant": "mx_holder_anchor",
-                "provider_observed_at": _now_iso(),
-            }
-        )
-        if payload:
-            return payload
     return {}
 
 def _fetch_sse_margin_detail_row(symbol: str, trade_date: str) -> dict[str, Any] | None:
@@ -1144,4 +1024,3 @@ def _fetch_a_share_pledge(target_context: TargetContext) -> dict[str, Any]:
                 return payload
 
     return {}
-

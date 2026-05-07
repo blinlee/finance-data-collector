@@ -58,7 +58,7 @@ def rehydrate_d17_global_inputs(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
     from finance_data_collector.dimensions import d17_global_regime_factor_board_runtime as runtime_surface
-    from finance_data_collector.runtime.support.governance import _attempt, _not_attempted_public_attempt
+    from finance_data_collector.runtime.support.governance import _attempt
     from finance_data_collector.runtime.support.payloads import D17RuntimePayload
 
     yfinance_bundle, yfinance_attempt = _attempt(
@@ -82,18 +82,41 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
         route="_fetch_akshare_bundle",
         memory_scope="global_regime_core",
     )
-    jin10_etf_bundle = {"etf_flows": []}
-    jin10_etf_attempt = _not_attempted_public_attempt(
-        provider="jin10_etf_flows",
-        detail="Jin10 ETF DataCenter route deferred out of the sync global-core path",
+    exact_dxy_bundle, exact_dxy_attempt = _attempt(
+        "eastmoney_public",
+        runtime_surface._fetch_exact_dxy_public_bundle,
+        detail="Eastmoney exact DXY backup route executed",
+        route="_fetch_exact_dxy_public_bundle",
+        memory_scope="global_regime_core",
+    )
+    stooq_dxy_bundle, stooq_dxy_attempt = _attempt(
+        "stooq_public",
+        runtime_surface._fetch_exact_dxy_stooq_bundle,
+        detail="Stooq exact DXY backup route executed",
+        route="_fetch_exact_dxy_stooq_bundle",
+        memory_scope="global_regime_core",
+    )
+    jin10_etf_bundle, jin10_etf_attempt = _attempt(
+        "jin10_etf_flows",
+        runtime_surface._fetch_jin10_etf_bundle,
+        detail="Jin10 ETF DataCenter route executed",
+        route="_fetch_jin10_etf_bundle",
+        memory_scope="global_regime_core",
     )
 
     yfinance_bundle = yfinance_bundle or {"equity_indices": [], "volatility": {"vix": {}, "vix_backup": {}}}
     fred_bundle = fred_bundle or {"equity_indices": [], "rates": {}, "fx": {}, "volatility": {"vix": {}, "vix_backup": {}}}
     akshare_bundle = akshare_bundle or {"equity_indices": [], "fx": {}, "index_futures": [], "commodities": []}
+    exact_dxy_bundle = exact_dxy_bundle or {"fx": {}}
+    stooq_dxy_bundle = stooq_dxy_bundle or {"fx": {}}
     jin10_etf_bundle = jin10_etf_bundle or {"etf_flows": []}
 
-    fx_payload = {**(fred_bundle.get("fx") or {}), **(akshare_bundle.get("fx") or {})}
+    fx_payload = {
+        **(fred_bundle.get("fx") or {}),
+        **(akshare_bundle.get("fx") or {}),
+        **(exact_dxy_bundle.get("fx") or {}),
+        **(stooq_dxy_bundle.get("fx") or {}),
+    }
     exact_history_available = False
     if fx_payload:
         dxy_payload = fx_payload.get("dxy") or {}
@@ -102,7 +125,11 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
             runtime_surface._provider_id(dxy_payload.get("provider"))
             or runtime_surface._provider_id((fx_payload.get("broad_usd_proxy") or {}).get("provider"))
         )
-        fallback_provider = runtime_surface._provider_id(((fred_bundle.get("fx") or {}).get("broad_usd_proxy") or {}).get("provider"))
+        fallback_provider = (
+            runtime_surface._provider_id(((stooq_dxy_bundle.get("fx") or {}).get("dxy") or {}).get("provider"))
+            or runtime_surface._provider_id(((exact_dxy_bundle.get("fx") or {}).get("dxy") or {}).get("provider"))
+            or runtime_surface._provider_id(((fred_bundle.get("fx") or {}).get("broad_usd_proxy") or {}).get("provider"))
+        )
         fx_payload["source_resolution"] = {
             "primary_provider": "akshare",
             "fallback_provider": fallback_provider,
@@ -111,7 +138,7 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
             "uses_proxy_history": bool(fx_payload.get("broad_usd_proxy")) and not exact_history_available,
         }
 
-    uncertainty_flags = ["sync_deferred_block:etf_flows"]
+    uncertainty_flags: list[str] = []
     if not exact_history_available:
         uncertainty_flags.append("exact_dxy_history_partial")
 
@@ -139,12 +166,12 @@ def fetch_d17_global_core(target_context: TargetContext) -> "D17RuntimePayload":
         global_inputs["uncertainty_flags"].append("vix_primary_unavailable")
     global_inputs["derived_metrics"] = {
         **runtime_surface._derive_global_metrics(global_inputs),
-        "sync_deferred_blocks": ["etf_flows"],
+        "sync_deferred_blocks": [],
     }
 
     return D17RuntimePayload(
         global_inputs=global_inputs,
-        provider_attempts=[yfinance_attempt, fred_attempt, akshare_attempt, jin10_etf_attempt],
+        provider_attempts=[yfinance_attempt, fred_attempt, akshare_attempt, exact_dxy_attempt, stooq_dxy_attempt, jin10_etf_attempt],
         source_providers=runtime_surface._global_input_providers(global_inputs),
     )
 
@@ -217,4 +244,3 @@ def execute_d17_owner(context):
             runtime_mode=RuntimeMode.REAL_FETCH,
         ),
     )
-

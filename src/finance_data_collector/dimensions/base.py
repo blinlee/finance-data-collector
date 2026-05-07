@@ -688,14 +688,17 @@ def render_digest_entry_markdown(entry: DigestSidecarEntry) -> list[str]:
     return lines
 
 
-def write_digest_sidecar(output_dir: Path | str, *, sidecar: DigestDimensionSidecar) -> Path:
+def write_digest_sidecar(output_dir: Path | str, *, sidecar: DigestDimensionSidecar, exclude_none: bool = False) -> Path:
     location = ArtifactLocation(
         artifact_id=sidecar.metadata.artifact_id,
         ref=sidecar.metadata.ref,
         path=Path(output_dir) / Path(sidecar.metadata.path),
         format="json",
     )
-    persist_json(location, sidecar)
+    if exclude_none:
+        persist_json(location, sidecar.model_dump(mode="json", exclude_none=True))
+    else:
+        persist_json(location, sidecar)
     return location.path
 
 

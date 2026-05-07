@@ -25,9 +25,9 @@ D2_PUBLIC_ADAPTER = PublicDimensionAdapterStub(
 )
 
 _RECENT_META_FIELDS = ("frequency", "adjustment")
-_RECENT_BAR_FIELDS = ("date", "open", "high", "low", "close", "volume_shares", "turnover_cny", "change_pct")
+_RECENT_BAR_FIELDS = ("date", "open", "high", "low", "close", "volume_shares", "turnover_amount", "change_pct")
 _INTRADAY_META_FIELDS = ("frequency", "session_date", "coverage_note")
-_INTRADAY_BAR_FIELDS = ("timestamp", "open", "high", "low", "close", "volume_shares", "turnover_cny")
+_INTRADAY_BAR_FIELDS = ("timestamp", "open", "high", "low", "close", "volume_shares", "turnover_amount")
 
 
 def _normalize_bar_block(
@@ -53,7 +53,10 @@ def _normalize_bar_block(
     for item in bars_input:
         row: dict[str, Any] = {}
         for field in bar_fields:
-            scalar = clean_public_scalar(item.get(field))
+            raw_value = item.get(field)
+            if raw_value is None and field == "turnover_amount":
+                raw_value = item.get("turnover_cny")
+            scalar = clean_public_scalar(raw_value)
             if scalar is not None:
                 row[field] = scalar
         if row:
@@ -220,4 +223,3 @@ def execute_d2_owner(context):
             runtime_mode=RuntimeMode.REAL_FETCH,
         ),
     )
-

@@ -228,6 +228,8 @@ def derive_runtime_state(
 
     if coverage_status is None:
         return "deferred_runtime"
+    if coverage_status is CoverageStatus.NOT_APPLICABLE and attempted:
+        return CoverageStatus.NOT_APPLICABLE.value
     if coverage_status is CoverageStatus.PARTIAL and attempted:
         return CoverageStatus.PARTIAL.value
     if attempted_outcomes == {ProviderAttemptOutcome.RUNTIME_FAILED.value}:
@@ -244,9 +246,7 @@ def derive_runtime_state(
         return CoverageStatus.RUNTIME_FAILED.value
     if coverage_status is CoverageStatus.SOURCE_GAP and attempted:
         return CoverageStatus.SOURCE_GAP.value
-    if coverage_status is CoverageStatus.NOT_APPLICABLE or (
-        not attempted and outcomes == {ProviderAttemptOutcome.NOT_APPLICABLE.value}
-    ):
+    if not attempted and outcomes == {ProviderAttemptOutcome.NOT_APPLICABLE.value}:
         return CoverageStatus.NOT_APPLICABLE.value
     if ProviderAttemptOutcome.GATED_BEFORE_ENABLEMENT.value in outcomes and not attempted:
         return ActivationPolicy.GATED_BEFORE_ENABLEMENT.value

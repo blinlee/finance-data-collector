@@ -123,7 +123,7 @@ def _normalize_trading_status(value: Mapping[str, Any] | None) -> dict[str, Any]
     normalized: dict[str, Any] = {}
     for field in _STATUS_FIELDS:
         scalar = clean_public_scalar(cleaned.get(field))
-        if scalar is not None:
+        if scalar is not None or field == "halt_reason":
             normalized[field] = scalar
     return normalized
 
@@ -629,7 +629,7 @@ def _trading_status_payload(
         "tradable": not is_halted and session_phase == "continuous_auction",
         "limit_state": _limit_state(last_price, limit_up, limit_down),
     }
-    return {key: value for key, value in payload.items() if value is not None}
+    return {key: value for key, value in payload.items() if value is not None or key == "halt_reason"}
 
 
 def fetch_d1_runtime_payload(target_context: TargetContext) -> "D1RuntimePayload":
@@ -838,4 +838,3 @@ def execute_d1_owner(context):
             runtime_mode=RuntimeMode.REAL_FETCH,
         ),
     )
-

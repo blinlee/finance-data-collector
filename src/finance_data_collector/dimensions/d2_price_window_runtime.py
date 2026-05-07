@@ -5,7 +5,6 @@ from typing import Any
 
 from finance_data_collector.models.identity import TargetContext
 from finance_data_collector.runtime.support.market import (
-    _benchmark_symbol,
     _moving_average_gap,
     _observed_at_local,
     _tencent_symbol,
@@ -98,7 +97,7 @@ def _fetch_akshare_cn_a_daily_price_window(target_context: TargetContext) -> dic
             "low": _to_float(row.get("最低")),
             "close": _to_float(row.get("收盘")),
             "volume_shares": _to_int(row.get("成交量")),
-            "turnover_cny": _to_float(row.get("成交额")),
+            "turnover_amount": _to_float(row.get("成交额")),
             "change_pct": _to_float(row.get("涨跌幅")),
         }
         bar = {key: value for key, value in bar.items() if value is not None}
@@ -145,7 +144,7 @@ def _fetch_akshare_cn_a_intraday_price_window(target_context: TargetContext) -> 
             "low": _to_float(row.get("最低")),
             "close": _to_float(row.get("收盘")),
             "volume_shares": _to_int(row.get("成交量")),
-            "turnover_cny": _to_float(row.get("成交额")),
+            "turnover_amount": _to_float(row.get("成交额")),
         }
         normalized = {key: value for key, value in normalized.items() if value is not None}
         if normalized.get("timestamp") and normalized.get("close") is not None:

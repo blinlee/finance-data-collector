@@ -22,3 +22,36 @@ emit_import_guard_report(
 )
 PY
 "$VENV_PY" -m pip show finance-data-collector || true
+"$VENV_PY" - <<'PY'
+from __future__ import annotations
+
+import importlib.metadata as metadata
+import os
+import sys
+import tomllib
+from pathlib import Path
+
+root = Path(os.environ["FDC_PROJECT_ROOT"])
+pyproject = root / "pyproject.toml"
+with pyproject.open("rb") as handle:
+    payload = tomllib.load(handle)
+
+runtime_requirements = payload["project"]["dependencies"]
+missing: list[str] = []
+
+for requirement in runtime_requirements:
+    name = requirement
+    for separator in ("<=", ">=", "==", "~=", "!=", "<", ">", ";"):
+        name = name.split(separator, 1)[0]
+    package_name = name.strip()
+    try:
+        version = metadata.version(package_name)
+    except metadata.PackageNotFoundError:
+        missing.append(package_name)
+        continue
+    print(f"DEPENDENCY_OK={package_name} {version}")
+
+if missing:
+    print("DEPENDENCY_MISSING=" + ",".join(missing))
+    sys.exit(1)
+PY
